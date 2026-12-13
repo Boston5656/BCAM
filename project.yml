@@ -1,0 +1,46 @@
+name: BCAM
+options:
+  bundleIdPrefix: com.boston
+  deploymentTarget:
+    iOS: "18.0"
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    CODE_SIGNING_ALLOWED: "NO"
+    CODE_SIGNING_REQUIRED: "NO"
+    CODE_SIGN_IDENTITY: ""
+    DEVELOPMENT_TEAM: ""
+targets:
+  BCAM:
+    type: application
+    platform: iOS
+    sources:
+      - path: BCAM
+        excludes:
+          - "LUTs/**"
+      - path: BCAM/LUTs
+        type: folder
+        buildPhase: resources
+    info:
+      path: BCAM/Info.plist
+      properties:
+        CFBundleDisplayName: "B•CAM"
+        CFBundleShortVersionString: "0.1.0"
+        CFBundleVersion: "1"
+        UILaunchScreen:
+          UIColorName: LaunchBlack
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationLandscapeRight]
+        UIRequiresFullScreen: true
+        UIStatusBarHidden: true
+        UIViewControllerBasedStatusBarAppearance: false
+        NSCameraUsageDescription: "B•CAM ใช้กล้องเพื่อถ่ายภาพ"
+        NSMicrophoneUsageDescription: "B•CAM ใช้ไมค์ตอนถ่ายวิดีโอ"
+        NSPhotoLibraryAddUsageDescription: "B•CAM บันทึกรูปลงคลังภาพ"
+        NSBluetoothAlwaysUsageDescription: "B•CAM เชื่อมต่อกริป Retro Bar เพื่อใช้ปุ่มและวงล้อ"
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.boston.bcam
+        TARGETED_DEVICE_FAMILY: "1"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        GENERATE_INFOPLIST_FILE: "NO"
+        ENABLE_PREVIEWS: "NO"

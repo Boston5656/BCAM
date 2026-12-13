@@ -1,0 +1,80 @@
+import CoreImage
+import Foundation
+
+/// A colour look: either "STD" (no LUT) or a 3D LUT loaded from a .cube file.
+struct Look: Identifiable {
+    let id: String
+    let name: String
+    let dimension: Int
+    let data: Data?
+
+    static let standard = Look(id: "none", name: "STD", dimension: 0, data: nil)
+
+    func makeFilter() -> CIFilter? {
+        guard let data = data, dimension > 1 else { return nil }
+        let f = CIFilter(name: "CIColorCubeWithColorSpace")
+        f?.setValue(dimension, forKey: "inputCubeDimension")
+        f?.setValue(data, forKey: "inputCubeData")
+        f?.setValue(CGColorSpace(name: CGColorSpace.sRGB), forKey: "inputColorSpace")
+        return f
+    }
+
+    func apply(_ image: CIImage) -> CIImage {
+        guard let f = makeFilter() else { return image }
+        f.setValue(image, forKey: kCIInputImageKey)
+        return f.outputImage ?? image
+    }
+}
+
+enum LUTLoader {
+    static let order = ["GR_Positive", "GR_Negative", "GR_HighContrast_BW", "GR_Night",
+                        "HS_Natural", "HS_Portrait", "HS_Mono",
+                        "TOY_Lomo", "TOY_Holga", "8BIT_GameBoy", "8BIT_Color", "16BIT_Color"]
+
+    /// Parses an Adobe/Resolve style .cube (red changes fastest) into RGBA float data for CIColorCube.
+    static func parse(_ text: String) -> (Int, Data)? {
+        var size = 0
+        var vals: [Float] = []
+        vals.reserveCapacity(65 * 65 * 65 * 4)
+        text.enumerateLines { line, _ in
+            let t = line.trimmingCharacters(in: .whitespaces)
+            if t.isEmpty || t.hasPrefix("#") { return }
+            if t.hasPrefix("LUT_3D_SIZE") {
+                size = Int(t.split(separator: " ").last ?? "") ?? 0
+                return
+            }
+            if let first = t.first, first.isLetter { return }
+            let p = t.split(whereSeparator: { $0 == " " || $0 == "\t" })
+            if p.count >= 3, let r = Float(p[0]), let g = Float(p[1]), let b = Float(p[2]) {
+                vals.append(r); vals.append(g); vals.append(b); vals.append(1)
+            }
+        }
+        guard size > 1, vals.count == size * size * size * 4 else { return nil }
+        let data = vals.withUnsafeBufferPointer { Data(buffer: $0) }
+        return (size, data)
+    }
+
+    static func shortName(_ s: String) -> String {
+        var n = s.uppercased()
+        let map = ["HIGHCONTRAST": "HC", "POSITIVE": "POS", "NEGATIVE": "NEG", "NATURAL": "NAT",
+                   "PORTRAIT": "PORT", "GAMEBOY": "GB", "COLOR": "COL", "_": " "]
+        for (k, v) in map { n = n.replacingOccurrences(of: k, with: v) }
+        return n
+    }
+
+    static func loadAll() -> [Look] {
+        var looks = [Look.standard]
+        let urls = Bundle.main.urls(forResourcesWithExtension: "cube", subdirectory: "LUTs") ?? []
+        let sorted = urls.sorted { a, b in
+            let ia = order.firstIndex(of: a.deletingPathExtension().lastPathComponent) ?? 999
+            let ib = order.firstIndex(of: b.deletingPathExtension().lastPathComponent) ?? 999
+            return ia == ib ? a.lastPathComponent < b.lastPathComponent : ia < ib
+        }
+        for u in sorted {
+            guard let s = try? String(contentsOf: u, encoding: .utf8), let parsed = parse(s) else { continue }
+            let base = u.deletingPathExtension().lastPathComponent
+            looks.append(Look(id: base, name: shortName(base), dimension: parsed.0, data: parsed.1))
+        }
+        return looks
+    }
+}
