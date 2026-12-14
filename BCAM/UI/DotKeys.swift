@@ -218,20 +218,20 @@ struct Dial: View {
             .frame(width: s, height: s)
             .position(x: g.size.width / 2, y: g.size.height / 2)
             .contentShape(Circle())
-            .simultaneousGesture(
-                DragGesture(minimumDistance: 3)
+            .highPriorityGesture(                       // ring drags win over the centre key; a plain tap still reaches it
+                DragGesture(minimumDistance: 2)
                     .onChanged { v in
                         let c = CGPoint(x: g.size.width / 2, y: g.size.height / 2)
                         let r = hypot(v.location.x - c.x, v.location.y - c.y)
-                        guard r > s * 0.2 else { return }
+                        guard r > s * 0.16 else { lastA = nil; return }
                         let a = atan2(v.location.y - c.y, v.location.x - c.x) * 180 / .pi
                         if let l = lastA {
                             var d = a - l
                             if d > 180 { d -= 360 }
                             if d < -180 { d += 360 }
                             acc += d
-                            while acc >= 18 { acc -= 18; turn(1) }
-                            while acc <= -18 { acc += 18; turn(-1) }
+                            while acc >= 13 { acc -= 13; turn(1) }
+                            while acc <= -13 { acc += 13; turn(-1) }
                         }
                         lastA = a
                     }
