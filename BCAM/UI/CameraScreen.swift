@@ -40,8 +40,16 @@ struct CameraScreen: View {
         let key = ph * 0.135
         let dial = min(rw * 0.52, ph * 0.29)
         return VStack(spacing: 0) {
-            DotPanel(segments: [DotSegment(text: cam.topText, accent: cam.menuOpen || cam.settingsEditing)])
-                .frame(width: rw * 0.82, height: min(ph * 0.14, rw * 0.82 / 3.4))
+            let topH = min(ph * 0.14, rw * 0.7 / 3.4)
+            HStack(spacing: rw * 0.04) {
+                MetalKey(onDown: { cam.fnDown() }, action: { cam.fnUp() }) {
+                    Text("FN").font(.system(size: topH * 0.26, weight: .black, design: .monospaced))
+                        .foregroundStyle(cam.fnHeld ? Theme.accent : Theme.ink)
+                }
+                .frame(width: topH * 0.92, height: topH * 0.92)
+                DotPanel(segments: [DotSegment(text: cam.topText, accent: cam.menuOpen || cam.settingsEditing || cam.fnHeld)])
+                    .frame(width: rw * 0.7, height: topH)
+            }
             Spacer(minLength: dial * 0.16)
             Dial(onStep: { cam.step($0) }, onCenterDown: { cam.centerDown() }, onCenter: { cam.centerUp() })
                 .frame(width: dial, height: dial)
@@ -60,7 +68,7 @@ struct CameraScreen: View {
                         Circle().fill(Theme.accent).frame(width: key * 0.26, height: key * 0.26)
                     }
                     .frame(height: key)
-                    MetalKey(wide: true, onDown: { cam.menuKeyDown() }, action: { cam.menuKeyUp() }) { Text("•••") }
+                    MetalKey(wide: true, action: { cam.menuPress() }) { Text("•••") }
                         .frame(height: key)
                 }
                 GridRow {
