@@ -6,6 +6,10 @@ import UIKit
 struct LensOption {
     let label: String
     let device: AVCaptureDevice
+    /// raw videoZoomFactor for this preset on `device` (nil = leave as is)
+    let zoom: CGFloat?
+    /// raw factor that means "1X" on `device` (2.0 on the triple camera, where 1.0 is the ultra wide)
+    let base: CGFloat
 }
 
 private struct ShotJob {
@@ -64,7 +68,9 @@ final class CameraModel: NSObject, ObservableObject {
     @Published var gripMap: [Int] = [0, 1, 2]          // index into gripTargets, per control
     @Published var gripRev: [Bool] = [false, false, false]
     @Published var gripEcho = ""
-    @Published var zoom: CGFloat = 1
+    @Published var zoom: CGFloat = 1          // raw videoZoomFactor
+    @Published var zoomBase: CGFloat = 1      // raw factor shown as 1X
+    var zoomDisplay: String { Self.zoomLabel(zoom / max(zoomBase, 0.01)) }
     @Published var flipFront = true      // mirror the front camera (preview + saved photo)
 
     static let gripControls = ["LEFT KNOB", "RIGHT KNOB", "RING"]
@@ -124,28 +130,77 @@ final class CameraModel: NSObject, ObservableObject {
                                                name: AVCaptureDevice.subjectAreaDidChangeNotification, object: nil)
     }
 
+    static func zoomLabel(_ x: CGFloat) -> String {
+        if abs(x - x.rounded()) < 0.05 { return "\(Int(x.rounded()))X" }
+        return String(format: "%.1fX", Double(x))
+    }
+
+    /// Back lenses are presets on ONE virtual device (ultra wide + wide + tele), so switching
+    /// between them is just a zoom ramp – iOS hands over between the physical lenses seamlessly.
     static func discoverLenses() -> [LensOption] {
         var out: [LensOption] = []
-        func add(_ t: AVCaptureDevice.DeviceType, _ p: AVCaptureDevice.Position, _ label: String) {
-            if let d = AVCaptureDevice.default(t, for: .video, position: p) { out.append(LensOption(label: label, device: d)) }
+        if let b = AVCaptureDevice.default(.builtInTripleCamera, for: .video, position: .back)
+            ?? AVCaptureDevice.default(.builtInDualWideCamera, for: .video, position: .back)
+            ?? AVCaptureDevice.default(.builtInDualCamera, for: .video, position: .back)
+            ?? AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back) {
+            let sw = b.virtualDeviceSwitchOverVideoZoomFactors.map { CGFloat(truncating: $0) }
+            let types = b.constituentDevices.map { $0.deviceType }
+            let hasUltra = types.contains(.builtInUltraWideCamera)
+            let hasTele = types.contains(.builtInTelephotoCamera)
+            let base: CGFloat = hasUltra ? (sw.first ?? 2) : 1
+            var shown: [CGFloat] = hasUltra ? [0.5, 1, 2] : [1, 2]
+            if hasTele, let t = sw.last {
+                let tele = t / base
+                shown += [tele, tele * 2]
+            }
+            var seen = Set<Int>()
+            for x in shown.sorted() where !seen.contains(Int(x * 10)) {
+                seen.insert(Int(x * 10))
+                out.append(LensOption(label: zoomLabel(x), device: b, zoom: x * base, base: base))
+            }
         }
-        add(.builtInWideAngleCamera, .back, "1X")
-        add(.builtInUltraWideCamera, .back, "0.5X")
-        add(.builtInTelephotoCamera, .back, "TELE")
         // iPhone 17 square-sensor "Center Stage" front camera is exposed as the front ultra wide.
         if let d = AVCaptureDevice.default(.builtInUltraWideCamera, for: .video, position: .front)
             ?? AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .front) {
-            out.append(LensOption(label: "FRONT", device: d))
+            out.append(LensOption(label: "FRONT", device: d, zoom: 1, base: 1))
         }
         return out
+    }
+
+    /// Switch preset. Same device → smooth ramp; other device (front/back) → reconfigure.
+    func selectLens(_ i: Int) {
+        guard lenses.indices.contains(i) else { return }
+        let o = lenses[i]
+        lensIdx = i
+        zoomBase = o.base
+        let z = o.zoom ?? zoom
+        let same = device === o.device
+        zoom = z
+        sessionQ.async {
+            if !same { self.configure(o.device) }
+            guard let d = self.device, (try? d.lockForConfiguration()) != nil else { return }
+            defer { d.unlockForConfiguration() }
+            let v = max(d.minAvailableVideoZoomFactor, min(d.maxAvailableVideoZoomFactor, z))
+            if same { d.ramp(toVideoZoomFactor: v, withRate: 24) } else { d.videoZoomFactor = v }
+        }
+        save()
     }
 
     private func setup() {
         let ls = Self.discoverLenses()
         guard !ls.isEmpty else { return }
-        let idx = max(0, min(lensIdx, ls.count - 1))
-        DispatchQueue.main.async { self.lenses = ls; self.lensIdx = idx }
-        configure(ls[idx].device)
+        let oneX = ls.firstIndex { $0.label == "1X" } ?? 0
+        let idx = (lensIdx >= 0 && lensIdx < ls.count) ? lensIdx : oneX
+        let o = ls[idx]
+        configure(o.device)
+        if let z = o.zoom, (try? o.device.lockForConfiguration()) != nil {
+            o.device.videoZoomFactor = max(o.device.minAvailableVideoZoomFactor, min(o.device.maxAvailableVideoZoomFactor, z))
+            o.device.unlockForConfiguration()
+        }
+        DispatchQueue.main.async {
+            self.lenses = ls; self.lensIdx = idx; self.lastBackIdx = oneX
+            self.zoomBase = o.base; self.zoom = o.zoom ?? 1
+        }
         session.startRunning()
     }
 
@@ -173,8 +228,6 @@ final class CameraModel: NSObject, ObservableObject {
         session.commitConfiguration()
         device = dev
         applyMirroringLocked(front: front, flip: flipFront)
-        if (try? dev.lockForConfiguration()) != nil { dev.videoZoomFactor = 1; dev.unlockForConfiguration() }
-        DispatchQueue.main.async { self.zoom = 1 }
 
         // Only now (after commit) is activeFormat the one chosen by the .photo preset.
         let fmt = dev.activeFormat
@@ -260,9 +313,7 @@ final class CameraModel: NSObject, ObservableObject {
         case "GRID": gridIdx = cyc(gridIdx, Self.grids.count)
         case "LENS":
             guard lenses.count > 1 else { break }
-            lensIdx = cyc(lensIdx, lenses.count)
-            let d = lenses[lensIdx].device
-            sessionQ.async { self.configure(d) }
+            selectLens(cyc(lensIdx, lenses.count))
         case "ZOOM": stepZoom(dir)
         case "FLIP":
             flipFront.toggle()
@@ -286,7 +337,7 @@ final class CameraModel: NSObject, ObservableObject {
         case "LOOK": lookIdx = 0; updatePreviewLook()
         case "RATIO": ratioIdx = 0
         case "GRID": gridIdx = 0
-        case "ZOOM": setZoom(1)
+        case "ZOOM": setZoom(zoomBase)
         default: break
         }
         save()
@@ -337,14 +388,15 @@ final class CameraModel: NSObject, ObservableObject {
 
     // MARK: zoom / mirroring
     func stepZoom(_ dir: Int) {
-        var z = zoom * pow(1.12, CGFloat(dir))
-        if abs(z - 1) < 0.06 { z = 1 }
+        var z = zoom * pow(1.09, CGFloat(dir))
+        // gentle snap onto the lens presets so 1X / 2X / 4X land exactly
+        for p in lenses where p.device === device { if let pz = p.zoom, abs(z - pz) / pz < 0.045 { z = pz } }
         setZoom(z)
     }
 
     func setZoom(_ z: CGFloat) {
         guard let d = device else { return }
-        let maxZ = min(d.maxAvailableVideoZoomFactor, 15)
+        let maxZ = min(d.maxAvailableVideoZoomFactor, zoomBase * 20)
         let v = max(d.minAvailableVideoZoomFactor, min(maxZ, z))
         zoom = v
         sessionQ.async {
@@ -376,11 +428,8 @@ final class CameraModel: NSObject, ObservableObject {
             target = lenses.firstIndex { $0.device.position == .front }
         }
         guard let t = target, t != lensIdx else { return }
-        lensIdx = t
-        let d = lenses[t].device
-        sessionQ.async { self.configure(d) }
+        selectLens(t)
         Haptics.tap()
-        save()
     }
 
     // MARK: labels
@@ -401,7 +450,7 @@ final class CameraModel: NSObject, ObservableObject {
             if isoIdx == 0 { return "ISO AUTO" }
             return isoValues.indices.contains(isoIdx - 1) ? "ISO\(isoValues[isoIdx - 1])" : "ISO--"
         case "SOUND": return Sounds.shared.enabled ? "SOUND ON" : "SOUND OFF"
-        case "ZOOM": return String(format: "ZOOM %.1fX", Double(zoom))
+        case "ZOOM": return "ZOOM " + zoomDisplay
         case "FLIP": return flipFront ? "FLIP ON" : "FLIP OFF"
         case "WB": return "WB " + (wbIdx == 0 ? "AUTO" : "\(Self.wbValues[wbIdx])K")
         case "LOOK": return looks.indices.contains(lookIdx) ? looks[lookIdx].name : "STD"
@@ -612,7 +661,7 @@ final class CameraModel: NSObject, ObservableObject {
     }
 
     // MARK: persistence
-    private let keys = ["mode", "ev", "sh", "iso", "wb", "look", "ratio", "file", "mp", "grid", "lens", "shots"]
+    private let keys = ["mode", "ev", "sh", "iso", "wb", "look", "ratio", "file", "mp", "grid", "lens2", "shots"]
 
     private func save() {
         let v = [mode, evIdx, shIdx, isoIdx, wbIdx, lookIdx, ratioIdx, fileIdx, mpIdx, gridIdx, lensIdx, shots]
@@ -630,7 +679,7 @@ final class CameraModel: NSObject, ObservableObject {
         ratioIdx = min(g("ratio", 0), Self.ratios.count - 1)
         fileIdx = min(g("file", 0), Self.files.count - 1)
         mpIdx = g("mp", 99); gridIdx = min(g("grid", 1), Self.grids.count - 1)
-        lensIdx = g("lens", 0); shots = g("shots", 0)
+        lensIdx = g("lens2", -1); shots = g("shots", 0)
         if let m = store.array(forKey: "bcam.gripMap") as? [Int], m.count == 3 { gripMap = m.map { max(0, min(Self.gripTargets.count - 1, $0)) } }
         if let r = store.array(forKey: "bcam.gripRev") as? [Bool], r.count == 3 { gripRev = r }
         if store.object(forKey: "bcam.flip") != nil { flipFront = store.bool(forKey: "bcam.flip") }
