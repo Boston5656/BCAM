@@ -54,6 +54,7 @@ final class CameraModel: NSObject, ObservableObject {
     @Published var ratioIdx = 0 { didSet { updateRenderRatio() } }
     @Published var fileIdx = 0
     @Published var mpIdx = 0
+    var virtual48 = false           // smooth-zoom (virtual) camera already offers 48MP → no need to hop lenses
     var mpWant = 24                 // wanted MP (12/24/48); 48 needs the physical lens
     @Published var galleryZoom: CGFloat = 1
     @Published var gridIdx = 1
@@ -154,7 +155,7 @@ final class CameraModel: NSObject, ObservableObject {
     var backPhysical: [(dev: AVCaptureDevice, start: CGFloat)] = []
     /// Apple's virtual (multi-lens) camera can't do manual shutter/ISO/WB, so manual settings run on the physical lens.
     var manualActive: Bool { shIdx > 0 || isoIdx > 0 || wbIdx > 0 }
-    var routePhysical: Bool { manualActive || (mpWant >= 40 && !videoMode) }
+    var routePhysical: Bool { manualActive || (mpWant >= 40 && !videoMode && !virtual48) }
     var previewFilter: CIFilter?        // videoQ only
     var frameCount = 0                  // videoQ only
     var lastShot: CFTimeInterval = 0
@@ -352,6 +353,7 @@ final class CameraModel: NSObject, ObservableObject {
             self.mpValues = dims
             if self.isoIdx > isos.count { self.isoIdx = 0 }
             if self.shIdx > shs.count { self.shIdx = 0 }
+            if dev.isVirtualDevice && dev.position == .back { self.virtual48 = dims.contains { Self.mpOf($0) >= 40 } }
             let want = self.mpWant
             self.mpIdx = dims.lastIndex(where: { Self.mpOf($0) <= want + 1 }) ?? 0
             self.aperture = ap
