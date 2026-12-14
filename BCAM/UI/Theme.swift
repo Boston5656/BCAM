@@ -6,6 +6,14 @@ enum Theme {
     static let ink = Color(red: 0.17, green: 0.18, blue: 0.19)
     static let lit = Color(white: 0.96)
     static let dimDot = Color(white: 0.085)
+
+    /// Dot-matrix UI font (Doto, OFL, bundled by CI). Thai falls back to the system font automatically.
+    static let hasDoto: Bool = UIFont.familyNames.contains("Doto")
+
+    static func dot(_ size: CGFloat) -> Font {
+        hasDoto ? Font.custom("Doto", size: max(9, size * 1.12)).weight(.black)
+                : Font.system(size: size, weight: .bold, design: .monospaced)
+    }
 }
 
 enum Noise {

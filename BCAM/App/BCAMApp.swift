@@ -37,6 +37,7 @@ struct RootView: View {
     @StateObject private var cam = CameraModel()
     @StateObject private var grip = RetroBar()
     @State private var showSplash = true
+    @Environment(\.scenePhase) private var phase
     @State private var crash = UserDefaults.standard.string(forKey: "bcam.crash")
 
     var body: some View {
@@ -70,6 +71,7 @@ struct RootView: View {
             if event.phase == .ended { cam.shoot() }
         }
         .onOpenURL { url in cam.importLUTs([url]) }
+        .onChange(of: phase) { if phase == .active { cam.reloadLooks() } }
         .onAppear {
             cam.start()
             let c = cam

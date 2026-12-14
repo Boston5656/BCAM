@@ -38,7 +38,7 @@ struct Viewfinder: View {
                 if cam.galleryOpen { GalleryOverlay(cam: cam).frame(width: g.size.width, height: g.size.height) }
                 if !cam.toast.isEmpty {
                     Text(cam.toast)
-                        .font(.system(size: 12, weight: .bold, design: .monospaced))
+                        .font(Theme.dot(12))
                         .foregroundStyle(.white)
                         .padding(.horizontal, 12).padding(.vertical, 6)
                         .background(Color.black.opacity(0.8)).clipShape(Capsule())
@@ -53,7 +53,7 @@ struct Viewfinder: View {
                         if let img = cam.lastPhoto {
                             Image(uiImage: img).resizable().scaledToFit()
                         } else {
-                            Text("NO PHOTO").font(.system(size: 14, weight: .bold, design: .monospaced)).foregroundStyle(.white.opacity(0.6))
+                            Text("NO PHOTO").font(Theme.dot(14)).foregroundStyle(.white.opacity(0.6))
                         }
                     }
                     .onTapGesture { cam.showPlayback = false }
@@ -76,7 +76,7 @@ struct Viewfinder: View {
     // MARK: HUD
     private func hud(size: CGSize) -> some View {
         let fs = max(8, size.height * 0.045)
-        let font = Font.system(size: fs, weight: .bold, design: .monospaced)
+        let font = Theme.dot(fs)
         let pad = size.height * 0.07
         let ev = CameraModel.evValues[cam.evIdx]
         let meter = cam.isoIdx > 0 && cam.shIdx > 0 ? cam.meterOffset : ev
@@ -280,7 +280,7 @@ struct MenuOverlay: View {
                     }
                 }
             }
-            .font(.system(size: 12, weight: .bold, design: .monospaced))
+            .font(Theme.dot(12))
             .foregroundStyle(.white)
             .padding(.vertical, 8)
             .frame(width: 230)
@@ -333,7 +333,7 @@ struct GripSetupOverlay: View {
             Text(cam.gripEcho.isEmpty ? (cam.gripConnectedHint) : cam.gripEcho)
                 .foregroundStyle(Theme.accent)
         }
-        .font(.system(size: 12, weight: .semibold, design: .monospaced))
+        .font(Theme.dot(12))
         .foregroundStyle(.white)
         .padding(14)
         .frame(width: 440)

@@ -25,8 +25,8 @@ targets:
       path: BCAM/Info.plist
       properties:
         CFBundleDisplayName: "B•CAM"
-        CFBundleShortVersionString: "0.4.3"
-        CFBundleVersion: "13"
+        CFBundleShortVersionString: "0.5.0"
+        CFBundleVersion: "14"
         UILaunchScreen:
           UIColorName: LaunchBlack
         UISupportedInterfaceOrientations: [UIInterfaceOrientationLandscapeRight]
@@ -39,7 +39,9 @@ targets:
         NSMicrophoneUsageDescription: "B•CAM ใช้ไมค์ตอนถ่ายวิดีโอ"
         NSPhotoLibraryAddUsageDescription: "B•CAM บันทึกรูปลงคลังภาพ"
         NSPhotoLibraryUsageDescription: "B•CAM แสดงรูปที่ถ่ายจากแอพใน Gallery และแชร์/ลบได้"
-        LSSupportsOpeningDocumentsInPlace: false
+        LSSupportsOpeningDocumentsInPlace: true
+        UIFileSharingEnabled: true
+        UIAppFonts: [Doto.ttf]
         UTImportedTypeDeclarations:
           - UTTypeIdentifier: com.boston.bcam.cube
             UTTypeDescription: "3D LUT (.cube)"

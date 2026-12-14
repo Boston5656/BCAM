@@ -43,7 +43,7 @@ struct CameraScreen: View {
             let topH = min(ph * 0.14, rw * 0.7 / 3.4)
             HStack(spacing: rw * 0.04) {
                 MetalKey(onDown: { cam.fnDown() }, action: { cam.fnUp() }) {
-                    Text("FN").font(.system(size: topH * 0.26, weight: .black, design: .monospaced))
+                    Text("FN").font(Theme.dot(topH * 0.26))
                         .foregroundStyle(cam.fnHeld ? Theme.accent : Theme.ink)
                 }
                 .frame(width: topH * 0.92, height: topH * 0.92)
@@ -58,7 +58,7 @@ struct CameraScreen: View {
                 Text("DIAL · \(cam.dialLabel)")
                 Circle().fill(grip.connected ? Theme.accent : Color(white: 0.6)).frame(width: 5, height: 5)
             }
-            .font(.system(size: max(8, ph * 0.03), weight: .bold, design: .monospaced))
+            .font(Theme.dot(max(8, ph * 0.03)))
             .tracking(2)
             .foregroundStyle(Theme.ink.opacity(0.75))
             Spacer(minLength: 4)

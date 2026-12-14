@@ -96,7 +96,9 @@ final class CameraModel: NSObject, ObservableObject {
     @Published var gripLayers: [[Int]] = [[0, 1, 2], [7, 4, 3], [6, 8, 5]]
     @Published var gripSetupLayer = 0
     var centerHeld = false
-    @Published var fnHeld = false
+    @Published var fnLatched = false
+    var fnHeld: Bool { fnLatched }
+    private var fnDownAt = Date.distantPast
     private var menuKeyHeld = false
     private var menuKeyUsed = false
     private var centerDownAt = Date.distantPast
@@ -152,14 +154,7 @@ final class CameraModel: NSObject, ObservableObject {
             self.sessionQ.async { self.setup() }
         }
         PHPhotoLibrary.requestAuthorization(for: .readWrite) { _ in DispatchQueue.main.async { GalleryStore.shared.prune() } }
-        processQ.async {
-            let l = LUTLoader.loadAll() + LUTImport.loadUserLooks()
-            DispatchQueue.main.async {
-                self.looks = l
-                if self.lookIdx >= l.count { self.lookIdx = 0 }
-                self.updatePreviewLook()
-            }
-        }
+        reloadLooks()
         poll = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in self?.pollDevice() }
         NotificationCenter.default.addObserver(self, selector: #selector(subjectChanged),
                                                name: AVCaptureDevice.subjectAreaDidChangeNotification, object: nil)
@@ -506,14 +501,31 @@ final class CameraModel: NSObject, ObservableObject {
         }
     }
 
+    // MARK: LUT library
+    /// Re-scans Documents/LUTs (called at launch and whenever the app comes back to the front,
+    /// so renames / new files from the Files app show up). Keeps the current look by id.
+    func reloadLooks() {
+        processQ.async {
+            let l = LUTImport.loadLibrary()
+            DispatchQueue.main.async {
+                let keep = self.looks.indices.contains(self.lookIdx) && self.looks.count > 1 ? self.looks[self.lookIdx].id
+                                                                                             : (self.store.string(forKey: "bcam.lookID") ?? "")
+                self.looks = l
+                if let i = l.firstIndex(where: { $0.id == keep }) { self.lookIdx = i }
+                else if self.lookIdx >= l.count { self.lookIdx = 0 }
+                self.updatePreviewLook()
+            }
+        }
+    }
+
     // MARK: LUT import
     func importLUTs(_ urls: [URL]) {
         processQ.async {
             let names = LUTImport.importFiles(urls)
-            let l = LUTLoader.loadAll() + LUTImport.loadUserLooks()
+            let l = LUTImport.loadLibrary()
             DispatchQueue.main.async {
                 self.looks = l
-                if let first = names.first, let i = l.firstIndex(where: { $0.id == "user:" + first }) { self.lookIdx = i }
+                if let first = names.first, let i = l.firstIndex(where: { $0.name == LUTImport.displayName(first) }) { self.lookIdx = i }
                 self.updatePreviewLook()
                 self.save()
                 self.toast = names.isEmpty ? "ไฟล์ LUT ใช้ไม่ได้" : "เพิ่ม LUT แล้ว: " + names.joined(separator: ", ")
@@ -536,13 +548,16 @@ final class CameraModel: NSObject, ObservableObject {
     }
 
     /// FN key (left of the top display): hold while turning a knob = shortcut layer 2.
-    func fnDown() { menuKeyHeld = true; menuKeyUsed = false; fnHeld = true }
+    /// Tap = latch layer 2 on/off (easier one-handed); hold + turn = momentary.
+    func fnDown() { menuKeyHeld = true; menuKeyUsed = false; fnDownAt = Date() }
 
     func fnUp() {
-        menuKeyHeld = false; fnHeld = false
+        menuKeyHeld = false
         if menuKeyUsed { menuKeyUsed = false; return }
-        toast = "กด FN ค้าง + หมุน knob = ชั้นที่ 2"
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { if self.toast.hasPrefix("กด FN") { self.toast = "" } }
+        guard Date().timeIntervalSince(fnDownAt) < 0.6 else { return }
+        fnLatched.toggle()
+        toast = fnLatched ? "FN ON · knob = ชั้นที่ 2" : "FN OFF"
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { if self.toast.hasPrefix("FN") { self.toast = "" } }
     }
 
     /// ••• key
@@ -634,7 +649,7 @@ final class CameraModel: NSObject, ObservableObject {
         if galleryOpen || (settingsOpen && !gripSetupOpen) { step(d0); return }
         var layer = 0
         if gripSetupOpen { layer = gripSetupLayer }
-        else if menuKeyHeld { layer = 1; menuKeyUsed = true }
+        else if menuKeyHeld || fnLatched { layer = 1; if menuKeyHeld { menuKeyUsed = true } }
         else if Date() < halfArmedUntil { layer = 2; halfArmedUntil = Date().addingTimeInterval(3) }
         let map = layer == 0 ? gripMap : (gripLayers.indices.contains(layer) ? gripLayers[layer] : gripMap)
         let ti = map.indices.contains(control) ? map[control] : gripMap[control]
@@ -986,6 +1001,7 @@ final class CameraModel: NSObject, ObservableObject {
         let v = [mode, evIdx, shIdx, isoIdx, wbIdx, lookIdx, ratioIdx, fileIdx, mpIdx, gridIdx, lensIdx, shots]
         for (k, x) in zip(keys, v) { store.set(x, forKey: "bcam." + k) }
         store.set(flipFront, forKey: "bcam.flip")
+        if looks.indices.contains(lookIdx), looks.count > 1 { store.set(looks[lookIdx].id, forKey: "bcam.lookID") }
         store.set(wmStyle, forKey: "bcam.wm")
         store.set(keepOriginal, forKey: "bcam.keep")
     }

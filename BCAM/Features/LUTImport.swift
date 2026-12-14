@@ -28,27 +28,48 @@ enum LUTImport {
         return ok
     }
 
-    static func loadUserLooks() -> [Look] {
-        let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
-        var out: [Look] = []
-        for u in files.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
-            let ext = u.pathExtension.lowercased()
+    /// First launch: copy the built-in LUTs into Documents/LUTs so they show up in the Files app
+    /// (On My iPhone › B•CAM › LUTs) where they can be renamed, sorted into folders or deleted.
+    static func seedIfNeeded() {
+        let key = "bcam.lutsSeeded"
+        guard !UserDefaults.standard.bool(forKey: key) else { return }
+        let urls = Bundle.main.urls(forResourcesWithExtension: "cube", subdirectory: "LUTs") ?? []
+        for u in urls {
+            let dst = folder.appendingPathComponent(u.lastPathComponent)
+            if !FileManager.default.fileExists(atPath: dst.path) { try? FileManager.default.copyItem(at: u, to: dst) }
+        }
+        UserDefaults.standard.set(true, forKey: key)
+    }
+
+    static func displayName(_ base: String) -> String {
+        String(base.replacingOccurrences(of: "_", with: " ").uppercased().prefix(12))
+    }
+
+    /// STD + every .cube / .png under Documents/LUTs (sub-folders included), sorted by path.
+    static func loadLibrary() -> [Look] {
+        seedIfNeeded()
+        var out = [Look.standard]
+        let root = folder
+        guard let en = FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil) else { return out }
+        var files: [URL] = []
+        for case let u as URL in en where ["cube", "png"].contains(u.pathExtension.lowercased()) { files.append(u) }
+        let rootPath = root.standardizedFileURL.path
+        for u in files.sorted(by: { $0.path.localizedStandardCompare($1.path) == .orderedAscending }) {
             guard let data = try? Data(contentsOf: u) else { continue }
-            let parsed: (Int, Data)?
-            if ext == "cube" { parsed = String(data: data, encoding: .utf8).flatMap { LUTLoader.parse($0) } }
-            else if ext == "png" { parsed = parsePNG(data) }
-            else { parsed = nil }
+            let parsed: (Int, Data)? = u.pathExtension.lowercased() == "cube"
+                ? String(data: data, encoding: .utf8).flatMap { LUTLoader.parse($0) }
+                : parsePNG(data)
             guard let p = parsed else { continue }
-            let base = u.deletingPathExtension().lastPathComponent
-            out.append(Look(id: "user:" + base, name: "★" + String(LUTLoader.shortName(base).prefix(9)), dimension: p.0, data: p.1))
+            var rel = u.standardizedFileURL.path
+            if rel.hasPrefix(rootPath) { rel = String(rel.dropFirst(rootPath.count)) }
+            out.append(Look(id: "file:" + rel, name: displayName(u.deletingPathExtension().lastPathComponent), dimension: p.0, data: p.1))
         }
         return out
     }
 
     static func delete(_ look: Look) {
-        guard look.id.hasPrefix("user:") else { return }
-        let base = String(look.id.dropFirst(5))
-        for ext in ["cube", "png"] { try? FileManager.default.removeItem(at: folder.appendingPathComponent(base + "." + ext)) }
+        guard look.id.hasPrefix("file:") else { return }
+        try? FileManager.default.removeItem(at: URL(fileURLWithPath: folder.standardizedFileURL.path + String(look.id.dropFirst(5))))
     }
 
     /// PNG LUTs: HALD (side = L³, cube = L²), square tiles (same size, b-slices in a grid), or a horizontal strip (w = h²).

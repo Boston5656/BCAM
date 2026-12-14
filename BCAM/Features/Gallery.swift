@@ -15,7 +15,14 @@ struct ShotRecord: Codable, Identifiable, Equatable {
 final class GalleryStore: ObservableObject {
     static let shared = GalleryStore()
     @Published private(set) var items: [ShotRecord] = []
-    private let url: URL = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("gallery.json")
+    private let url: URL = {
+        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let new = dir.appendingPathComponent("gallery.json")
+        let old = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("gallery.json")
+        if FileManager.default.fileExists(atPath: old.path) && !FileManager.default.fileExists(atPath: new.path) { try? FileManager.default.moveItem(at: old, to: new) }
+        return new
+    }()
 
     private init() {
         if let d = try? Data(contentsOf: url), let list = try? JSONDecoder().decode([ShotRecord].self, from: d) { items = list }
@@ -88,7 +95,7 @@ struct AssetThumb: View {
                 if let img = loader.image {
                     if fill { Image(uiImage: img).resizable().scaledToFill() } else { Image(uiImage: img).resizable().scaledToFit() }
                 } else {
-                    Text("PHOTO").font(.system(size: 9, design: .monospaced)).foregroundStyle(Color(white: 0.4))
+                    Text("PHOTO").font(Theme.dot(9)).foregroundStyle(Color(white: 0.4))
                 }
             }
             .clipped()
@@ -147,7 +154,7 @@ struct GalleryOverlay: View {
                         Spacer(minLength: 0)
                     }
                     Text("DIAL = เลื่อน · ● = ดูเต็ม · ▶ = กลับกล้อง")
-                        .font(.system(size: 9, design: .monospaced)).foregroundStyle(Color(white: 0.45))
+                        .font(Theme.dot(9)).foregroundStyle(Color(white: 0.45))
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .padding(12)
@@ -160,14 +167,14 @@ struct GalleryOverlay: View {
         AssetThumb(id: r.id, size: 360)
             .overlay(alignment: .bottomLeading) {
                 Text(String(format: "%04d", r.number))
-                    .font(.system(size: 10, weight: .heavy, design: .monospaced))
+                    .font(Theme.dot(10))
                     .foregroundStyle(.white)
                     .padding(.horizontal, 4).padding(.vertical, 1)
                     .background(Color.black.opacity(0.7))
                     .padding(4)
             }
             .overlay(alignment: .topTrailing) {
-                Text(r.look).font(.system(size: 8, weight: .bold, design: .monospaced))
+                Text(r.look).font(Theme.dot(8))
                     .foregroundStyle(.white).padding(.horizontal, 3).background(Color.black.opacity(0.6)).padding(4)
             }
             .clipShape(RoundedRectangle(cornerRadius: 4))
@@ -190,7 +197,7 @@ struct GalleryOverlay: View {
                 Button("BACK") { cam.galleryFull = false }
             }
             .buttonStyle(.plain)
-            .font(.system(size: 12, weight: .bold, design: .monospaced))
+            .font(Theme.dot(12))
             .foregroundStyle(.white)
             .padding(.horizontal, 14).padding(.vertical, 8)
             .background(Color.black.opacity(0.65))

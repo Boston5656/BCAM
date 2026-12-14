@@ -14,6 +14,12 @@ jobs:
         run: brew install xcodegen
       - name: Xcode version
         run: xcodebuild -version
+      - name: Fetch dot-matrix font (Doto, SIL OFL)
+        run: |
+          mkdir -p BCAM/Fonts
+          curl -fsSL -o BCAM/Fonts/Doto.ttf "https://github.com/google/fonts/raw/main/ofl/doto/Doto%5BROND,wght%5D.ttf" || echo "font download failed"
+          curl -fsSL -o BCAM/Fonts/OFL.txt "https://github.com/google/fonts/raw/main/ofl/doto/OFL.txt" || true
+          ls -la BCAM/Fonts
       - name: Generate project
         run: xcodegen generate
       - name: Build (unsigned)

@@ -17,7 +17,7 @@ struct SettingsGridOverlay: View {
                         Circle().fill(cam.settingsPage == 0 ? Theme.accent : Color(white: 0.35)).frame(width: 6, height: 6)
                         Circle().fill(cam.settingsPage == 1 ? Theme.accent : Color(white: 0.35)).frame(width: 6, height: 6)
                     }
-                    .font(.system(size: 10, weight: .bold, design: .monospaced))
+                    .font(Theme.dot(10))
                     .foregroundStyle(Color(white: 0.6))
                     .contentShape(Rectangle())
                     .onTapGesture { cam.settingsPage = (cam.settingsPage + 1) % 2; cam.settingsEditing = false; Haptics.tick() }
@@ -41,7 +41,7 @@ struct SettingsGridOverlay: View {
         let editing = sel && cam.settingsEditing
         return VStack(alignment: .leading, spacing: 2) {
             Text(CameraModel.tileTitles[t] ?? t)
-                .font(.system(size: 9, weight: .bold, design: .monospaced))
+                .font(Theme.dot(9))
                 .tracking(1.2)
                 .foregroundStyle(Color(white: 0.55))
             Spacer(minLength: 0)
@@ -50,7 +50,7 @@ struct SettingsGridOverlay: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             Spacer(minLength: 0)
             Text(editing ? "หมุนวงล้อเพื่อปรับ · กดกลาง = เสร็จ" : (CameraModel.tileHints[t] ?? ""))
-                .font(.system(size: 8, design: .monospaced))
+                .font(Theme.dot(8))
                 .foregroundStyle(editing ? Theme.accent : Color(white: 0.42))
                 .lineLimit(1)
         }
