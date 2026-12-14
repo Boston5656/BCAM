@@ -36,7 +36,7 @@ final class CameraModel: NSObject, ObservableObject {
     static let wbValues = [0] + Array(stride(from: 2300, through: 10000, by: 100))
     static let ratios: [(Int, Int)] = [(16, 9), (4, 3), (3, 2), (1, 1), (21, 9)]
     static let files = ["HEIF", "JPEG"]
-    static let grids = ["OFF", "3×3", "PHI", "DIAG", "CROSS", "4×4"]
+    static let grids = ["OFF", "3×3", "PHI", "SPIRAL", "SPIRAL R", "DIAG", "CROSS", "4×4"]
     static let isoStops = [25, 32, 40, 50, 64, 80, 100, 125, 160, 200, 250, 320, 400, 500, 640, 800,
                            1000, 1250, 1600, 2000, 2500, 3200, 4000, 5000, 6400, 8000, 10000,
                            12800, 16000, 20000, 25600]

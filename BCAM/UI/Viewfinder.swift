@@ -204,6 +204,35 @@ struct GridOverlay: View {
             case "PHI": [0.382, 0.618].forEach { v($0); h($0) }
             case "DIAG": line(.zero, CGPoint(x: W, y: H)); line(CGPoint(x: W, y: 0), CGPoint(x: 0, y: H)); [1.0 / 3, 2.0 / 3].forEach { v($0); h($0) }
             case "CROSS": v(0.5); h(0.5)
+            case "SPIRAL", "SPIRAL R":
+                // golden spiral (Fibonacci squares + quarter arcs), drawn in a 1.618×1 box stretched to the frame
+                let flip = kind == "SPIRAL R"
+                let phi = 1.6180339887
+                func P(_ x: Double, _ y: Double) -> CGPoint {
+                    let nx = x / phi
+                    return CGPoint(x: (flip ? 1 - nx : nx) * W, y: y * H)
+                }
+                var x = 0.0, y = 0.0, w = phi, hh = 1.0
+                for k in 0..<9 {
+                    var c = (0.0, 0.0), r = 0.0, a0 = 0.0
+                    switch k % 4 {
+                    case 0: r = hh; c = (x + hh, y + hh); a0 = .pi
+                        line(P(x + hh, y), P(x + hh, y + hh)); x += hh; w -= hh
+                    case 1: r = w; c = (x, y + w); a0 = 1.5 * .pi
+                        line(P(x, y + w), P(x + w, y + w)); y += w; hh -= w
+                    case 2: r = hh; c = (x + w - hh, y); a0 = 0
+                        line(P(x + w - hh, y), P(x + w - hh, y + hh)); w -= hh
+                    default: r = w; c = (x + w, y + hh - w); a0 = 0.5 * .pi
+                        line(P(x, y + hh - w), P(x + w, y + hh - w)); hh -= w
+                    }
+                    var arc = Path()
+                    for i in 0...16 {
+                        let t = a0 + Double(i) / 16 * 0.5 * .pi
+                        let pt = P(c.0 + r * cos(t), c.1 + r * sin(t))
+                        if i == 0 { arc.move(to: pt) } else { arc.addLine(to: pt) }
+                    }
+                    p.addPath(arc)
+                }
             default: break
             }
             ctx.stroke(p, with: .color(.white.opacity(0.45)), lineWidth: 1)
