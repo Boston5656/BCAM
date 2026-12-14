@@ -2,10 +2,33 @@ import SwiftUI
 import UIKit
 
 enum Theme {
-    static let accent = Color(red: 1, green: 0.18, blue: 0.18)
-    static let ink = Color(red: 0.17, green: 0.18, blue: 0.19)
-    static let lit = Color(white: 0.96)
+    // MARK: skins (body metal + dot colour), kept in UserDefaults
+    static let red = Color(red: 1, green: 0.18, blue: 0.18)
+    static let dotNames = ["WHITE", "RED", "BLUE", "YELLOW", "GREEN", "ORANGE"]
+    static let dotColors: [Color] = [Color(white: 0.96), Color(red: 1, green: 0.23, blue: 0.19), Color(red: 0.29, green: 0.66, blue: 1),
+                                     Color(red: 1, green: 0.82, blue: 0.23), Color(red: 0.24, green: 1, blue: 0.48), Color(red: 1, green: 0.54, blue: 0.12)]
+    static let bodyNames = ["SILVER", "BLACK", "WHITE"]
+    static var dotIdx = max(0, min(5, UserDefaults.standard.integer(forKey: "bcam.dots"))) {
+        didSet { UserDefaults.standard.set(dotIdx, forKey: "bcam.dots"); refresh() } }
+    static var bodyIdx = max(0, min(2, UserDefaults.standard.integer(forKey: "bcam.body"))) {
+        didSet { UserDefaults.standard.set(bodyIdx, forKey: "bcam.body") } }
+    private static func refresh() {
+        lit = dotColors[dotIdx]
+        accent = dotIdx == 1 ? Color(white: 0.96) : red     // red dots → white highlights
+    }
+    static var lit: Color = dotColors[max(0, min(5, UserDefaults.standard.integer(forKey: "bcam.dots")))]
+    static var accent: Color = UserDefaults.standard.integer(forKey: "bcam.dots") == 1 ? Color(white: 0.96) : red
+    static var litMid: Color { lit.opacity(0.62) }
+    static var ink: Color { bodyIdx == 1 ? Color(white: 0.70) : Color(red: 0.17, green: 0.18, blue: 0.19) }
     static let dimDot = Color(white: 0.085)
+    /// A silver grey value (0…1) mapped onto the chosen body metal.
+    static func metal(_ v: Double) -> Color {
+        switch bodyIdx {
+        case 1: return Color(white: 0.06 + v * 0.30)
+        case 2: return Color(white: 0.80 + v * 0.20)
+        default: return Color(white: v)
+        }
+    }
 
     /// Dot-matrix UI font (Doto, OFL, bundled by CI). Thai falls back to the system font automatically.
     static let hasDoto: Bool = UIFont.familyNames.contains("Doto")
@@ -37,11 +60,11 @@ enum Noise {
 struct BodyBackground: View {
     var body: some View {
         ZStack {
-            LinearGradient(colors: [Color(white: 0.87), Color(white: 0.79), Color(white: 0.84)],
+            LinearGradient(colors: [Theme.metal(0.87), Theme.metal(0.79), Theme.metal(0.84)],
                            startPoint: .topLeading, endPoint: .bottomTrailing)
             Image(uiImage: Noise.image)
                 .resizable(resizingMode: .tile)
-                .opacity(0.55)
+                .opacity(Theme.bodyIdx == 2 ? 0.3 : 0.55)
                 .blendMode(.overlay)
         }
         .ignoresSafeArea()
@@ -61,12 +84,12 @@ struct MetalKey<Label: View>: View {
             let h = min(g.size.height, wide ? g.size.width / 1.7 : g.size.width)
             ZStack {
                 Capsule()
-                    .fill(LinearGradient(colors: [Color(white: 0.52), Color(white: 0.93)], startPoint: .top, endPoint: .bottom))
+                    .fill(LinearGradient(colors: [Theme.metal(0.52), Theme.metal(0.93)], startPoint: .top, endPoint: .bottom))
                 Capsule()
-                    .fill(LinearGradient(colors: [Color(white: 0.30), Color(white: 0.55)], startPoint: .top, endPoint: .bottom))
+                    .fill(LinearGradient(colors: [Theme.metal(0.30), Theme.metal(0.55)], startPoint: .top, endPoint: .bottom))
                     .padding(h * 0.045)
                 Capsule()
-                    .fill(LinearGradient(colors: [Color(white: pressed ? 0.78 : 0.96), Color(white: pressed ? 0.68 : 0.80)],
+                    .fill(LinearGradient(colors: [Theme.metal(pressed ? 0.78 : 0.96), Theme.metal(pressed ? 0.68 : 0.80)],
                                          startPoint: .top, endPoint: .bottom))
                     .overlay(Capsule().strokeBorder(Color.white.opacity(0.75), lineWidth: 1))
                     .overlay(Image(uiImage: Noise.image).resizable(resizingMode: .tile).opacity(0.35).blendMode(.overlay).clipShape(Capsule()))

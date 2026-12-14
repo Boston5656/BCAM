@@ -117,6 +117,7 @@ enum DotIcons {
 
 struct ScreenKey: View {
     var wide = false
+    var aspect: CGFloat? = nil
     var shape: DotShape = .circle
     var cols = 21, rows = 21
     var live = false
@@ -128,12 +129,13 @@ struct ScreenKey: View {
 
     var body: some View {
         GeometryReader { g in
-            let h = min(g.size.height, wide ? g.size.width / 1.7 : g.size.width)
+            let ar = aspect ?? (wide ? 1.7 : 1)
+            let h = min(g.size.height, g.size.width / ar)
             ZStack {
                 Capsule()
-                    .fill(LinearGradient(colors: [Color(white: 0.52), Color(white: 0.93)], startPoint: .top, endPoint: .bottom))
+                    .fill(LinearGradient(colors: [Theme.metal(0.52), Theme.metal(0.93)], startPoint: .top, endPoint: .bottom))
                 Capsule()
-                    .fill(LinearGradient(colors: [Color(white: pressed ? 0.80 : 0.97), Color(white: pressed ? 0.62 : 0.72)],
+                    .fill(LinearGradient(colors: [Theme.metal(pressed ? 0.80 : 0.97), Theme.metal(pressed ? 0.62 : 0.72)],
                                          startPoint: .top, endPoint: .bottom))
                     .overlay(Image(uiImage: Noise.image).resizable(resizingMode: .tile).opacity(0.3).blendMode(.overlay).clipShape(Capsule()))
                     .padding(h * 0.045)
@@ -147,7 +149,7 @@ struct ScreenKey: View {
             }
             .frame(width: g.size.width, height: g.size.height)
         }
-        .aspectRatio(wide ? 1.7 : 1, contentMode: .fit)
+        .aspectRatio(aspect ?? (wide ? 1.7 : 1), contentMode: .fit)
         .contentShape(Capsule())
         .gesture(
             DragGesture(minimumDistance: 0)
@@ -203,7 +205,7 @@ struct Dial: View {
                         .rotationEffect(.degrees(Double(i) * 90))
                 }
                 Circle()
-                    .fill(LinearGradient(colors: [Color(white: 0.98), Color(white: 0.55)], startPoint: .topLeading, endPoint: .bottomTrailing))
+                    .fill(LinearGradient(colors: [Theme.metal(0.98), Theme.metal(0.55)], startPoint: .topLeading, endPoint: .bottomTrailing))
                     .shadow(color: .black.opacity(0.35), radius: s * 0.03, y: s * 0.02)
                 Circle()
                     .fill(Color(white: 0.015))
@@ -214,7 +216,7 @@ struct Dial: View {
                 }
                 .padding(s * 0.045)
                 Circle()
-                    .fill(LinearGradient(colors: [Color(white: 0.45), Color(white: 0.97)], startPoint: .topLeading, endPoint: .bottomTrailing))
+                    .fill(LinearGradient(colors: [Theme.metal(0.45), Theme.metal(0.97)], startPoint: .topLeading, endPoint: .bottomTrailing))
                     .frame(width: s * 0.40, height: s * 0.40)
                 MetalKey(onDown: onCenterDown, action: onCenter) { EmptyView() }
                     .frame(width: s * 0.36, height: s * 0.36)
@@ -259,7 +261,7 @@ struct Dial: View {
         let ringsN = 5
         let pitch = (rOut - rIn) / CGFloat(ringsN - 1)
         let t = now.timeIntervalSinceReferenceDate * 1000
-        let W = Theme.lit, RED = Theme.accent, BODY = Color(white: 0.72), REF = Color(white: 0.34), SPLASH = Color(white: 0.45)
+        let W = Theme.lit, RED = Theme.accent, BODY = Theme.litMid, REF = Color(white: 0.34), SPLASH = Color(white: 0.45)
         let adjusting = now.timeIntervalSince(lastStep) < 1.2
         let vu = recording && !adjusting
         let ws = water

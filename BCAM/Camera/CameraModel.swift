@@ -27,11 +27,12 @@ final class CameraModel: NSObject, ObservableObject {
     static let modes = ["MODE", "EV", "SHUTTER", "ISO", "WB", "LOOK", "FX", "FLASH", "RATIO", "FILE", "MP", "GRID", "LENS", "ZOOM", "FLIP", "SOUND", "WMARK", "KEEP", "VRES", "FPS", "FAVONLY"]
     static let settingsPages: [[String]] = [["MODE", "EV", "SHUTTER", "ISO", "WB", "LOOK", "FX", "FLASH", "LENS"],
                                             ["RATIO", "FILE", "MP", "ZOOM", "GRID", "WMARK", "KEEP", "FLIP", "SOUND"],
-                                            ["GRIP", "LUT+", "GALLERY", "FAVONLY", "VRES", "FPS", "NAME", "PILL", "RESET"]]
+                                            ["GRIP", "LUT+", "GALLERY", "FAVONLY", "VRES", "FPS", "NAME", "PILL", "RESET"],
+                                            ["BODY", "DOTS", "SLIDER", "GRID", "LOOK", "ZOOM", "WMARK", "SOUND", "ABOUT"]]
     static let tileTitles = ["EV": "EXPOSURE", "WB": "WHITE BAL", "LOOK": "LOOK / LUT", "WMARK": "WATERMARK", "KEEP": "KEEP ORIGINAL",
-                             "LUT+": "IMPORT LUT", "GRIP": "GRIP", "GALLERY": "GALLERY", "FAVONLY": "LUT LIST", "VRES": "VIDEO RES", "FPS": "VIDEO FPS", "FX": "8/16 BIT", "MODE": "MODE", "NAME": "LED NAME", "PILL": "— KEY"]
+                             "LUT+": "IMPORT LUT", "GRIP": "GRIP", "GALLERY": "GALLERY", "FAVONLY": "LUT LIST", "VRES": "VIDEO RES", "FPS": "VIDEO FPS", "FX": "8/16 BIT", "MODE": "MODE", "NAME": "LED NAME", "PILL": "— KEY", "BODY": "BODY", "DOTS": "DOT COLOUR", "SLIDER": "SCROLL STRIP"]
     static let tileHints = ["EV": "RING", "SHUTTER": "LEFT KNOB", "ISO": "RIGHT KNOB", "LOOK": "ALL LUTS", "GRIP": "KNOB · SHORTCUT ›",
-                            "LUT+": ".CUBE · .PNG", "GALLERY": "PHOTOS ›", "WMARK": "WATERMARK", "KEEP": "SAVE CLEAN COPY", "FAVONLY": "★ ONLY", "FLASH": "LED / SCREEN", "RESET": "DEFAULTS", "MODE": "PHOTO / VIDEO", "NAME": "BOTTOM BAR", "PILL": "KEY FACE"]
+                            "LUT+": ".CUBE · .PNG", "GALLERY": "PHOTOS ›", "WMARK": "WATERMARK", "KEEP": "SAVE CLEAN COPY", "FAVONLY": "★ ONLY", "FLASH": "LED / SCREEN", "RESET": "DEFAULTS", "MODE": "PHOTO / VIDEO", "NAME": "BOTTOM BAR", "PILL": "KEY FACE", "BODY": "SILVER / BLACK / WHITE", "DOTS": "ALL DISPLAYS", "SLIDER": "STRIP CONTROLS", "ABOUT": "VERSION"]
     static let evValues: [Float] = (-9...9).map { Float((Double($0) / 3.0 * 10).rounded() / 10) }
     static let wbValues = [0] + Array(stride(from: 2300, through: 10000, by: 100))
     static let ratios: [(Int, Int)] = [(16, 9), (4, 3), (3, 2), (1, 1), (21, 9)]
@@ -97,6 +98,10 @@ final class CameraModel: NSObject, ObservableObject {
     @Published var vresIdx = 0
     @Published var fpsIdx = 1
     @Published var isRecording = false
+    @Published var skinTick = 0                         // bump to redraw everything after a skin change
+    @Published var stripTarget = UserDefaults.standard.string(forKey: "bcam.strip") ?? "ZOOM" {
+        didSet { UserDefaults.standard.set(stripTarget, forKey: "bcam.strip") } }
+    var stripUntil = Date.distantPast
     @Published var modeAnimAt: Date? = nil          // ● key: PHOTO blink / VIDEO run animation
     @Published var ledName = UserDefaults.standard.string(forKey: "bcam.ledName") ?? "ホ゛ストン" {
         didSet { UserDefaults.standard.set(ledName, forKey: "bcam.ledName") } }
@@ -526,6 +531,9 @@ final class CameraModel: NSObject, ObservableObject {
         case "RESET": return "ALL"
         case "ABOUT": return "B•CAM"
         case "NAME": return ledName
+        case "BODY": return Theme.bodyNames[Theme.bodyIdx]
+        case "DOTS": return Theme.dotNames[Theme.dotIdx]
+        case "SLIDER": return stripTarget
         case "PILL": return Self.pillNames[max(0, min(3, pillStyle))]
         case "MODE": return videoMode ? "VIDEO" : "PHOTO"
         case "EV": return label("EV")

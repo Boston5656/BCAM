@@ -36,6 +36,9 @@ extension CameraModel {
         switch m {
         case "MODE": return ["PHOTO", "VIDEO"]
         case "PILL": return Self.pillNames
+        case "BODY": return Theme.bodyNames
+        case "DOTS": return Theme.dotNames
+        case "SLIDER": return Self.stripTargets
         case "EV": return Self.evValues.map { ($0 >= 0 ? "+" : "") + String(format: "%.1f EV", $0) }
         case "SHUTTER": return ["AUTO"] + shValues.map { Self.shutterLabel($0) }
         case "ISO": return ["AUTO"] + isoValues.map { "ISO \($0)" }
@@ -63,6 +66,9 @@ extension CameraModel {
         switch m {
         case "MODE": return videoMode ? 1 : 0
         case "PILL": return pillStyle
+        case "BODY": return Theme.bodyIdx
+        case "DOTS": return Theme.dotIdx
+        case "SLIDER": return Self.stripTargets.firstIndex(of: stripTarget) ?? 0
         case "EV": return evIdx
         case "SHUTTER": return shIdx
         case "ISO": return isoIdx
@@ -93,6 +99,9 @@ extension CameraModel {
         let wasManual = manualActive
         switch m {
         case "MODE": if videoMode != (i == 1) { setVideoMode(i == 1); animateModeKey() }
+        case "BODY": Theme.bodyIdx = i; skinTick += 1
+        case "DOTS": Theme.dotIdx = i; skinTick += 1
+        case "SLIDER": stripTarget = Self.stripTargets[i]
         case "PILL": pillStyle = i; if i == 1 { DispatchQueue.main.async { self.askText("PILL") } }
         case "EV": evIdx = i; applyExposure()
         case "SHUTTER": shIdx = i; manualChanged(from: wasManual) { applyExposure() }
@@ -380,6 +389,30 @@ extension CameraModel {
 
 // MARK: - dot-matrix keys
 extension CameraModel {
+    static let stripTargets = ["ZOOM", "EV", "SHUTTER", "ISO", "WB", "LOOK"]
+
+    /// Focal length (35 mm equivalent) of what the back camera currently frames.
+    var focalText: String {
+        guard lenses.indices.contains(lensIdx) else { return "--MM" }
+        if lenses[lensIdx].device.position == .front { return "FRONT" }
+        return "\(Int((24 * zoom / max(zoomBase, 0.01)).rounded()))MM"
+    }
+
+    /// Scroll strip: one ridge = one step of its target.
+    func stripStep(_ d: Int) {
+        stripUntil = Date().addingTimeInterval(1.2)
+        if stripTarget == "ZOOM" { setZoom(zoom * pow(1.06, CGFloat(d))) }
+        else { stepMode(stripTarget, d); save() }
+        Haptics.tick()
+        objectWillChange.send()
+    }
+
+    /// Top display: what the strip is changing (for a moment), otherwise the usual readout.
+    var topDisplay: String {
+        if Date() < stripUntil { return stripTarget == "ZOOM" ? focalText : label(stripTarget) }
+        return topText
+    }
+
     /// ● key: PHOTO ⇄ VIDEO (in sub-menus / gallery / settings it still selects).
     func modeKey() {
         if optionMode != nil || galleryOpen || settingsOpen { nextMode(); return }

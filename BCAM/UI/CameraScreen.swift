@@ -47,10 +47,14 @@ struct CameraScreen: View {
     }
 
     private func rightPanel(width rw: CGFloat, height ph: CGFloat) -> some View {
-        let key = ph * 0.135
-        let dial = min(rw * 0.52, ph * 0.29)
+        let topH = min(ph * 0.13, rw * 0.7 / 3.4)
+        let key = min(rw * 0.2, ph * 0.13)
+        let gap = rw * 0.035
+        let stripW = key * 0.62
+        let dial = min(rw - key - stripW - gap * 2, ph * 0.36)
+        let infoH = ph * 0.27
         return VStack(spacing: 0) {
-            let topH = min(ph * 0.14, rw * 0.7 / 3.4)
+            // FN + top display
             HStack(spacing: rw * 0.04) {
                 ScreenKey(cols: 17, rows: 17, onDown: { cam.fnDown() }, action: { cam.fnUp() }) { px, _ in
                     px.center7("FN", 5, cam.fnHeld ? Theme.accent : Theme.lit)
@@ -62,99 +66,90 @@ struct CameraScreen: View {
                             DotPanel(segments: [DotSegment(text: Meter.shared.dbText, accent: true)])
                         }
                     } else {
-                        DotPanel(segments: [DotSegment(text: cam.topText, accent: cam.menuOpen || cam.settingsEditing || cam.fnHeld)])
+                        GlitchPanel(key: "top", accent: { true }, text: { cam.topDisplay })
                     }
                 }
-                .frame(width: rw * 0.7, height: topH)
+                .frame(height: topH)
             }
-            Spacer(minLength: dial * 0.16)
-            Dial(fraction: cam.dialFraction, recording: cam.isRecording,
-                 onStep: { cam.step($0) }, onCenterDown: { cam.centerDown() }, onCenter: { cam.centerUp() })
-                .frame(width: dial, height: dial)
-            Spacer(minLength: dial * 0.12)
-            HStack(spacing: 6) {
-                Text("DIAL · \(cam.dialLabel)")
-                Circle().fill(grip.connected ? Theme.accent : Color(white: 0.6)).frame(width: 5, height: 5)
-            }
-            .font(Theme.dot(max(8, ph * 0.03)))
-            .tracking(2)
-            .foregroundStyle(Theme.ink.opacity(0.75))
-            Spacer(minLength: 4)
-            Grid(horizontalSpacing: rw * 0.06, verticalSpacing: ph * 0.03) {
-                GridRow {
+            .frame(width: rw)
+            Spacer(minLength: ph * 0.03)
+            HStack(alignment: .top, spacing: gap) {
+                // keys stacked under FN: shutter · PHOTO/VIDEO · play
+                VStack(spacing: key * 0.22) {
                     ScreenKey(live: cam.isRecording, fps: 12, action: { cam.shoot() }) { px, d in
                         if cam.videoMode {
                             let on = !cam.isRecording || Int(d.timeIntervalSinceReferenceDate / 0.32) % 2 == 0
                             for y in 5...15 { for x in 5...15 {
-                                if on { px.set(x, y, Theme.accent) }
+                                if on { px.set(x, y, Theme.red) }
                                 else if x == 5 || x == 15 || y == 5 || y == 15 { px.set(x, y, Color(red: 0.35, green: 0.1, blue: 0.09)) }
                             } }
                         } else {
-                            for y in 0..<21 { for x in 0..<21 where pow(Double(x) - 10, 2) + pow(Double(y) - 10, 2) <= 44 { px.set(x, y, Theme.accent) } }
+                            for y in 0..<21 { for x in 0..<21 where pow(Double(x) - 10, 2) + pow(Double(y) - 10, 2) <= 44 { px.set(x, y, Theme.red) } }
                         }
                     }
-                    .frame(height: key)
-                    ScreenKey(wide: true, shape: .capsule, cols: 42, rows: 11,
-                              live: cam.pillStyle == 2 || (cam.pillStyle == 1 && DotPix.w7(cam.pillText) > 36), fps: 20,
-                              onDown: { cam.menuDown() }, action: { cam.menuUp() }) { px, d in
-                        switch cam.pillStyle {
-                        case 1, 2, 3:
-                            let str: String
-                            if cam.pillStyle == 1 { str = cam.pillText }
-                            else if cam.pillStyle == 2 {
-                                let f = DateFormatter(); f.dateFormat = "HH:mm"; f.timeZone = TimeZone(identifier: "Asia/Bangkok"); str = f.string(from: d)
-                            } else { str = String(format: "%04d", cam.shots) }
-                            let w = DotPix.w7(str)
-                            if w <= 36 { px.center7(str, 2, Theme.lit) }
-                            else {
-                                let L = w + 42 + 8
-                                let off = Int(d.timeIntervalSinceReferenceDate * 1000 / 45) % L
-                                px.text7(str, 42 - off, 2, Theme.lit)
-                            }
-                        default:
-                            for x in 9..<33 { px.set(x, 5, Theme.lit) }
-                        }
-                    }
-                    .frame(height: key)
-                }
-                GridRow {
+                    .frame(width: key, height: key)
                     ScreenKey(live: cam.modeAnimAt != nil, action: { cam.modeKey() }) { px, d in
                         if let a = cam.modeAnimAt {
                             let e = d.timeIntervalSince(a) * 1000
-                            if cam.videoMode {
-                                px.text3("VIDEO", Int(e / 22) - 19, 8, Theme.accent)
-                            } else if Int(e / 170) % 2 == 0 {
-                                px.text3("PHOTO", 1, 8, Theme.lit)
-                            }
-                        } else if cam.videoMode {
-                            px.bitmap(DotIcons.video, 4, 6, Theme.lit)
-                        } else {
-                            px.bitmap(DotIcons.photo, 4, 5, Theme.lit)
-                        }
+                            if cam.videoMode { px.text3("VIDEO", Int(e / 22) - 19, 8, Theme.accent) }
+                            else if Int(e / 170) % 2 == 0 { px.text3("PHOTO", 1, 8, Theme.lit) }
+                        } else if cam.videoMode { px.bitmap(DotIcons.video, 4, 6, Theme.lit) }
+                        else { px.bitmap(DotIcons.photo, 4, 5, Theme.lit) }
                     }
-                    .frame(height: key)
-                    Group {
-                        if cam.isRecording {
-                            TimelineView(.periodic(from: .now, by: 0.5)) { _ in
-                                DotPanel(segments: [DotSegment(text: "•" + cam.recordingTime)])
-                            }
-                        } else {
-                            DotPanel(segments: [DotSegment(text: cam.shutterDisplay, accent: cam.currentMode == "SHUTTER")])
-                        }
-                    }
-                    .frame(width: key * 2.2, height: key * 0.82)
-                }
-                GridRow {
+                    .frame(width: key, height: key)
                     ScreenKey(action: { if cam.galleryOpen { cam.galleryOpen = false } else { cam.openGallery() } }) { px, _ in
                         px.bitmap(DotIcons.play, 8, 7, cam.galleryOpen ? Theme.accent : Theme.lit)
                     }
-                    .frame(height: key)
-                    DotPanel(segments: [DotSegment(text: cam.isoDisplay, accent: cam.currentMode == "ISO")])
-                        .frame(width: key * 2.2, height: key * 0.82)
+                    .frame(width: key, height: key)
+                }
+                VStack(alignment: .trailing, spacing: ph * 0.012) {
+                    HStack(alignment: .center, spacing: gap) {
+                        ScrollStrip(live: { Date() < cam.stripUntil }, onStep: { cam.stripStep($0) })
+                            .frame(width: stripW, height: dial * 0.94)
+                        Dial(fraction: cam.dialFraction, recording: cam.isRecording,
+                             onStep: { cam.step($0) }, onCenterDown: { cam.centerDown() }, onCenter: { cam.centerUp() })
+                            .frame(width: dial, height: dial)
+                    }
+                    HStack(spacing: 6) {
+                        Text("DIAL · \(cam.dialLabel)")
+                        Circle().fill(grip.connected ? Theme.accent : Theme.metal(0.6)).frame(width: 5, height: 5)
+                    }
+                    .font(Theme.dot(max(8, ph * 0.028)))
+                    .tracking(2)
+                    .foregroundStyle(Theme.ink.opacity(0.75))
+                    .frame(width: dial)
+                    pillKey
+                        .frame(width: dial + stripW + gap, height: key * 0.92)
                 }
             }
-            Spacer(minLength: 0)
+            Spacer(minLength: ph * 0.03)
+            InfoPanel(cam: cam)
+                .frame(width: rw, height: infoH)
         }
         .frame(width: rw, height: ph)
+    }
+
+    private var pillKey: some View {
+        ScreenKey(wide: true, aspect: 3.4, shape: .capsule, cols: 52, rows: 11,
+                  live: cam.pillStyle == 2 || (cam.pillStyle == 1 && DotPix.w7(cam.pillText) > 46), fps: 20,
+                  onDown: { cam.menuDown() }, action: { cam.menuUp() }) { px, d in
+            switch cam.pillStyle {
+            case 1, 2, 3:
+                let str: String
+                if cam.pillStyle == 1 { str = cam.pillText }
+                else if cam.pillStyle == 2 {
+                    let f = DateFormatter(); f.dateFormat = "HH:mm"; f.timeZone = TimeZone(identifier: "Asia/Bangkok"); str = f.string(from: d)
+                } else { str = String(format: "%04d", cam.shots) }
+                let w = DotPix.w7(str)
+                if w <= 46 { px.center7(str, 2, Theme.lit) }
+                else {
+                    let L = w + 52 + 8
+                    let off = Int(d.timeIntervalSinceReferenceDate * 1000 / 45) % L
+                    px.text7(str, 52 - off, 2, Theme.lit)
+                }
+            default:
+                for x in 12..<40 { px.set(x, 5, Theme.lit) }
+            }
+        }
     }
 }

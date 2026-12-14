@@ -44,6 +44,7 @@ struct RootView: View {
         ZStack {
             Color.black.ignoresSafeArea()
             CameraScreen(cam: cam, grip: grip)
+                .id(cam.skinTick)                     // rebuild with the new body / dot colours
                 .opacity(showSplash ? 0 : 1)
             if cam.screenFlashOn { Color.white.ignoresSafeArea().allowsHitTesting(false) }
             if showSplash {

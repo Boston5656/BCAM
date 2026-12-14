@@ -89,8 +89,8 @@ struct Viewfinder: View {
             }
             .frame(width: g.size.width, height: g.size.height)
             .background(Color.black)
-            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Color.black, lineWidth: 2))
+            .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(Color.black, lineWidth: 2))
             .shadow(color: .white.opacity(0.35), radius: 0, x: 0, y: 1)
         }
     }
@@ -102,45 +102,17 @@ struct Viewfinder: View {
         let pad = size.height * 0.07
         let ev = CameraModel.evValues[cam.evIdx]
         let meter = cam.isoIdx > 0 && cam.shIdx > 0 ? cam.meterOffset : ev
+        // everything else lives on the info panel; the viewfinder keeps only frame marks, count and meter
         return ZStack {
-            Brackets().stroke(Color.white.opacity(0.9), lineWidth: 1.2)
+            Brackets().stroke(Theme.lit.opacity(0.9), style: StrokeStyle(lineWidth: 2.2, lineCap: .round, dash: [0.01, 6]))
             VStack(spacing: 0) {
-                HStack {
-                    HStack(spacing: 4) {
-                        Circle().fill(Theme.accent).frame(width: fs * 0.55, height: fs * 0.55)
-                        Text(cam.label("LOOK"))
-                    }
-                    Spacer()
-                    Text(String(format: "%04d", cam.shots))
-                    Spacer()
-                    HStack(spacing: 4) {
-                        Text("ISO").foregroundStyle(.black).padding(.horizontal, 3).background(Color.white)
-                        Text("\(CameraModel.safeInt(cam.liveISO))")
-                    }
-                }
-                .padding(.horizontal, pad * 1.4).padding(.top, pad)
+                Text(String(format: "%04d", cam.shots)).padding(.top, pad)
                 Spacer()
-                HStack(alignment: .bottom) {
-                    Image(systemName: "battery.75percent").font(.system(size: fs * 1.1))
-                    Spacer()
-                    EVScale(value: meter).frame(width: size.width * 0.32, height: fs * 2.2)
-                    Spacer()
-                    Text(String(format: "F%.1f ", cam.aperture.isFinite ? cam.aperture : 0) + cam.shutterDisplay)
-                }
-                .padding(.horizontal, pad * 1.4).padding(.bottom, pad)
+                EVScale(value: meter).frame(width: size.width * 0.32, height: fs * 2.2).padding(.bottom, pad)
             }
-            VStack(alignment: .leading, spacing: fs * 0.8) {
-                Text("AF-C")
-                Text(cam.label("WB")).foregroundStyle(cam.currentMode == "WB" ? Theme.accent : .white)
-                Text(cam.label("RATIO"))
-                Text(cam.label("FILE") + " " + cam.label("MP"))
-                Text(cam.label("LENS") == "FRONT" ? "FRONT " + cam.zoomDisplay : cam.zoomDisplay)
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-            .padding(.leading, pad * 1.4)
         }
         .font(font)
-        .foregroundStyle(.white)
+        .foregroundStyle(Theme.lit)
         .shadow(color: .black.opacity(0.6), radius: 1.5)
     }
 }
@@ -175,7 +147,7 @@ struct EVScale: View {
                 var p = Path()
                 p.move(to: CGPoint(x: x, y: major ? y0 : (y0 + y1) / 2))
                 p.addLine(to: CGPoint(x: x, y: y1))
-                ctx.stroke(p, with: .color(.white), lineWidth: major ? 1.4 : 1)
+                ctx.stroke(p, with: .color(Theme.lit), lineWidth: major ? 1.4 : 1)
             }
             let v = CGFloat(value.isFinite ? max(-3, min(3, value)) : 0)
             let x = size.width * (0.5 + 0.42 * v / 3)
@@ -184,7 +156,7 @@ struct EVScale: View {
             t.addLine(to: CGPoint(x: x - 5, y: size.height))
             t.addLine(to: CGPoint(x: x + 5, y: size.height))
             t.closeSubpath()
-            ctx.fill(t, with: .color(abs(v) > 0.05 ? Theme.accent : .white))
+            ctx.fill(t, with: .color(abs(v) > 0.05 ? Theme.accent : Theme.lit))
         }
     }
 }
@@ -235,7 +207,7 @@ struct GridOverlay: View {
                 }
             default: break
             }
-            ctx.stroke(p, with: .color(.white.opacity(0.45)), lineWidth: 1)
+            ctx.stroke(p, with: .color(Theme.lit.opacity(0.6)), style: StrokeStyle(lineWidth: 2, lineCap: .round, dash: [0.01, 6]))
         }
     }
 }
