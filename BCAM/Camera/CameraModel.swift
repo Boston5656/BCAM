@@ -222,7 +222,7 @@ final class CameraModel: NSObject, ObservableObject {
         }
         let front = dev.position == .front
         if let c = videoOut.connection(with: .video) {
-            let a: CGFloat = front ? 180 : 0
+            let a: CGFloat = 0   // landscape-right UI: both cameras need 0° (front at 180° showed upside down)
             if c.isVideoRotationAngleSupported(a) { c.videoRotationAngle = a }
         }
         session.commitConfiguration()
