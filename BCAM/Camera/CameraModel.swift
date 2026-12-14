@@ -60,6 +60,15 @@ final class CameraModel: NSObject, ObservableObject {
     @Published var afTarget: CGPoint?     // normalised in the visible picture
     @Published var afStamp = Date.distantPast
     @Published var authorized = true
+    @Published var gripSetupOpen = false
+    @Published var gripMap: [Int] = [0, 1, 2]          // index into gripTargets, per control
+    @Published var gripRev: [Bool] = [false, false, false]
+    @Published var gripEcho = ""
+
+    static let gripControls = ["LEFT KNOB", "RIGHT KNOB", "RING"]
+    static let gripTargets = ["SHUTTER", "ISO", "EV", "WB", "LOOK", "RATIO", "LENS", "GRID", "DIAL", "OFF"]
+    private var focusBeepAt: Date?
+    private var lastBackIdx = 0
 
     let renderer = PreviewRenderer()
     let session = AVCaptureSession()
@@ -108,7 +117,7 @@ final class CameraModel: NSObject, ObservableObject {
                 self.updatePreviewLook()
             }
         }
-        poll = Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { [weak self] _ in self?.pollDevice() }
+        poll = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in self?.pollDevice() }
         NotificationCenter.default.addObserver(self, selector: #selector(subjectChanged),
                                                name: AVCaptureDevice.subjectAreaDidChangeNotification, object: nil)
     }
@@ -275,16 +284,64 @@ final class CameraModel: NSObject, ObservableObject {
 
     func handleGrip(_ code: UInt8) {
         switch code {
-        case 0x10: direct("SHUTTER", -1)
-        case 0x11: direct("SHUTTER", 1)
-        case 0x08: direct("ISO", -1)
-        case 0x09: direct("ISO", 1)
-        case 0x05: direct("EV", -1)
-        case 0x06: direct("EV", 1)
-        case 0x01: tapFocus(CGPoint(x: 0.5, y: 0.5))
-        case 0x18: shoot()
+        case 0x10: gripTurn(0, -1)
+        case 0x11: gripTurn(0, 1)
+        case 0x08: gripTurn(1, -1)
+        case 0x09: gripTurn(1, 1)
+        case 0x05: gripTurn(2, -1)
+        case 0x06: gripTurn(2, 1)
+        case 0x01: gripEcho = "HALF PRESS → AF"; tapFocus(CGPoint(x: 0.5, y: 0.5))
+        case 0x18: gripEcho = "FULL PRESS → SHOOT"; shoot()
         default: break
         }
+    }
+
+    func gripTurn(_ control: Int, _ dir: Int) {
+        guard gripMap.indices.contains(control) else { return }
+        let target = Self.gripTargets[max(0, min(Self.gripTargets.count - 1, gripMap[control]))]
+        let d = gripRev[control] ? -dir : dir
+        gripEcho = "\(Self.gripControls[control]) \(d > 0 ? "▶" : "◀") \(target)"
+        switch target {
+        case "OFF": return
+        case "DIAL": step(d)
+        default:
+            if gripSetupOpen { stepMode(target, d) } else { direct(target, d) }
+        }
+    }
+
+    func cycleGrip(_ control: Int, _ dir: Int) {
+        let n = Self.gripTargets.count
+        gripMap[control] = ((gripMap[control] + dir) % n + n) % n
+        saveGrip(); Haptics.tick()
+    }
+
+    func toggleGripReverse(_ control: Int) {
+        gripRev[control].toggle()
+        saveGrip(); Haptics.tick()
+    }
+
+    private func saveGrip() {
+        store.set(gripMap, forKey: "bcam.gripMap")
+        store.set(gripRev, forKey: "bcam.gripRev")
+    }
+
+    /// Swipe up/down on the viewfinder: front ↔ back camera.
+    func toggleFront() {
+        guard !lenses.isEmpty else { return }
+        let isFront = lenses.indices.contains(lensIdx) && lenses[lensIdx].device.position == .front
+        let target: Int?
+        if isFront {
+            target = lenses.indices.contains(lastBackIdx) ? lastBackIdx : 0
+        } else {
+            lastBackIdx = lensIdx
+            target = lenses.firstIndex { $0.device.position == .front }
+        }
+        guard let t = target, t != lensIdx else { return }
+        lensIdx = t
+        let d = lenses[t].device
+        sessionQ.async { self.configure(d) }
+        Haptics.tap()
+        save()
     }
 
     // MARK: labels
@@ -315,6 +372,8 @@ final class CameraModel: NSObject, ObservableObject {
         default: return ""
         }
     }
+
+    var gripConnectedHint: String { "หมุน knob หรือกดชัตเตอร์บนกริปเพื่อทดสอบ" }
 
     var shutterDisplay: String { shIdx == 0 ? Self.shutterLabel(liveShutter) : label("SHUTTER") }
     var isoDisplay: String { isoIdx == 0 ? "ISO\(Self.safeInt(liveISO))" : label("ISO") }
@@ -365,6 +424,14 @@ final class CameraModel: NSObject, ObservableObject {
     /// Reads live values; in shutter- or ISO-priority, steers the automatic one toward the meter.
     private func pollDevice() {
         guard let d = device else { return }
+        if let t = focusBeepAt {
+            let e = Date().timeIntervalSince(t)
+            if (e > 0.18 && !d.isAdjustingFocus) || e > 1.5 {
+                focusBeepAt = nil
+                Sounds.shared.playFocus()
+                Haptics.tick()
+            }
+        }
         let iso = d.iso, dur = d.exposureDuration.seconds, off = d.exposureTargetOffset
         if iso.isFinite { liveISO = iso }
         if dur.isFinite && dur > 0 { liveShutter = dur }
@@ -393,6 +460,7 @@ final class CameraModel: NSObject, ObservableObject {
     func tapFocus(_ point: CGPoint) {
         afTarget = point
         afStamp = Date()
+        focusBeepAt = Date()
         let cs = PreviewRenderer.cropSize(frameAspect: frameAspect, ratio: renderer.ratio)
         let p = CGPoint(x: (1 - cs.width) / 2 + point.x * cs.width, y: (1 - cs.height) / 2 + point.y * cs.height)
         sessionQ.async { [weak self] in
@@ -430,7 +498,7 @@ final class CameraModel: NSObject, ObservableObject {
     func updateRenderRatio() {
         let r = Self.ratios[ratioIdx]
         let base = CGFloat(r.0) / CGFloat(r.1)
-        renderer.ratio = portrait ? 1 / base : base
+        renderer.ratio = base   // viewfinder never rotates; the saved photo does
     }
 
     // MARK: capture
@@ -521,6 +589,8 @@ final class CameraModel: NSObject, ObservableObject {
         fileIdx = min(g("file", 0), Self.files.count - 1)
         mpIdx = g("mp", 99); gridIdx = min(g("grid", 1), Self.grids.count - 1)
         lensIdx = g("lens", 0); shots = g("shots", 0)
+        if let m = store.array(forKey: "bcam.gripMap") as? [Int], m.count == 3 { gripMap = m.map { max(0, min(Self.gripTargets.count - 1, $0)) } }
+        if let r = store.array(forKey: "bcam.gripRev") as? [Bool], r.count == 3 { gripRev = r }
     }
 }
 

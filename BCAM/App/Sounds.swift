@@ -11,6 +11,7 @@ final class Sounds {
     }
 
     private var shutter: AVAudioPlayer?
+    private var focus: AVAudioPlayer?
     private var ticks: [AVAudioPlayer] = []
     private var next = 0
 
@@ -19,6 +20,7 @@ final class Sounds {
         try? s.setCategory(.playback, mode: .default, options: [.mixWithOthers])
         try? s.setActive(true)
         shutter = load("shutter", volume: 1)
+        focus = load("focus", volume: 0.5)
         ticks = (0..<4).compactMap { _ in load("tick", volume: 0.45) }
     }
 
@@ -32,6 +34,12 @@ final class Sounds {
 
     func playShutter() {
         guard enabled, let p = shutter else { return }
+        p.currentTime = 0
+        p.play()
+    }
+
+    func playFocus() {
+        guard enabled, let p = focus else { return }
         p.currentTime = 0
         p.play()
     }
