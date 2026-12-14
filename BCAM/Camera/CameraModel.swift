@@ -154,11 +154,6 @@ final class CameraModel: NSObject, ObservableObject {
             videoOut.setSampleBufferDelegate(self, queue: videoQ)
             if session.canAddOutput(videoOut) { session.addOutput(videoOut) }
         }
-        let fmt = dev.activeFormat
-        let dims = Self.uniqueByMP(fmt.supportedMaxPhotoDimensions)
-        if let biggest = dims.last { photoOut.maxPhotoDimensions = biggest }
-        photoOut.maxPhotoQualityPrioritization = .quality
-
         let front = dev.position == .front
         if let c = videoOut.connection(with: .video) {
             let a: CGFloat = front ? 180 : 0
@@ -167,6 +162,14 @@ final class CameraModel: NSObject, ObservableObject {
         }
         session.commitConfiguration()
         device = dev
+
+        // Only now (after commit) is activeFormat the one chosen by the .photo preset.
+        let fmt = dev.activeFormat
+        let dims = Self.uniqueByMP(fmt.supportedMaxPhotoDimensions)
+        if let biggest = dims.last, photoOut.connection(with: .video) != nil {
+            photoOut.maxPhotoDimensions = biggest
+        }
+        photoOut.maxPhotoQualityPrioritization = .quality
 
         let d = CMVideoFormatDescriptionGetDimensions(fmt.formatDescription)
         frameAspect = CGFloat(max(d.width, d.height)) / CGFloat(max(1, min(d.width, d.height)))
@@ -434,7 +437,10 @@ final class CameraModel: NSObject, ObservableObject {
             let codec: AVVideoCodecType = job.heif ? .hevc : .jpeg
             let s = self.photoOut.availablePhotoCodecTypes.contains(codec)
                 ? AVCapturePhotoSettings(format: [AVVideoCodecKey: codec]) : AVCapturePhotoSettings()
-            if let dims = dims { s.maxPhotoDimensions = dims }
+            if let dims = dims {
+                let cap = self.photoOut.maxPhotoDimensions
+                if Int(dims.width) * Int(dims.height) <= Int(cap.width) * Int(cap.height) { s.maxPhotoDimensions = dims }
+            }
             s.photoQualityPrioritization = .balanced
             if let c = self.photoOut.connection(with: .video), c.isVideoRotationAngleSupported(angle) {
                 c.videoRotationAngle = angle

@@ -25,12 +25,14 @@ targets:
       path: BCAM/Info.plist
       properties:
         CFBundleDisplayName: "B•CAM"
-        CFBundleShortVersionString: "0.1.0"
-        CFBundleVersion: "1"
+        CFBundleShortVersionString: "0.1.1"
+        CFBundleVersion: "2"
         UILaunchScreen:
           UIColorName: LaunchBlack
         UISupportedInterfaceOrientations: [UIInterfaceOrientationLandscapeRight]
         UIRequiresFullScreen: true
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
         UIStatusBarHidden: true
         UIViewControllerBasedStatusBarAppearance: false
         NSCameraUsageDescription: "B•CAM ใช้กล้องเพื่อถ่ายภาพ"

@@ -3,6 +3,17 @@ import AVKit
 
 final class AppDelegate: NSObject, UIApplicationDelegate {
     func application(_ application: UIApplication,
+                     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
+        // Remember the last Objective-C exception so the next launch can show what went wrong.
+        NSSetUncaughtExceptionHandler { e in
+            let msg = "\(e.name.rawValue): \(e.reason ?? "")\n" + e.callStackSymbols.prefix(6).joined(separator: "\n")
+            UserDefaults.standard.set(msg, forKey: "bcam.crash")
+            UserDefaults.standard.synchronize()
+        }
+        return true
+    }
+
+    func application(_ application: UIApplication,
                      supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask {
         .landscapeRight
     }
@@ -26,6 +37,7 @@ struct RootView: View {
     @StateObject private var cam = CameraModel()
     @StateObject private var grip = RetroBar()
     @State private var showSplash = true
+    @State private var crash = UserDefaults.standard.string(forKey: "bcam.crash")
 
     var body: some View {
         ZStack {
@@ -38,6 +50,19 @@ struct RootView: View {
                     withAnimation(.easeOut(duration: 0.45)) { showSplash = false }
                 }
                 .transition(.opacity)
+            }
+            if let c = crash, !showSplash {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("LAST CRASH — แคปหน้านี้ส่งมา แล้วแตะเพื่อปิด").bold()
+                    Text(c).textSelection(.enabled)
+                }
+                .font(.system(size: 10, design: .monospaced))
+                .foregroundStyle(.white)
+                .padding(12)
+                .frame(maxWidth: 520, alignment: .leading)
+                .background(Color.red.opacity(0.85))
+                .clipShape(RoundedRectangle(cornerRadius: 8))
+                .onTapGesture { UserDefaults.standard.removeObject(forKey: "bcam.crash"); crash = nil }
             }
         }
         // Volume buttons / Camera Control (and the grip shutter, which sends volume keys)
