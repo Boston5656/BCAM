@@ -50,6 +50,7 @@ struct DotText: View {
 /// Bottom LED strip: name │ clock (blinks + slides in every 5 s) │ live histogram.
 struct LEDBar: View {
     var hist: [Float]
+    var name = "ホ゛ストン"
     /// When set (gallery), replaces the clock and histogram.
     var info: String? = nil
     private static let fmt: DateFormatter = {
@@ -94,7 +95,6 @@ struct LEDBar: View {
             }
         }
         let sep = Color(white: 0.42)
-        let name = "ホ゛ストン"
         text(name, 2, Theme.lit)
         let d1 = 2 + name.count * 6 + 2
         for y in 2..<(rows - 2) { put(d1, y, sep) }

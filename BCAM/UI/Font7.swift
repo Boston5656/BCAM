@@ -80,6 +80,10 @@ enum Font7 {
     private static let table: [Character: [Bool]] = raw.mapValues { bits in bits.map { b in b == "1" } }
     private static let blank = [Bool](repeating: false, count: 35)
 
+    static func has(_ c: Character) -> Bool {
+        table[c] != nil || String(c).uppercased().count == 1 && table[Character(String(c).uppercased())] != nil
+    }
+
     static func glyph(_ c: Character) -> [Bool] {
         if let g = table[c] { return g }
         let up = String(c).uppercased()

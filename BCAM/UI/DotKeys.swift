@@ -1,0 +1,351 @@
+import SwiftUI
+import CoreMotion
+
+// MARK: - sensors shared by the donut dial (not @Published: the dial reads them every frame)
+
+final class Meter {
+    static let shared = Meter()
+    private let mm = CMMotionManager()
+    private var users = 0
+    /// Gravity in device coordinates (portrait axes). Upright landscape-right ≈ (-1, 0, 0).
+    var g = SIMD3<Double>(-1, 0, 0)
+    /// Microphone level in dB (AVCaptureAudioChannel.averagePowerLevel), -160…0.
+    var audioL: Float = -160
+    var audioR: Float = -160
+    var channels = 1
+
+    func startMotion() {
+        users += 1
+        guard users == 1, mm.isDeviceMotionAvailable else { return }
+        mm.deviceMotionUpdateInterval = 1.0 / 30
+        mm.startDeviceMotionUpdates(to: .main) { [weak self] m, _ in
+            guard let m else { return }
+            self?.g = SIMD3(m.gravity.x, m.gravity.y, m.gravity.z)
+        }
+    }
+
+    func stopMotion() {
+        users = max(0, users - 1)
+        if users == 0 { mm.stopDeviceMotionUpdates() }
+    }
+
+    var dbText: String {
+        let d = max(audioL, audioR)
+        return d.isFinite ? "\(Int(max(-60, d).rounded()))DB" : "-60DB"
+    }
+}
+
+// MARK: - dot bitmap
+
+enum DotShape { case rect, circle, capsule }
+
+struct DotPix {
+    let cols: Int, rows: Int
+    var lit: [Int: Color] = [:]
+    init(_ cols: Int, _ rows: Int) { self.cols = cols; self.rows = rows }
+
+    mutating func set(_ x: Int, _ y: Int, _ c: Color) {
+        guard x >= 0, y >= 0, x < cols, y < rows else { return }
+        lit[y * cols + x] = c
+    }
+    static func w7(_ s: String) -> Int { max(0, s.count * 6 - 1) }
+    mutating func text7(_ s: String, _ x: Int, _ y: Int, _ c: Color) {
+        var cx = x
+        for ch in s {
+            let g = Font7.glyph(ch)
+            for j in 0..<7 { for i in 0..<5 where g[j * 5 + i] { set(cx + i, y + j, c) } }
+            cx += 6
+        }
+    }
+    mutating func center7(_ s: String, _ y: Int, _ c: Color) { text7(s, (cols - Self.w7(s)) / 2, y, c) }
+
+    static let mini: [Character: String] = [
+        "P": "110101110100100", "H": "101101111101101", "O": "010101101101010", "T": "111010010010010",
+        "V": "101101101101010", "I": "111010010010111", "D": "110101101101110", "E": "111100110100111"]
+    mutating func text3(_ s: String, _ x: Int, _ y: Int, _ c: Color) {
+        var cx = x
+        for ch in s {
+            if let g = Self.mini[ch] {
+                for (k, b) in g.enumerated() where b == "1" { set(cx + k % 3, y + k / 3, c) }
+            }
+            cx += 4
+        }
+    }
+    mutating func bitmap(_ rows: [String], _ x: Int, _ y: Int, _ c: Color) {
+        for (j, r) in rows.enumerated() { for (i, v) in r.enumerated() where v != "." { set(x + i, y + j, c) } }
+    }
+
+    func draw(_ ctx: GraphicsContext, _ size: CGSize, shape: DotShape, pad: CGFloat = 0.6) {
+        let p = min(size.width / (CGFloat(cols) + pad * 2), size.height / (CGFloat(rows) + pad * 2))
+        guard p > 0.3 else { return }
+        let ox = (size.width - p * CGFloat(cols)) / 2, oy = (size.height - p * CGFloat(rows)) / 2
+        let R = Double(rows) / 2
+        var dim = Path()
+        var groups = [Color: Path]()
+        for y in 0..<rows {
+            for x in 0..<cols {
+                let fx = Double(x) + 0.5, fy = Double(y) + 0.5
+                switch shape {
+                case .circle:
+                    let dx = fx - Double(cols) / 2, dy = fy - Double(rows) / 2
+                    if dx * dx + dy * dy > pow(Double(cols) / 2 - 0.25, 2) { continue }
+                case .capsule:
+                    let xc = min(max(fx, R), Double(cols) - R)
+                    if hypot(fx - xc, fy - R) > R - 0.1 { continue }
+                case .rect: break
+                }
+                let c = lit[y * cols + x]
+                let r = p * (c == nil ? 0.21 : 0.38)
+                let rect = CGRect(x: ox + CGFloat(fx) * p - r, y: oy + CGFloat(fy) * p - r, width: 2 * r, height: 2 * r)
+                if let c { groups[c, default: Path()].addEllipse(in: rect) } else { dim.addEllipse(in: rect) }
+            }
+        }
+        ctx.fill(dim, with: .color(Theme.dimDot))
+        for (c, path) in groups { ctx.fill(path, with: .color(c)) }
+    }
+}
+
+enum DotIcons {
+    static let photo = ["....XXXX.....", "XXXXXXXXXXXXX", "X...........X", "X....XXX....X", "X...X...X...X",
+                        "X...X...X..XX", "X...X...X...X", "X....XXX....X", "X...........X", "XXXXXXXXXXXXX"]
+    static let video = ["XXXXXXXXX.....", "X.......X...XX", "X.......X..XXX", "X.......X.XXXX", "X.......XXXXXX",
+                        "X.......X.XXXX", "X.......X..XXX", "X.......X...XX", "XXXXXXXXX....."]
+    static let play = ["XX......", "XXXX....", "XXXXXX..", "XXXXXXXX", "XXXXXX..", "XXXX....", "XX......"]
+}
+
+// MARK: - metal key with a black dot-matrix face
+
+struct ScreenKey: View {
+    var wide = false
+    var shape: DotShape = .circle
+    var cols = 21, rows = 21
+    var live = false
+    var fps: Double = 30
+    var onDown: (() -> Void)? = nil
+    var action: () -> Void
+    var paint: (inout DotPix, Date) -> Void
+    @State private var pressed = false
+
+    var body: some View {
+        GeometryReader { g in
+            let h = min(g.size.height, wide ? g.size.width / 1.7 : g.size.width)
+            ZStack {
+                Capsule()
+                    .fill(LinearGradient(colors: [Color(white: 0.52), Color(white: 0.93)], startPoint: .top, endPoint: .bottom))
+                Capsule()
+                    .fill(LinearGradient(colors: [Color(white: pressed ? 0.80 : 0.97), Color(white: pressed ? 0.62 : 0.72)],
+                                         startPoint: .top, endPoint: .bottom))
+                    .overlay(Image(uiImage: Noise.image).resizable(resizingMode: .tile).opacity(0.3).blendMode(.overlay).clipShape(Capsule()))
+                    .padding(h * 0.045)
+                    .shadow(color: .black.opacity(pressed ? 0.15 : 0.3), radius: h * 0.025, y: h * (pressed ? 0.005 : 0.02))
+                Capsule()
+                    .fill(Color(white: 0.015))
+                    .overlay(Capsule().strokeBorder(Color.black, lineWidth: 1.2))
+                    .overlay(face.padding(h * 0.05).clipShape(Capsule()))
+                    .padding(h * 0.11)
+                    .scaleEffect(pressed ? 0.975 : 1)
+            }
+            .frame(width: g.size.width, height: g.size.height)
+        }
+        .aspectRatio(wide ? 1.7 : 1, contentMode: .fit)
+        .contentShape(Capsule())
+        .gesture(
+            DragGesture(minimumDistance: 0)
+                .onChanged { _ in if !pressed { pressed = true; Haptics.tap(); onDown?() } }
+                .onEnded { _ in pressed = false; action() }
+        )
+    }
+
+    @ViewBuilder private var face: some View {
+        if live {
+            TimelineView(.animation(minimumInterval: 1 / fps)) { tl in canvas(tl.date) }
+        } else {
+            canvas(Date())
+        }
+    }
+
+    private func canvas(_ d: Date) -> some View {
+        Canvas { ctx, size in
+            var px = DotPix(cols, rows)
+            paint(&px, d)
+            px.draw(ctx, size, shape: shape)
+        }
+    }
+}
+
+// MARK: - donut dial: dot-matrix ring (level · water fill · sound meter)
+
+final class WaterState {
+    var lv: Double? = nil
+    var agit = 0.25
+    var vuL = 0.0, vuR = 0.0, vuAgit = 0.3, peak = 0.0, peakT = Date.distantPast
+}
+
+struct Dial: View {
+    var fraction: Double
+    var recording: Bool
+    var onStep: (Int) -> Void
+    var onCenterDown: () -> Void = {}
+    var onCenter: () -> Void
+    @State private var acc: Double = 0
+    @State private var lastA: Double?
+    @State private var lastStep = Date.distantPast
+    @State private var water = WaterState()
+
+    var body: some View {
+        GeometryReader { g in
+            let s = min(g.size.width, g.size.height)
+            ZStack {
+                ForEach(0..<4, id: \.self) { i in
+                    Circle().fill(Color(white: 0.25))
+                        .frame(width: s * 0.045, height: s * 0.045)
+                        .offset(y: -s * 0.56)
+                        .rotationEffect(.degrees(Double(i) * 90))
+                }
+                Circle()
+                    .fill(LinearGradient(colors: [Color(white: 0.98), Color(white: 0.55)], startPoint: .topLeading, endPoint: .bottomTrailing))
+                    .shadow(color: .black.opacity(0.35), radius: s * 0.03, y: s * 0.02)
+                Circle()
+                    .fill(Color(white: 0.015))
+                    .overlay(Circle().strokeBorder(Color.black, lineWidth: 1.2))
+                    .padding(s * 0.045)
+                TimelineView(.animation(minimumInterval: 1.0 / 30)) { tl in
+                    Canvas { ctx, size in draw(ctx, size, tl.date) }
+                }
+                .padding(s * 0.045)
+                Circle()
+                    .fill(LinearGradient(colors: [Color(white: 0.45), Color(white: 0.97)], startPoint: .topLeading, endPoint: .bottomTrailing))
+                    .frame(width: s * 0.40, height: s * 0.40)
+                MetalKey(onDown: onCenterDown, action: onCenter) { EmptyView() }
+                    .frame(width: s * 0.36, height: s * 0.36)
+            }
+            .frame(width: s, height: s)
+            .position(x: g.size.width / 2, y: g.size.height / 2)
+            .contentShape(Circle())
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 3)
+                    .onChanged { v in
+                        let c = CGPoint(x: g.size.width / 2, y: g.size.height / 2)
+                        let r = hypot(v.location.x - c.x, v.location.y - c.y)
+                        guard r > s * 0.2 else { return }
+                        let a = atan2(v.location.y - c.y, v.location.x - c.x) * 180 / .pi
+                        if let l = lastA {
+                            var d = a - l
+                            if d > 180 { d -= 360 }
+                            if d < -180 { d += 360 }
+                            acc += d
+                            while acc >= 18 { acc -= 18; turn(1) }
+                            while acc <= -18 { acc += 18; turn(-1) }
+                        }
+                        lastA = a
+                    }
+                    .onEnded { _ in lastA = nil; acc = 0 }
+            )
+        }
+        .onChange(of: fraction) { _, _ in lastStep = Date() }   // grip knobs fill the water too
+        .onAppear { Meter.shared.startMotion() }
+        .onDisappear { Meter.shared.stopMotion() }
+    }
+
+    private func turn(_ d: Int) {
+        lastStep = Date()
+        onStep(d); Haptics.tick(); Sounds.shared.playTick()
+    }
+
+    private func draw(_ ctx: GraphicsContext, _ size: CGSize, _ now: Date) {
+        let S = min(size.width, size.height)
+        let c = CGPoint(x: size.width / 2, y: size.height / 2)
+        let rOut = S * 0.455, rIn = S * 0.245
+        let ringsN = 5
+        let pitch = (rOut - rIn) / CGFloat(ringsN - 1)
+        let t = now.timeIntervalSinceReferenceDate * 1000
+        let W = Theme.lit, RED = Theme.accent, BODY = Color(white: 0.72), REF = Color(white: 0.34), SPLASH = Color(white: 0.45)
+        let adjusting = now.timeIntervalSince(lastStep) < 1.2
+        let vu = recording && !adjusting
+        let ws = water
+
+        // water level (normalised: y from -1 top to +1 bottom, in units of rOut)
+        let lv0 = ws.lv ?? fraction
+        let dv = fraction - lv0
+        ws.lv = lv0 + dv * 0.12
+        ws.agit = max(0.25, ws.agit * 0.97 + abs(dv) * 6)
+        let amp = min(0.075, 0.016 + ws.agit * 0.04)
+        let yw = 1.03 - (ws.lv ?? 0) * 2.06
+
+        // sound
+        if vu {
+            let m = Meter.shared
+            func norm(_ d: Float) -> Double { d.isFinite ? max(0, min(1, (Double(d) + 60) / 60)) : 0 }
+            func ease(_ cur: Double, _ tg: Double) -> Double { tg > cur ? cur + (tg - cur) * 0.5 : cur + (tg - cur) * 0.08 }
+            let pL = ws.vuL, pR = ws.vuR
+            ws.vuL = ease(ws.vuL, norm(m.audioL)); ws.vuR = ease(ws.vuR, norm(m.audioR))
+            ws.vuAgit = max(0.3, ws.vuAgit * 0.93 + (abs(ws.vuL - pL) + abs(ws.vuR - pR)) * 12)
+            let mx = max(ws.vuL, ws.vuR)
+            if mx >= ws.peak || now.timeIntervalSince(ws.peakT) > 1.5 { ws.peak = mx; ws.peakT = now }
+        }
+        let stereo = Meter.shared.channels > 1
+
+        // level
+        let gv = Meter.shared.g
+        let flat = abs(gv.z) > 0.85
+        let roll = -atan2(-gv.y, -gv.x) * 180 / .pi
+        let tiltDir = atan2(-gv.y, gv.x) * 180 / .pi
+        let tiltMag = asin(min(1, hypot(gv.x, gv.y))) * 180 / .pi
+        let isLevel = flat ? tiltMag < 1 : abs(roll) < 0.8
+
+        func angDiff(_ a: Double, _ b: Double) -> Double {
+            var d = (a - b).truncatingRemainder(dividingBy: 360)
+            if d > 180 { d -= 360 }; if d < -180 { d += 360 }
+            return abs(d)
+        }
+
+        var dim = Path()
+        var groups = [Color: Path]()
+        for ri in 0..<ringsN {
+            let r = rIn + pitch * CGFloat(ri)
+            let n = Int((2 * .pi * r / pitch).rounded())
+            for k in 0..<n {
+                let a = Double(k) / Double(n) * 360       // 0 = top, clockwise
+                let sx = sin(a * .pi / 180), sy = -cos(a * .pi / 180)
+                let xn = sx * Double(r / rOut), y = sy * Double(r / rOut)   // normalised, y down (-1 top … +1 bottom)
+                var col: Color? = nil
+                if adjusting {
+                    let surf = yw + amp * sin(xn * 8 + t * 0.007) + amp * 0.45 * sin(xn * 17 - t * 0.011)
+                    if y > surf + 0.07 { col = BODY } else if y > surf { col = W }
+                    else if y > surf - 0.04, sin(xn * 30 + t * 0.02) > 0.85, ws.agit > 0.6 { col = SPLASH }
+                    if col != nil, fraction >= 0.999, y < 0.15 { col = RED }
+                    if fraction <= 0.001 { col = nil }
+                } else if vu {
+                    let lvl = stereo ? (xn < 0 ? ws.vuL : ws.vuR) : max(ws.vuL, ws.vuR)
+                    let am = min(0.08, 0.012 + ws.vuAgit * 0.024)
+                    let surf = 1.03 - lvl * 2.06 + am * sin(xn * 9.5 + t * 0.012) + am * 0.5 * sin(xn * 20 - t * 0.017)
+                    if y > surf + 0.07 { col = BODY } else if y > surf { col = W }
+                    if col != nil, y < 1.03 - 0.85 * 2.06 { col = RED }
+                    let ypk = 1.03 - ws.peak * 2.06
+                    if col == nil, ri == ringsN - 1, abs(y - ypk) < 0.05, ws.peak > 0.05 { col = RED }
+                    if col == nil, stereo, abs(xn) < 0.025, ri >= 1 { col = Color(white: 0.2) }
+                } else if flat {
+                    if isLevel {
+                        if ri == 2 || ri == 3 { col = RED } else if ri == 4, k % 3 == 0 { col = Color(red: 0.35, green: 0.1, blue: 0.09) }
+                    } else {
+                        let span = min(150, 12 + tiltMag * 10)
+                        let on = angDiff(a, tiltDir) <= span / 2
+                        if on { col = ri <= min(4, Int(tiltMag / 2.5)) + 1 ? W : Color(white: 0.23) }
+                        if !on, ri == ringsN - 1, k % max(1, n / 8) == 0 { col = REF }
+                    }
+                } else {
+                    let h1 = 90 + roll, h2 = 270 + roll
+                    if angDiff(a, h1) <= 14 || angDiff(a, h2) <= 14 { col = isLevel ? RED : W }
+                    else if angDiff(a, 90) < 1.8 || angDiff(a, 270) < 1.8 { col = REF }
+                    else if ri == ringsN - 1, angDiff(a, 0) <= 3 { col = Color(white: 0.27) }
+                }
+                let p = CGPoint(x: c.x + CGFloat(sx) * r, y: c.y + CGFloat(sy) * r)
+                let rad = pitch * (col == nil ? 0.2 : 0.36)
+                let rect = CGRect(x: p.x - rad, y: p.y - rad, width: rad * 2, height: rad * 2)
+                if let col { groups[col, default: Path()].addEllipse(in: rect) } else { dim.addEllipse(in: rect) }
+            }
+        }
+        ctx.fill(dim, with: .color(Theme.dimDot))
+        for (col, path) in groups { ctx.fill(path, with: .color(col)) }
+    }
+}

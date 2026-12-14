@@ -27,11 +27,11 @@ final class CameraModel: NSObject, ObservableObject {
     static let modes = ["MODE", "EV", "SHUTTER", "ISO", "WB", "LOOK", "FX", "FLASH", "RATIO", "FILE", "MP", "GRID", "LENS", "ZOOM", "FLIP", "SOUND", "WMARK", "KEEP", "VRES", "FPS", "FAVONLY"]
     static let settingsPages: [[String]] = [["MODE", "EV", "SHUTTER", "ISO", "WB", "LOOK", "FX", "FLASH", "LENS"],
                                             ["RATIO", "FILE", "MP", "ZOOM", "GRID", "WMARK", "KEEP", "FLIP", "SOUND"],
-                                            ["GRIP", "LUT+", "GALLERY", "FAVONLY", "VRES", "FPS", "RESET", "ABOUT", "LOOK"]]
+                                            ["GRIP", "LUT+", "GALLERY", "FAVONLY", "VRES", "FPS", "NAME", "PILL", "RESET"]]
     static let tileTitles = ["EV": "EXPOSURE", "WB": "WHITE BAL", "LOOK": "LOOK / LUT", "WMARK": "WATERMARK", "KEEP": "KEEP ORIGINAL",
-                             "LUT+": "IMPORT LUT", "GRIP": "GRIP", "GALLERY": "GALLERY", "FAVONLY": "LUT LIST", "VRES": "VIDEO RES", "FPS": "VIDEO FPS", "FX": "8/16 BIT", "MODE": "MODE"]
+                             "LUT+": "IMPORT LUT", "GRIP": "GRIP", "GALLERY": "GALLERY", "FAVONLY": "LUT LIST", "VRES": "VIDEO RES", "FPS": "VIDEO FPS", "FX": "8/16 BIT", "MODE": "MODE", "NAME": "LED NAME", "PILL": "— KEY"]
     static let tileHints = ["EV": "RING", "SHUTTER": "LEFT KNOB", "ISO": "RIGHT KNOB", "LOOK": "ALL LUTS", "GRIP": "KNOB · SHORTCUT ›",
-                            "LUT+": ".CUBE · .PNG", "GALLERY": "PHOTOS ›", "WMARK": "WATERMARK", "KEEP": "SAVE CLEAN COPY", "FAVONLY": "★ ONLY", "FLASH": "LED / SCREEN", "RESET": "DEFAULTS", "MODE": "PHOTO / VIDEO"]
+                            "LUT+": ".CUBE · .PNG", "GALLERY": "PHOTOS ›", "WMARK": "WATERMARK", "KEEP": "SAVE CLEAN COPY", "FAVONLY": "★ ONLY", "FLASH": "LED / SCREEN", "RESET": "DEFAULTS", "MODE": "PHOTO / VIDEO", "NAME": "BOTTOM BAR", "PILL": "KEY FACE"]
     static let evValues: [Float] = (-9...9).map { Float((Double($0) / 3.0 * 10).rounded() / 10) }
     static let wbValues = [0] + Array(stride(from: 2300, through: 10000, by: 100))
     static let ratios: [(Int, Int)] = [(16, 9), (4, 3), (3, 2), (1, 1), (21, 9)]
@@ -96,6 +96,15 @@ final class CameraModel: NSObject, ObservableObject {
     @Published var vresIdx = 0
     @Published var fpsIdx = 1
     @Published var isRecording = false
+    @Published var modeAnimAt: Date? = nil          // ● key: PHOTO blink / VIDEO run animation
+    @Published var ledName = UserDefaults.standard.string(forKey: "bcam.ledName") ?? "ホ゛ストン" {
+        didSet { UserDefaults.standard.set(ledName, forKey: "bcam.ledName") } }
+    @Published var pillStyle = UserDefaults.standard.integer(forKey: "bcam.pillStyle") {
+        didSet { UserDefaults.standard.set(pillStyle, forKey: "bcam.pillStyle") } }
+    @Published var pillText = UserDefaults.standard.string(forKey: "bcam.pillText") ?? "BOSTON" {
+        didSet { UserDefaults.standard.set(pillText, forKey: "bcam.pillText") } }
+    @Published var promptKind: String? = nil
+    @Published var promptText = ""
     @Published var screenFlashOn = false
     var recStart = Date()
     var savedBrightness: CGFloat = -1
@@ -480,6 +489,7 @@ final class CameraModel: NSObject, ObservableObject {
         case "LUT+": importerOpen = true
         case "GALLERY": settingsOpen = false; openGallery()
         case "RESET": resetAll()
+        case "NAME": askText("NAME")
         case "ABOUT":
             toast = "B•CAM " + ((Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "") + " · ボストン"
             DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { self.toast = "" }
@@ -503,6 +513,8 @@ final class CameraModel: NSObject, ObservableObject {
         case "GALLERY": return "\(GalleryStore.shared.items.count)"
         case "RESET": return "ALL"
         case "ABOUT": return "B•CAM"
+        case "NAME": return ledName
+        case "PILL": return Self.pillNames[max(0, min(3, pillStyle))]
         case "MODE": return videoMode ? "VIDEO" : "PHOTO"
         case "EV": return label("EV")
         case "SHUTTER": return shIdx == 0 ? "AUTO" : label("SHUTTER")
@@ -1162,7 +1174,15 @@ final class CameraModel: NSObject, ObservableObject {
 // MARK: - frames
 extension CameraModel: AVCaptureVideoDataOutputSampleBufferDelegate, AVCaptureAudioDataOutputSampleBufferDelegate {
     func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
-        if output === audioOut { appendAudio(sampleBuffer); return }
+        if output === audioOut {
+            let ch = connection.audioChannels
+            if let a = ch.first {
+                Meter.shared.audioL = a.averagePowerLevel
+                Meter.shared.audioR = ch.count > 1 ? ch[1].averagePowerLevel : a.averagePowerLevel
+                Meter.shared.channels = ch.count
+            }
+            appendAudio(sampleBuffer); return
+        }
         guard let pb = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
         var img = CIImage(cvPixelBuffer: pb)
         if let f = previewFilter {

@@ -10,7 +10,8 @@ extension CameraModel {
     static let vresNames = ["4K", "1080P"]
     static let fpsValues = [24, 30, 60]
     static let onOff = ["OFF", "ON"]
-    static let actionTiles: Set<String> = ["GRIP", "LUT+", "GALLERY", "RESET", "ABOUT"]
+    static let actionTiles: Set<String> = ["GRIP", "LUT+", "GALLERY", "RESET", "ABOUT", "NAME"]
+    static let pillNames = ["DASH", "TEXT", "CLOCK", "SHOTS"]
 
     // MARK: - option sub-menu (small ••• list and big grid both open this)
 
@@ -34,6 +35,7 @@ extension CameraModel {
     func optionList(_ m: String) -> [String] {
         switch m {
         case "MODE": return ["PHOTO", "VIDEO"]
+        case "PILL": return Self.pillNames
         case "EV": return Self.evValues.map { ($0 >= 0 ? "+" : "") + String(format: "%.1f EV", $0) }
         case "SHUTTER": return ["AUTO"] + shValues.map { Self.shutterLabel($0) }
         case "ISO": return ["AUTO"] + isoValues.map { "ISO \($0)" }
@@ -60,6 +62,7 @@ extension CameraModel {
     func currentOption(_ m: String) -> Int {
         switch m {
         case "MODE": return videoMode ? 1 : 0
+        case "PILL": return pillStyle
         case "EV": return evIdx
         case "SHUTTER": return shIdx
         case "ISO": return isoIdx
@@ -89,7 +92,8 @@ extension CameraModel {
         let i = max(0, min(n - 1, i))
         let wasManual = manualActive
         switch m {
-        case "MODE": setVideoMode(i == 1)
+        case "MODE": if videoMode != (i == 1) { setVideoMode(i == 1); animateModeKey() }
+        case "PILL": pillStyle = i; if i == 1 { DispatchQueue.main.async { self.askText("PILL") } }
         case "EV": evIdx = i; applyExposure()
         case "SHUTTER": shIdx = i; manualChanged(from: wasManual) { applyExposure() }
         case "ISO": isoIdx = i; manualChanged(from: wasManual) { applyExposure() }
@@ -370,5 +374,61 @@ extension CameraModel {
     var recordingTime: String {
         let t = Int(Date().timeIntervalSince(recStart))
         return String(format: "%02d:%02d", t / 60, t % 60)
+    }
+}
+
+// MARK: - dot-matrix keys
+extension CameraModel {
+    /// ● key: PHOTO ⇄ VIDEO (in sub-menus / gallery / settings it still selects).
+    func modeKey() {
+        if optionMode != nil || galleryOpen || settingsOpen { nextMode(); return }
+        if menuOpen { openOptions(currentMode); return }
+        guard !isRecording else { Haptics.tick(); return }
+        setVideoMode(!videoMode)
+        animateModeKey()
+    }
+
+    func animateModeKey() {
+        let t = Date()
+        modeAnimAt = t
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.3) { if self.modeAnimAt == t { self.modeAnimAt = nil } }
+    }
+
+    /// 0…1 position of the setting the dial controls (for the water fill).
+    var dialFraction: Double {
+        let m = currentMode
+        let n = optionList(m).count
+        guard n > 1 else { return 0.5 }
+        return Double(max(0, min(n - 1, currentOption(m)))) / Double(n - 1)
+    }
+
+    func askText(_ kind: String) {
+        promptText = kind == "NAME" ? ledName : pillText
+        promptKind = kind
+    }
+
+    /// Keep only characters the 5×7 font can show; split ボ → ホ゛ so katakana with dakuten works.
+    static func dotSafe(_ s: String, max n: Int) -> String {
+        var out = ""
+        for u in s.decomposedStringWithCanonicalMapping.uppercased().unicodeScalars {
+            var ch = Character(u)
+            if u.value == 0x3099 { ch = "゛" } else if u.value == 0x309A { ch = "゜" }
+            if ch == " " || Font7.has(ch) { out.append(ch) }
+            if out.count >= n { break }
+        }
+        return out.trimmingCharacters(in: .whitespaces)
+    }
+
+    func commitPrompt() {
+        guard let k = promptKind else { return }
+        if k == "NAME" {
+            let s = Self.dotSafe(promptText, max: 12)
+            ledName = s.isEmpty ? "ホ゛ストン" : s
+        } else {
+            let s = Self.dotSafe(promptText, max: 24)
+            pillText = s.isEmpty ? "BOSTON" : s
+            pillStyle = 1
+        }
+        promptKind = nil
     }
 }
