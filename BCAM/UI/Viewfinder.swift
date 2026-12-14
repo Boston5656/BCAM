@@ -2,6 +2,7 @@ import SwiftUI
 
 struct Viewfinder: View {
     @ObservedObject var cam: CameraModel
+    @State private var pinchBase: CGFloat?
 
     var body: some View {
         GeometryReader { g in
@@ -16,6 +17,12 @@ struct Viewfinder: View {
                         cam.tapFocus(CGPoint(x: (v.location.x - fit.minX) / fit.width,
                                              y: (v.location.y - fit.minY) / fit.height))
                     })
+                    .simultaneousGesture(MagnificationGesture()
+                        .onChanged { v in
+                            if pinchBase == nil { pinchBase = cam.zoom }
+                            cam.pinchZoom(base: pinchBase ?? cam.zoom, scale: v)
+                        }
+                        .onEnded { _ in pinchBase = nil })
                     .simultaneousGesture(DragGesture(minimumDistance: 30).onEnded { v in
                         let h = v.translation.height, w = v.translation.width
                         if abs(h) > 60 && abs(h) > abs(w) * 1.5 { cam.toggleFront() }
@@ -36,6 +43,21 @@ struct Viewfinder: View {
                 if cam.gripSetupOpen { GripSetupOverlay(cam: cam).frame(width: g.size.width, height: g.size.height) }
                 if cam.settingsOpen { SettingsGridOverlay(cam: cam).frame(width: g.size.width, height: g.size.height) }
                 if cam.galleryOpen { GalleryOverlay(cam: cam).frame(width: g.size.width, height: g.size.height) }
+                if cam.optionMode != nil { OptionMenuOverlay(cam: cam).frame(width: g.size.width, height: g.size.height) }
+                if cam.isRecording {
+                    TimelineView(.periodic(from: .now, by: 0.5)) { _ in
+                        HStack(spacing: 6) {
+                            Circle().fill(Theme.accent).frame(width: 9, height: 9)
+                            Text("REC " + cam.recordingTime)
+                        }
+                        .font(Theme.dot(15)).foregroundStyle(.white)
+                        .padding(.horizontal, 10).padding(.vertical, 4)
+                        .background(Color.black.opacity(0.6)).clipShape(Capsule())
+                    }
+                    .frame(width: g.size.width, height: g.size.height, alignment: .top)
+                    .padding(.top, 10)
+                    .allowsHitTesting(false)
+                }
                 if !cam.toast.isEmpty {
                     Text(cam.toast)
                         .font(Theme.dot(12))
@@ -245,6 +267,7 @@ struct MenuOverlay: View {
         HStack {
             Spacer()
             VStack(spacing: 0) {
+                ScrollViewReader { proxy in
                 ScrollView(.vertical, showsIndicators: false) {
                 VStack(spacing: 0) {
                 ForEach(Array(CameraModel.modes.enumerated()), id: \.offset) { i, m in
@@ -256,9 +279,13 @@ struct MenuOverlay: View {
                     .padding(.horizontal, 12).padding(.vertical, 3)
                     .background(i == cam.mode ? Theme.accent : Color.clear)
                     .contentShape(Rectangle())
-                    .onTapGesture { cam.mode = i; Haptics.tick() }
+                    .id(i)
+                    .onTapGesture { cam.mode = i; cam.openOptions(m) }
                 }
                 }
+                }
+                .onAppear { proxy.scrollTo(cam.mode, anchor: .center) }
+                .onChange(of: cam.mode) { withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo(cam.mode, anchor: .center) } }
                 }
                 .frame(maxHeight: 190)
                 ForEach(["SETTINGS", "GALLERY", "GRIP SETUP"], id: \.self) { item in
@@ -340,5 +367,65 @@ struct GripSetupOverlay: View {
         .background(Color(white: 0.04).opacity(0.9))
         .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.white.opacity(0.25)))
         .clipShape(RoundedRectangle(cornerRadius: 8))
+    }
+}
+
+/// Sub-menu: every value of one setting. Dial / knob moves, ● or tap picks, centre key backs out.
+/// In LOOK, ••• (or the star) toggles ★ favourite.
+struct OptionMenuOverlay: View {
+    @ObservedObject var cam: CameraModel
+
+    var body: some View {
+        let m = cam.optionMode ?? ""
+        let items = cam.optionList(m)
+        let current = cam.currentOption(m)
+        HStack {
+            Spacer()
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    DotText(segments: [DotSegment(text: CameraModel.tileTitles[m] ?? m)], rows: 9).frame(width: 150, height: 18)
+                    Spacer()
+                    Text("✕").font(Theme.dot(14)).foregroundStyle(.white)
+                        .frame(width: 30, height: 26).contentShape(Rectangle())
+                        .onTapGesture { cam.closeOptions() }
+                }
+                ScrollViewReader { proxy in
+                    ScrollView(.vertical, showsIndicators: false) {
+                        VStack(spacing: 0) {
+                            ForEach(Array(items.enumerated()), id: \.offset) { i, label in
+                                HStack(spacing: 6) {
+                                    Text(i == current ? "●" : " ").foregroundStyle(Theme.accent)
+                                    Text(label)
+                                    Spacer()
+                                    if m == "LOOK" && i > 0 {
+                                        Text(label.hasPrefix("★") ? "★" : "☆")
+                                            .foregroundStyle(label.hasPrefix("★") ? Color.yellow : Color(white: 0.5))
+                                            .frame(width: 30).contentShape(Rectangle())
+                                            .onTapGesture { cam.toggleFavorite(orderIndex: i) }
+                                    }
+                                }
+                                .font(Theme.dot(13))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 10).padding(.vertical, 5)
+                                .background(i == cam.optionSel ? Theme.accent.opacity(0.85) : Color.clear)
+                                .contentShape(Rectangle())
+                                .id(i)
+                                .onTapGesture { cam.optionSel = i; cam.commitOption() }
+                            }
+                        }
+                    }
+                    .onAppear { proxy.scrollTo(cam.optionSel, anchor: .center) }
+                    .onChange(of: cam.optionSel) { withAnimation(.easeOut(duration: 0.12)) { proxy.scrollTo(cam.optionSel, anchor: .center) } }
+                }
+                Text(m == "LOOK" ? "DIAL = เลื่อน · ● = เลือก · ••• = ★ · กดกลาง = ออก" : "DIAL = เลื่อน · ● = เลือก · กดกลาง = ออก")
+                    .font(.system(size: 9)).foregroundStyle(Color(white: 0.5))
+            }
+            .padding(10)
+            .frame(width: 260)
+            .background(Color(white: 0.04).opacity(0.92))
+            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.white.opacity(0.25)))
+            .clipShape(RoundedRectangle(cornerRadius: 8))
+            .padding(.vertical, 8).padding(.trailing, 10)
+        }
     }
 }

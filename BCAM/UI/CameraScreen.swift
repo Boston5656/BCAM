@@ -65,10 +65,15 @@ struct CameraScreen: View {
             Grid(horizontalSpacing: rw * 0.06, verticalSpacing: ph * 0.03) {
                 GridRow {
                     MetalKey(action: { cam.shoot() }) {
-                        Circle().fill(Theme.accent).frame(width: key * 0.26, height: key * 0.26)
+                        if cam.videoMode {
+                            RoundedRectangle(cornerRadius: cam.isRecording ? 3 : key * 0.15)
+                                .fill(Theme.accent).frame(width: key * 0.28, height: key * 0.28)
+                        } else {
+                            Circle().fill(Theme.accent).frame(width: key * 0.26, height: key * 0.26)
+                        }
                     }
                     .frame(height: key)
-                    MetalKey(wide: true, action: { cam.menuPress() }) { Text("•••") }
+                    MetalKey(wide: true, onDown: { cam.menuDown() }, action: { cam.menuUp() }) { Text("•••") }
                         .frame(height: key)
                 }
                 GridRow {

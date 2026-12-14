@@ -1,0 +1,367 @@
+import AVFoundation
+import CoreImage
+import Photos
+import UIKit
+
+// Video, option sub-menus, LUT favourites, 8/16-bit FX, flash and smooth zoom.
+extension CameraModel {
+    static let fxNames = ["OFF", "8BIT", "16BIT"]
+    static let flashNames = ["OFF", "AUTO", "ON"]
+    static let vresNames = ["4K", "1080P"]
+    static let fpsValues = [24, 30, 60]
+    static let onOff = ["OFF", "ON"]
+    static let actionTiles: Set<String> = ["GRIP", "LUT+", "GALLERY", "RESET", "ABOUT"]
+
+    // MARK: - option sub-menu (small ••• list and big grid both open this)
+
+    func openOptions(_ m: String) {
+        guard !Self.actionTiles.contains(m), !optionList(m).isEmpty else { return }
+        optionMode = m
+        optionSel = currentOption(m)
+        if let i = Self.modes.firstIndex(of: m) { mode = i }
+        Haptics.tap()
+    }
+
+    func closeOptions() { optionMode = nil }
+
+    func commitOption() {
+        guard let m = optionMode else { return }
+        pick(m, optionSel)
+        optionMode = nil
+        Haptics.tap()
+    }
+
+    func optionList(_ m: String) -> [String] {
+        switch m {
+        case "MODE": return ["PHOTO", "VIDEO"]
+        case "EV": return Self.evValues.map { ($0 >= 0 ? "+" : "") + String(format: "%.1f EV", $0) }
+        case "SHUTTER": return ["AUTO"] + shValues.map { Self.shutterLabel($0) }
+        case "ISO": return ["AUTO"] + isoValues.map { "ISO \($0)" }
+        case "WB": return Self.wbValues.map { $0 == 0 ? "AUTO" : "\($0)K" }
+        case "LOOK": return lookOrder.map { (favLooks.contains(looks[$0].id) ? "★ " : "  ") + looks[$0].name }
+        case "FX": return Self.fxNames
+        case "FLASH": return Self.flashNames
+        case "RATIO": return Self.ratios.map { "\($0.0):\($0.1)" }
+        case "FILE": return Self.files
+        case "MP": return mpValues.map { "\(Self.mpOf($0))MP" }
+        case "GRID": return Self.grids
+        case "LENS", "ZOOM": return lenses.map { $0.label }
+        case "WMARK": return WatermarkStyle.allCases.map { $0.label }
+        case "VRES": return Self.vresNames
+        case "FPS": return Self.fpsValues.map { "\($0) FPS" }
+        case "KEEP", "FLIP", "SOUND", "FAVONLY": return Self.onOff
+        default: return []
+        }
+    }
+
+    func currentOption(_ m: String) -> Int {
+        switch m {
+        case "MODE": return videoMode ? 1 : 0
+        case "EV": return evIdx
+        case "SHUTTER": return shIdx
+        case "ISO": return isoIdx
+        case "WB": return wbIdx
+        case "LOOK": return lookOrder.firstIndex(of: lookIdx) ?? 0
+        case "FX": return fxIdx
+        case "FLASH": return flashIdx
+        case "RATIO": return ratioIdx
+        case "FILE": return fileIdx
+        case "MP": return mpIdx
+        case "GRID": return gridIdx
+        case "LENS", "ZOOM": return max(0, lensIdx)
+        case "WMARK": return wmStyle
+        case "VRES": return vresIdx
+        case "FPS": return fpsIdx
+        case "KEEP": return keepOriginal ? 1 : 0
+        case "FLIP": return flipFront ? 1 : 0
+        case "SOUND": return Sounds.shared.enabled ? 1 : 0
+        case "FAVONLY": return favOnly ? 1 : 0
+        default: return 0
+        }
+    }
+
+    func pick(_ m: String, _ i: Int) {
+        let n = optionList(m).count
+        guard n > 0 else { return }
+        let i = max(0, min(n - 1, i))
+        let wasManual = manualActive
+        switch m {
+        case "MODE": setVideoMode(i == 1)
+        case "EV": evIdx = i; applyExposure()
+        case "SHUTTER": shIdx = i; manualChanged(from: wasManual) { applyExposure() }
+        case "ISO": isoIdx = i; manualChanged(from: wasManual) { applyExposure() }
+        case "WB": wbIdx = i; manualChanged(from: wasManual) { applyWB() }
+        case "LOOK": lookIdx = lookOrder[i]; updatePreviewLook()
+        case "FX": fxIdx = i; updatePreviewLook()
+        case "FLASH": flashIdx = i
+        case "RATIO": ratioIdx = i
+        case "FILE": fileIdx = i
+        case "MP": mpIdx = i
+        case "GRID": gridIdx = i
+        case "LENS", "ZOOM": selectLens(i)
+        case "WMARK": wmStyle = i
+        case "VRES": vresIdx = i; if videoMode { reconfigureForMode() }
+        case "FPS": fpsIdx = i; if videoMode { reconfigureForMode() }
+        case "KEEP": keepOriginal = i == 1
+        case "FLIP": if flipFront != (i == 1) { stepMode("FLIP", 1) }
+        case "SOUND": Sounds.shared.enabled = i == 1
+        case "FAVONLY": favOnly = i == 1
+        default: break
+        }
+        save()
+    }
+
+    // MARK: - LUT favourites
+
+    /// STD first, then favourites, then (unless FAV ONLY) everything else.
+    var lookOrder: [Int] {
+        guard !looks.isEmpty else { return [0] }
+        let fav = looks.indices.filter { $0 > 0 && favLooks.contains(looks[$0].id) }
+        let rest = looks.indices.filter { $0 > 0 && !favLooks.contains(looks[$0].id) }
+        return [0] + fav + (favOnly && !fav.isEmpty ? [] : rest)
+    }
+
+    func toggleFavorite(orderIndex: Int) {
+        let order = lookOrder
+        guard order.indices.contains(orderIndex), order[orderIndex] > 0 else { return }
+        let id = looks[order[orderIndex]].id
+        let keep = order[orderIndex]
+        if favLooks.contains(id) { favLooks.remove(id) } else { favLooks.insert(id) }
+        if let ni = lookOrder.firstIndex(of: keep) { optionSel = ni }
+        store.set(Array(favLooks), forKey: "bcam.favLooks")
+        Haptics.tick()
+    }
+
+    func stepLook(_ dir: Int) {
+        let order = lookOrder
+        let pos = order.firstIndex(of: lookIdx) ?? 0
+        lookIdx = order[((pos + dir) % order.count + order.count) % order.count]
+        updatePreviewLook()
+    }
+
+    // MARK: - 8 / 16-bit FX
+
+    /// Pixel blocks + reduced palette. Block size is relative to the frame width, so preview, photo and video match.
+    static func applyFX(_ img: CIImage, level: Int) -> CIImage {
+        guard level > 0 else { return img }
+        let e = img.extent
+        let blocks: CGFloat = level == 1 ? 120 : 240
+        let px = CIFilter(name: "CIPixellate")
+        px?.setValue(img, forKey: kCIInputImageKey)
+        px?.setValue(max(2, e.width / blocks), forKey: kCIInputScaleKey)
+        px?.setValue(CIVector(x: e.minX, y: e.minY), forKey: kCIInputCenterKey)
+        var out = px?.outputImage ?? img
+        let po = CIFilter(name: "CIColorPosterize")
+        po?.setValue(out, forKey: kCIInputImageKey)
+        po?.setValue(level == 1 ? 5 : 10, forKey: "inputLevels")
+        out = po?.outputImage ?? out
+        return out.cropped(to: e)
+    }
+
+    // MARK: - flash
+
+    var isFront: Bool { lenses.indices.contains(lensIdx) && lenses[lensIdx].device.position == .front }
+
+    /// Front camera: white screen at full brightness instead of an LED.
+    func wantsScreenFlash() -> Bool {
+        guard isFront else { return false }
+        return flashIdx == 2 || (flashIdx == 1 && liveISO > 640)
+    }
+
+    func photoFlashMode() -> AVCaptureDevice.FlashMode {
+        let m: AVCaptureDevice.FlashMode = flashIdx == 2 ? .on : (flashIdx == 1 ? .auto : .off)
+        return photoOut.supportedFlashModes.contains(m) ? m : .off
+    }
+
+    func screenFlash(on: Bool) {
+        guard let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first else { return }
+        if on {
+            savedBrightness = scene.screen.brightness
+            scene.screen.brightness = 1
+            screenFlashOn = true
+        } else {
+            screenFlashOn = false
+            if savedBrightness >= 0 { scene.screen.brightness = savedBrightness; savedBrightness = -1 }
+        }
+    }
+
+    // MARK: - smooth zoom
+
+    /// Pinch on the viewfinder: continuous, no ramp lag.
+    func pinchZoom(base: CGFloat, scale: CGFloat) {
+        zoom = max(1, min(zoomBase * 20, base * scale))
+        applyRoute(animated: false)
+    }
+
+    // MARK: - video
+
+    func setVideoMode(_ on: Bool) {
+        guard on != videoMode else { return }
+        if isRecording { stopRecording() }
+        videoMode = on
+        if on {
+            AVCaptureDevice.requestAccess(for: .audio) { _ in
+                DispatchQueue.main.async { self.reconfigureForMode() }
+            }
+        } else {
+            reconfigureForMode()
+        }
+        updateRenderRatio()
+        save()
+    }
+
+    func presetForMode(_ dev: AVCaptureDevice) -> AVCaptureSession.Preset {
+        guard videoMode else { return .photo }
+        if vresIdx == 0, dev.supportsSessionPreset(.hd4K3840x2160) { return .hd4K3840x2160 }
+        return .hd1920x1080
+    }
+
+    func reconfigureForMode() {
+        guard let d = device else { return }
+        let wantAudio = videoMode && AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
+        let fps = Self.fpsValues[max(0, min(Self.fpsValues.count - 1, fpsIdx))]
+        sessionQ.async {
+            self.session.beginConfiguration()
+            let preset = self.presetForMode(d)
+            if self.session.canSetSessionPreset(preset) { self.session.sessionPreset = preset }
+            if wantAudio {
+                if self.audioInput == nil, let mic = AVCaptureDevice.default(for: .audio),
+                   let inp = try? AVCaptureDeviceInput(device: mic), self.session.canAddInput(inp) {
+                    self.session.addInput(inp); self.audioInput = inp
+                }
+                if !self.session.outputs.contains(self.audioOut), self.session.canAddOutput(self.audioOut) {
+                    self.audioOut.setSampleBufferDelegate(self, queue: self.videoQ)
+                    self.session.addOutput(self.audioOut)
+                }
+            } else {
+                if let a = self.audioInput { self.session.removeInput(a); self.audioInput = nil }
+                if self.session.outputs.contains(self.audioOut) { self.session.removeOutput(self.audioOut) }
+            }
+            self.session.commitConfiguration()
+            if self.videoMode { self.applyFrameRate(d, fps: fps) }
+            DispatchQueue.main.async { self.applyExposure(); self.applyWB() }
+        }
+    }
+
+    /// sessionQ
+    func applyFrameRate(_ d: AVCaptureDevice, fps: Int) {
+        let ok = d.activeFormat.videoSupportedFrameRateRanges.contains { $0.minFrameRate <= Double(fps) && Double(fps) <= $0.maxFrameRate }
+        guard ok, (try? d.lockForConfiguration()) != nil else { return }
+        let dur = CMTime(value: 1, timescale: CMTimeScale(fps))
+        d.activeVideoMinFrameDuration = dur
+        d.activeVideoMaxFrameDuration = dur
+        d.unlockForConfiguration()
+    }
+
+    func toggleRecording() {
+        if isRecording { stopRecording() } else { startRecording() }
+    }
+
+    func startRecording() {
+        let angle = captureAngle
+        let torch = flashIdx == 2 && !isFront
+        recStart = Date()
+        isRecording = true
+        Sounds.shared.playFocus()
+        Haptics.shutter()
+        sessionQ.async {
+            if torch, let d = self.device, d.hasTorch, (try? d.lockForConfiguration()) != nil {
+                d.torchMode = .on; d.unlockForConfiguration()
+            }
+        }
+        videoQ.async {
+            self.recordAngle = angle
+            self.writerState = 1          // start on next video frame
+        }
+    }
+
+    func stopRecording() {
+        isRecording = false
+        Haptics.shutter()
+        Sounds.shared.playFocus()
+        sessionQ.async {
+            if let d = self.device, d.hasTorch, d.torchMode == .on, (try? d.lockForConfiguration()) != nil {
+                d.torchMode = .off; d.unlockForConfiguration()
+            }
+        }
+        videoQ.async { self.finishWriter() }
+    }
+
+    /// videoQ
+    func appendVideo(_ img: CIImage, _ sb: CMSampleBuffer) {
+        let pts = CMSampleBufferGetPresentationTimeStamp(sb)
+        if writerState == 1 {
+            let w = Int(img.extent.width), h = Int(img.extent.height)
+            let url = FileManager.default.temporaryDirectory.appendingPathComponent("BCAM_\(Int(Date().timeIntervalSince1970)).mov")
+            guard let wr = try? AVAssetWriter(outputURL: url, fileType: .mov) else { writerState = 0; return }
+            let vi = AVAssetWriterInput(mediaType: .video, outputSettings: [
+                AVVideoCodecKey: AVVideoCodecType.hevc, AVVideoWidthKey: w, AVVideoHeightKey: h])
+            vi.expectsMediaDataInRealTime = true
+            vi.transform = CGAffineTransform(rotationAngle: recordAngle * .pi / 180)
+            let ad = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: vi, sourcePixelBufferAttributes: [
+                kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+                kCVPixelBufferWidthKey as String: w, kCVPixelBufferHeightKey as String: h])
+            if wr.canAdd(vi) { wr.add(vi) }
+            var ai: AVAssetWriterInput?
+            if session.outputs.contains(audioOut) {
+                let a = AVAssetWriterInput(mediaType: .audio, outputSettings: [
+                    AVFormatIDKey: kAudioFormatMPEG4AAC, AVNumberOfChannelsKey: 1, AVSampleRateKey: 48000, AVEncoderBitRateKey: 128000])
+                a.expectsMediaDataInRealTime = true
+                if wr.canAdd(a) { wr.add(a); ai = a }
+            }
+            guard wr.startWriting() else { writerState = 0; return }
+            wr.startSession(atSourceTime: pts)
+            assetWriter = wr; videoInput = vi; audioWriterInput = ai; pixelAdaptor = ad; writerURL = url
+            writerState = 2
+        }
+        guard writerState == 2, let vi = videoInput, vi.isReadyForMoreMediaData, let ad = pixelAdaptor,
+              let pool = ad.pixelBufferPool else { return }
+        var pb: CVPixelBuffer?
+        CVPixelBufferPoolCreatePixelBuffer(nil, pool, &pb)
+        guard let buf = pb else { return }
+        let src = img.transformed(by: CGAffineTransform(translationX: -img.extent.minX, y: -img.extent.minY))
+        ciContext.render(src, to: buf, bounds: CGRect(x: 0, y: 0, width: CVPixelBufferGetWidth(buf), height: CVPixelBufferGetHeight(buf)),
+                         colorSpace: CGColorSpace(name: CGColorSpace.sRGB))
+        ad.append(buf, withPresentationTime: pts)
+    }
+
+    /// videoQ
+    func appendAudio(_ sb: CMSampleBuffer) {
+        guard writerState == 2, let a = audioWriterInput, a.isReadyForMoreMediaData else { return }
+        a.append(sb)
+    }
+
+    /// videoQ
+    func finishWriter() {
+        guard writerState == 2, let wr = assetWriter, let url = writerURL else { writerState = 0; return }
+        writerState = 3
+        videoInput?.markAsFinished()
+        audioWriterInput?.markAsFinished()
+        let number = shots + 1
+        let lookName = looks.indices.contains(lookIdx) ? looks[lookIdx].name : "STD"
+        let meta = "VIDEO • " + Self.vresNames[max(0, min(1, vresIdx))] + " \(Self.fpsValues[max(0, min(2, fpsIdx))])P"
+        wr.finishWriting {
+            self.videoQ.async {
+                self.assetWriter = nil; self.videoInput = nil; self.audioWriterInput = nil; self.pixelAdaptor = nil
+                self.writerState = 0
+            }
+            guard wr.status == .completed else { return }
+            var newID: String?
+            PHPhotoLibrary.shared().performChanges({
+                let req = PHAssetCreationRequest.forAsset()
+                req.addResource(with: .video, fileURL: url, options: nil)
+                newID = req.placeholderForCreatedAsset?.localIdentifier
+            }, completionHandler: { ok, _ in
+                try? FileManager.default.removeItem(at: url)
+                guard ok, let id = newID else { return }
+                GalleryStore.shared.add(ShotRecord(id: id, number: number, date: Date(), meta: meta, look: lookName))
+                DispatchQueue.main.async { self.shots += 1; self.save() }
+            })
+        }
+    }
+
+    var recordingTime: String {
+        let t = Int(Date().timeIntervalSince(recStart))
+        return String(format: "%02d:%02d", t / 60, t % 60)
+    }
+}

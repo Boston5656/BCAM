@@ -5,7 +5,7 @@ struct SettingsGridOverlay: View {
     @ObservedObject var cam: CameraModel
 
     var body: some View {
-        let tiles = CameraModel.settingsPages[cam.settingsPage]
+        let tiles = CameraModel.settingsPages[max(0, min(CameraModel.settingsPages.count - 1, cam.settingsPage))]
         ZStack {
             Color(white: 0.03)
             VStack(spacing: 8) {
@@ -13,14 +13,15 @@ struct SettingsGridOverlay: View {
                     DotText(segments: [DotSegment(text: "SETTINGS")], rows: 9).frame(width: 130, height: 20)
                     Spacer()
                     HStack(spacing: 6) {
-                        Text("PAGE \(cam.settingsPage + 1)/2")
-                        Circle().fill(cam.settingsPage == 0 ? Theme.accent : Color(white: 0.35)).frame(width: 6, height: 6)
-                        Circle().fill(cam.settingsPage == 1 ? Theme.accent : Color(white: 0.35)).frame(width: 6, height: 6)
+                        Text("PAGE \(cam.settingsPage + 1)/\(CameraModel.settingsPages.count)")
+                        ForEach(0..<CameraModel.settingsPages.count, id: \.self) { p in
+                            Circle().fill(cam.settingsPage == p ? Theme.accent : Color(white: 0.35)).frame(width: 6, height: 6)
+                        }
                     }
                     .font(Theme.dot(10))
                     .foregroundStyle(Color(white: 0.6))
                     .contentShape(Rectangle())
-                    .onTapGesture { cam.settingsPage = (cam.settingsPage + 1) % 2; cam.settingsEditing = false; Haptics.tick() }
+                    .onTapGesture { cam.settingsPage = (cam.settingsPage + 1) % CameraModel.settingsPages.count; cam.settingsEditing = false; Haptics.tick() }
                 }
                 Grid(horizontalSpacing: 8, verticalSpacing: 8) {
                     ForEach(0..<3, id: \.self) { r in

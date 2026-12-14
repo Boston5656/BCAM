@@ -45,6 +45,7 @@ struct RootView: View {
             Color.black.ignoresSafeArea()
             CameraScreen(cam: cam, grip: grip)
                 .opacity(showSplash ? 0 : 1)
+            if cam.screenFlashOn { Color.white.ignoresSafeArea().allowsHitTesting(false) }
             if showSplash {
                 SplashView {
                     guard showSplash else { return }
