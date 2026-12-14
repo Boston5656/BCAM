@@ -99,7 +99,9 @@ final class CameraModel: NSObject, ObservableObject {
     @Published var fpsIdx = 1
     @Published var isRecording = false
     @Published var uiMode = UserDefaults.standard.string(forKey: "bcam.ui") ?? "CAMERA" {
-        didSet { UserDefaults.standard.set(uiMode, forKey: "bcam.ui"); applyOrientation(); if let d = device { setupRotation(d, front: d.position == .front) } } }
+        didSet { UserDefaults.standard.set(uiMode, forKey: "bcam.ui"); if uiMode != "PHONE" { phonePortrait = false }; applyOrientation(); applyPhoneAngle() } }
+    /// PHONE mode held upright → preview frames are turned to portrait (set by PhoneScreen from its size).
+    var phonePortrait = false { didSet { if oldValue != phonePortrait { applyPhoneAngle() } } }
     var connAngle: CGFloat = 0                         // rotation applied to the preview frames (90 in PHONE portrait)
     @Published var phoneTab = 0
     @Published var afLocked = false
@@ -408,24 +410,19 @@ final class CameraModel: NSObject, ObservableObject {
         let coord = AVCaptureDevice.RotationCoordinator(device: dev, previewLayer: renderer.anchorLayer.superlayer == nil ? nil : renderer.anchorLayer)
         coordinator = coord
         previewAngleObs = nil
-        if front || uiMode == "PHONE" {
-            // PHONE mode can stand upright, so the preview follows the UI orientation (front camera always did).
+        if front {
             previewAngleObs = coord.observe(\.videoRotationAngleForHorizonLevelPreview, options: [.initial, .new]) { [weak self] c, _ in
                 let a = c.videoRotationAngleForHorizonLevelPreview
-                self?.sessionQ.async {
-                    guard let self, let conn = self.videoOut.connection(with: .video), conn.isVideoRotationAngleSupported(a) else { return }
+                guard let self, !self.phonePortrait else { return }
+                self.sessionQ.async {
+                    guard let conn = self.videoOut.connection(with: .video), conn.isVideoRotationAngleSupported(a) else { return }
                     conn.videoRotationAngle = a
                     self.connAngle = a
                     DispatchQueue.main.async { self.updateRenderRatio() }
                 }
             }
-        } else if connAngle != 0 {
-            sessionQ.async {
-                if let conn = self.videoOut.connection(with: .video), conn.isVideoRotationAngleSupported(0) { conn.videoRotationAngle = 0 }
-                self.connAngle = 0
-                DispatchQueue.main.async { self.updateRenderRatio() }
-            }
         }
+        applyPhoneAngle()
         angleObs = coord.observe(\.videoRotationAngleForHorizonLevelCapture, options: [.initial, .new]) { [weak self] c, _ in
             let a = c.videoRotationAngleForHorizonLevelCapture
             DispatchQueue.main.async { self?.captureAngle = a }

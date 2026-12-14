@@ -35,6 +35,8 @@ struct PhoneScreen: View {
                 if H > W { portrait(W, H) } else { landscape(W, H) }
             }
             .frame(width: W, height: H)
+            .onAppear { cam.phonePortrait = H > W }
+            .onChange(of: H > W) { _, v in cam.phonePortrait = v }
         }
         .ignoresSafeArea()
         .alert(cam.promptKind == "NAME" ? "LED NAME" : "— KEY TEXT", isPresented: Binding(
@@ -68,18 +70,19 @@ struct PhoneScreen: View {
     private func landscape(_ W: CGFloat, _ H: CGFloat) -> some View {
         let padV = H * 0.05, leftPad = W * 0.07, gapH = W * 0.025
         let barH = H * 0.095, gapV = H * 0.025
-        let vfH = H - padV * 2 - barH - gapV, vfW = vfH * 16 / 9
-        let rw = max(160, W - leftPad - vfW - gapH - W * 0.02)
-        let ph = vfH + barH + gapV
+        let ph = H - padV * 2
+        let rw = W * 0.33
+        let vfW = W - leftPad - rw - gapH - W * 0.025
+        let vfH = ph - barH - gapV
         return HStack(alignment: .top, spacing: gapH) {
             VStack(spacing: gapV) {
                 Viewfinder(cam: cam).frame(width: vfW, height: vfH)
                 LEDBar(hist: cam.hist, name: cam.ledName, info: cam.galleryInfo).frame(width: vfW, height: barH)
             }
             VStack(spacing: 0) {
-                PhoneInfo(cam: cam).frame(width: rw, height: ph * 0.3)
+                PhoneInfo(cam: cam).frame(width: rw, height: min(ph * 0.32, rw / 2.5))
                 Spacer(minLength: 0)
-                keyRow(width: rw, height: ph * 0.2)
+                keyRow(width: rw, height: min(ph * 0.2, rw * 0.22))
                 Spacer(minLength: 0)
                 PhoneZoom(cam: cam).frame(width: rw, height: barH)
             }
@@ -92,15 +95,15 @@ struct PhoneScreen: View {
     // MARK: keys — GALLERY · SHOOTING (+ focus) · SETTING
     private func keyRow(width w: CGFloat, height h: CGFloat) -> some View {
         let k = h
-        let shootW = min(w * 0.5, w - k * 2 - w * 0.12)
-        let af = k * 0.5
-        return HStack(spacing: 0) {
+        let af = k * 0.46
+        let shootW = max(k * 1.6, min(w * 0.48, w - k * 2 - af - w * 0.08))
+        return HStack(alignment: .center, spacing: 0) {
             galleryKey.frame(width: k, height: k)
             Spacer(minLength: 0)
-            shootKey.frame(width: shootW, height: k * 0.86)
-                .overlay(alignment: .topTrailing) {
-                    focusKey.frame(width: af, height: af).offset(x: af * 0.95, y: -af * 0.62)
-                }
+            shootKey.frame(width: shootW, height: k * 0.8)
+            VStack { focusKey.frame(width: af, height: af); Spacer(minLength: 0) }
+                .frame(width: af, height: k)
+                .padding(.leading, k * 0.04)
             Spacer(minLength: 0)
             ScreenKey(cols: 19, rows: 19, action: { if cam.settingsOpen { cam.settingsOpen = false } else { cam.openSettings() } }) { px, _ in
                 px.bitmap(PhoneIcons.gear, 5, 5, cam.settingsOpen ? Theme.accent : Theme.lit)
@@ -190,7 +193,8 @@ struct PhoneInfo: View {
 
     var body: some View {
         GeometryReader { g in
-            let p = g.size.height * 0.9 / CGFloat(rows)
+            let p = min(g.size.height * 0.9 / CGFloat(rows), g.size.width / 128)
+            let ch = p * CGFloat(rows)
             ZStack {
                 Capsule().fill(Color(white: 0.012))
                     .overlay(Capsule().strokeBorder(Color.black.opacity(0.7), lineWidth: 1))
@@ -198,14 +202,14 @@ struct PhoneInfo: View {
                 TimelineView(.periodic(from: .now, by: 1.0 / 20)) { tl in
                     Canvas { ctx, size in draw(ctx, size, tl.date) }
                 }
-                .padding(.vertical, g.size.height * 0.05)
+                .frame(height: ch)
             }
             .contentShape(Capsule())
             .gesture(DragGesture(minimumDistance: 0)
                 .onChanged { v in
                     let cols = Int(g.size.width / p)
                     let ox = (g.size.width - CGFloat(cols) * p) / 2
-                    let dx = (v.location.x - ox) / p, dy = (v.location.y - g.size.height * 0.05) / p
+                    let dx = (v.location.x - ox) / p, dy = (v.location.y - (g.size.height - ch) / 2) / p
                     if dragX == nil {
                         if dy >= 9 && dy < 28 {
                             var best = 0, bd = CGFloat.infinity
@@ -255,7 +259,9 @@ struct PhoneInfo: View {
         // tabs + values
         var iso = cam.isoDisplay
         if iso.hasPrefix("ISO") { iso = String(iso.dropFirst(3)).trimmingCharacters(in: .whitespaces) }
-        let vals = [cam.shutterDisplay, iso, cam.label("WB"), String(cam.label("LOOK").uppercased().prefix(6))]
+        var wb = cam.label("WB")
+        if wb.hasPrefix("WB ") { wb = String(wb.dropFirst(3)) }
+        let vals = [cam.shutterDisplay, iso, wb, String(cam.label("LOOK").uppercased().prefix(6))]
         let manual = [cam.shIdx > 0, cam.isoIdx > 0, cam.wbIdx > 0, true]
         for i in 0..<4 {
             let sel = cam.phoneTab == i
@@ -312,7 +318,7 @@ struct PhoneZoom: View {
                     if abs(dx) > 1.5 { moved = true; slide = true }
                     if moved {
                         let old = cam.focalNow
-                        cam.pinchZoom(base: startZoom, scale: pow(2, -dx / (CGFloat(cols) / 2) * span))
+                        cam.slideZoom(startZoom * pow(2, -dx / (CGFloat(cols) / 2) * span))
                         for f in CameraModel.focalStops where (old - f) * (cam.focalNow - f) < 0 { Haptics.tick() }
                     }
                 }

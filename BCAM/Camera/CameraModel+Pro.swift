@@ -407,6 +407,33 @@ extension CameraModel {
     func setFocal(_ f: CGFloat) { setZoom(f / 24 * zoomBase) }
 
     // MARK: PHONE mode
+    /// Upright PHONE layout → frames rotated 90° (portrait) for both cameras; otherwise back camera 0°, front follows its observer.
+    func applyPhoneAngle() {
+        let front = isFrontLens
+        guard phonePortrait || !front else { return }
+        let a: CGFloat = phonePortrait ? 90 : 0
+        sessionQ.async {
+            guard let conn = self.videoOut.connection(with: .video), conn.isVideoRotationAngleSupported(a) else { return }
+            conn.videoRotationAngle = a
+            self.connAngle = a
+            DispatchQueue.main.async { self.updateRenderRatio() }
+        }
+    }
+
+    /// Smooth zoom for touch sliders: short ramps instead of jumping the factor on every finger move.
+    func slideZoom(_ z: CGFloat) {
+        noteZooming()
+        zoom = max(1, min(zoomBase * 20, z))
+        guard let route = resolveRoute() else { return }
+        if route.0 !== device { applyRoute(animated: false); return }
+        let target = route.1
+        sessionQ.async {
+            guard let d = self.device, (try? d.lockForConfiguration()) != nil else { return }
+            defer { d.unlockForConfiguration() }
+            d.ramp(toVideoZoomFactor: max(d.minAvailableVideoZoomFactor, min(d.maxAvailableVideoZoomFactor, target)), withRate: 24)
+        }
+    }
+
     func applyOrientation() {
         AppDelegate.mask = uiMode == "PHONE" ? [.portrait, .landscapeRight] : .landscapeRight
         for case let scene as UIWindowScene in UIApplication.shared.connectedScenes {
