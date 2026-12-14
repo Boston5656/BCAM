@@ -99,7 +99,7 @@ struct Viewfinder: View {
                 Text(cam.label("WB")).foregroundStyle(cam.currentMode == "WB" ? Theme.accent : .white)
                 Text(cam.label("RATIO"))
                 Text(cam.label("FILE") + " " + cam.label("MP"))
-                Text(cam.label("LENS"))
+                Text(cam.label("LENS") + (cam.zoom > 1.01 ? String(format: " ×%.1f", Double(cam.zoom)) : ""))
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
             .padding(.leading, pad * 1.4)

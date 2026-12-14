@@ -16,7 +16,7 @@ private struct ShotJob {
 
 final class CameraModel: NSObject, ObservableObject {
     // MARK: option tables
-    static let modes = ["EV", "SHUTTER", "ISO", "WB", "LOOK", "RATIO", "FILE", "MP", "GRID", "LENS", "SOUND"]
+    static let modes = ["EV", "SHUTTER", "ISO", "WB", "LOOK", "RATIO", "FILE", "MP", "GRID", "LENS", "ZOOM", "FLIP", "SOUND"]
     static let evValues: [Float] = (-9...9).map { Float((Double($0) / 3.0 * 10).rounded() / 10) }
     static let wbValues = [0, 2800, 3200, 4000, 5200, 6500, 7500]
     static let ratios: [(Int, Int)] = [(16, 9), (4, 3), (3, 2), (1, 1), (21, 9)]
@@ -64,9 +64,11 @@ final class CameraModel: NSObject, ObservableObject {
     @Published var gripMap: [Int] = [0, 1, 2]          // index into gripTargets, per control
     @Published var gripRev: [Bool] = [false, false, false]
     @Published var gripEcho = ""
+    @Published var zoom: CGFloat = 1
+    @Published var flipFront = true      // mirror the front camera (preview + saved photo)
 
     static let gripControls = ["LEFT KNOB", "RIGHT KNOB", "RING"]
-    static let gripTargets = ["SHUTTER", "ISO", "EV", "WB", "LOOK", "RATIO", "LENS", "GRID", "DIAL", "OFF"]
+    static let gripTargets = ["SHUTTER", "ISO", "EV", "WB", "LOOK", "RATIO", "LENS", "ZOOM", "GRID", "DIAL", "OFF"]
     private var focusBeepAt: Date?
     private var lastBackIdx = 0
 
@@ -167,10 +169,12 @@ final class CameraModel: NSObject, ObservableObject {
         if let c = videoOut.connection(with: .video) {
             let a: CGFloat = front ? 180 : 0
             if c.isVideoRotationAngleSupported(a) { c.videoRotationAngle = a }
-            if c.isVideoMirroringSupported { c.automaticallyAdjustsVideoMirroring = false; c.isVideoMirrored = front }
         }
         session.commitConfiguration()
         device = dev
+        applyMirroringLocked(front: front, flip: flipFront)
+        if (try? dev.lockForConfiguration()) != nil { dev.videoZoomFactor = 1; dev.unlockForConfiguration() }
+        DispatchQueue.main.async { self.zoom = 1 }
 
         // Only now (after commit) is activeFormat the one chosen by the .photo preset.
         let fmt = dev.activeFormat
@@ -259,6 +263,11 @@ final class CameraModel: NSObject, ObservableObject {
             lensIdx = cyc(lensIdx, lenses.count)
             let d = lenses[lensIdx].device
             sessionQ.async { self.configure(d) }
+        case "ZOOM": stepZoom(dir)
+        case "FLIP":
+            flipFront.toggle()
+            let f = flipFront
+            sessionQ.async { self.applyMirroringLocked(front: self.device?.position == .front, flip: f) }
         case "SOUND": Sounds.shared.enabled.toggle()
         default: break
         }
@@ -277,6 +286,7 @@ final class CameraModel: NSObject, ObservableObject {
         case "LOOK": lookIdx = 0; updatePreviewLook()
         case "RATIO": ratioIdx = 0
         case "GRID": gridIdx = 0
+        case "ZOOM": setZoom(1)
         default: break
         }
         save()
@@ -325,6 +335,35 @@ final class CameraModel: NSObject, ObservableObject {
         store.set(gripRev, forKey: "bcam.gripRev")
     }
 
+    // MARK: zoom / mirroring
+    func stepZoom(_ dir: Int) {
+        var z = zoom * pow(1.12, CGFloat(dir))
+        if abs(z - 1) < 0.06 { z = 1 }
+        setZoom(z)
+    }
+
+    func setZoom(_ z: CGFloat) {
+        guard let d = device else { return }
+        let maxZ = min(d.maxAvailableVideoZoomFactor, 15)
+        let v = max(d.minAvailableVideoZoomFactor, min(maxZ, z))
+        zoom = v
+        sessionQ.async {
+            guard (try? d.lockForConfiguration()) != nil else { return }
+            d.ramp(toVideoZoomFactor: v, withRate: 12)
+            d.unlockForConfiguration()
+        }
+    }
+
+    /// sessionQ
+    private func applyMirroringLocked(front: Bool, flip: Bool) {
+        for c in [videoOut.connection(with: .video), photoOut.connection(with: .video)].compactMap({ $0 }) {
+            if c.isVideoMirroringSupported {
+                c.automaticallyAdjustsVideoMirroring = false
+                c.isVideoMirrored = front && flip
+            }
+        }
+    }
+
     /// Swipe up/down on the viewfinder: front ↔ back camera.
     func toggleFront() {
         guard !lenses.isEmpty else { return }
@@ -362,6 +401,8 @@ final class CameraModel: NSObject, ObservableObject {
             if isoIdx == 0 { return "ISO AUTO" }
             return isoValues.indices.contains(isoIdx - 1) ? "ISO\(isoValues[isoIdx - 1])" : "ISO--"
         case "SOUND": return Sounds.shared.enabled ? "SOUND ON" : "SOUND OFF"
+        case "ZOOM": return String(format: "ZOOM %.1fX", Double(zoom))
+        case "FLIP": return flipFront ? "FLIP ON" : "FLIP OFF"
         case "WB": return "WB " + (wbIdx == 0 ? "AUTO" : "\(Self.wbValues[wbIdx])K")
         case "LOOK": return looks.indices.contains(lookIdx) ? looks[lookIdx].name : "STD"
         case "RATIO": let r = Self.ratios[ratioIdx]; return "\(r.0):\(r.1)"
@@ -576,6 +617,7 @@ final class CameraModel: NSObject, ObservableObject {
     private func save() {
         let v = [mode, evIdx, shIdx, isoIdx, wbIdx, lookIdx, ratioIdx, fileIdx, mpIdx, gridIdx, lensIdx, shots]
         for (k, x) in zip(keys, v) { store.set(x, forKey: "bcam." + k) }
+        store.set(flipFront, forKey: "bcam.flip")
     }
 
     private func load() {
@@ -591,6 +633,7 @@ final class CameraModel: NSObject, ObservableObject {
         lensIdx = g("lens", 0); shots = g("shots", 0)
         if let m = store.array(forKey: "bcam.gripMap") as? [Int], m.count == 3 { gripMap = m.map { max(0, min(Self.gripTargets.count - 1, $0)) } }
         if let r = store.array(forKey: "bcam.gripRev") as? [Bool], r.count == 3 { gripRev = r }
+        if store.object(forKey: "bcam.flip") != nil { flipFront = store.bool(forKey: "bcam.flip") }
     }
 }
 
