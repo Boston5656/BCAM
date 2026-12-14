@@ -21,7 +21,21 @@ final class PreviewRenderer: NSObject, MTKViewDelegate {
 
     var image: CIImage? {
         get { lock.lock(); defer { lock.unlock() }; return _image }
-        set { lock.lock(); _image = newValue; lock.unlock() }
+        set { lock.lock(); _image = newValue; if frozen != nil { newFrames += 1 }; lock.unlock() }
+    }
+
+    // MARK: lens hop: hold the last frame, then cross-fade into the new camera (hides the reconfigure gap)
+    private var frozen: CIImage?
+    private var newFrames = 0
+    private var fadeStart: CFTimeInterval = 0
+    private var frozenAt: CFTimeInterval = 0
+
+    func beginHop() {
+        guard let img = image, img.extent.width > 0,
+              let cg = context.createCGImage(img, from: img.extent) else { return }
+        lock.lock()
+        frozen = CIImage(cgImage: cg); newFrames = 0; fadeStart = 0; frozenAt = CACurrentMediaTime()
+        lock.unlock()
     }
 
     /// Rect (in the given container size) that the cropped picture occupies.
@@ -45,7 +59,22 @@ final class PreviewRenderer: NSObject, MTKViewDelegate {
         let ds = view.drawableSize
         let bounds = CGRect(origin: .zero, size: ds)
         var out = CIImage(color: .black).cropped(to: bounds)
-        if let img = image, img.extent.width > 0 {
+        lock.lock()
+        var hold = frozen
+        var mix: CGFloat = 0           // 0 = only frozen, 1 = only live
+        let now = CACurrentMediaTime()
+        if hold != nil {
+            if newFrames >= 3 || now - frozenAt > 1.5 {
+                if fadeStart == 0 { fadeStart = now }
+                mix = CGFloat(min(1, (now - fadeStart) / 0.22))
+                if mix >= 1 { frozen = nil; hold = nil }
+            }
+        }
+        let live = _image
+        lock.unlock()
+        for (img0, isLive) in [(hold, false), (live, true)] {
+            guard let img = img0, img.extent.width > 0 else { continue }
+            if hold != nil && isLive && mix <= 0 { continue }
             let e = img.extent
             let cs = Self.cropSize(frameAspect: e.width / e.height, ratio: ratio)
             let crop = CGRect(x: e.midX - e.width * cs.width / 2, y: e.midY - e.height * cs.height / 2,
@@ -56,7 +85,12 @@ final class PreviewRenderer: NSObject, MTKViewDelegate {
                 .transformed(by: CGAffineTransform(translationX: -crop.minX, y: -crop.minY))
                 .transformed(by: CGAffineTransform(scaleX: s, y: s))
                 .transformed(by: CGAffineTransform(translationX: fit.minX, y: ds.height - fit.maxY))
-            out = placed.composited(over: out)
+            if hold != nil && isLive {
+                let faded = placed.applyingFilter("CIColorMatrix", parameters: ["inputAVector": CIVector(x: 0, y: 0, z: 0, w: mix)])
+                out = faded.composited(over: out)
+            } else {
+                out = placed.composited(over: out)
+            }
         }
         context.render(out, to: drawable.texture, commandBuffer: cb, bounds: bounds, colorSpace: colorSpace)
         cb.present(drawable)

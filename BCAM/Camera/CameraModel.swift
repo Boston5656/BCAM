@@ -54,6 +54,7 @@ final class CameraModel: NSObject, ObservableObject {
     @Published var ratioIdx = 0 { didSet { updateRenderRatio() } }
     @Published var fileIdx = 0
     @Published var mpIdx = 0
+    var zoomingUntil = Date.distantPast
     var virtual48 = false           // smooth-zoom (virtual) camera already offers 48MP → no need to hop lenses
     var mpWant = 24                 // wanted MP (12/24/48); 48 needs the physical lens
     @Published var galleryZoom: CGFloat = 1
@@ -164,7 +165,16 @@ final class CameraModel: NSObject, ObservableObject {
     var backPhysical: [(dev: AVCaptureDevice, start: CGFloat)] = []
     /// Apple's virtual (multi-lens) camera can't do manual shutter/ISO/WB, so manual settings run on the physical lens.
     var manualActive: Bool { shIdx > 0 || isoIdx > 0 || wbIdx > 0 }
-    var routePhysical: Bool { manualActive || (mpWant >= 40 && !videoMode && !virtual48) }
+    var routePhysical: Bool { manualActive || (mpWant >= 40 && !videoMode && !virtual48 && Date() > zoomingUntil) }
+    /// While zooming, a 48MP-only reason to sit on one physical lens is dropped so the virtual camera can switch lenses smoothly.
+    func noteZooming() {
+        zoomingUntil = Date().addingTimeInterval(0.7)
+        let mark = zoomingUntil
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.75) {
+            guard self.zoomingUntil == mark, let r = self.resolveRoute(), r.0 !== self.device else { return }
+            self.applyRoute(animated: true)      // back to the 48MP lens once the zoom has settled
+        }
+    }
     var previewFilter: CIFilter?        // videoQ only
     var frameCount = 0                  // videoQ only
     var lastShot: CFTimeInterval = 0
@@ -241,6 +251,7 @@ final class CameraModel: NSObject, ObservableObject {
         guard lenses.indices.contains(i) else { return }
         let o = lenses[i]
         lensIdx = i
+        if o.device.position == .back { noteZooming() }
         zoomBase = o.base
         zoom = o.zoom ?? zoom
         applyRoute(animated: true)
@@ -260,6 +271,7 @@ final class CameraModel: NSObject, ObservableObject {
         guard let route = resolveRoute() else { return }
         let d = route.0, z = route.1
         let same = device === d
+        if !same { renderer.beginHop() }
         sessionQ.async {
             if !same { self.configure(d) }
             guard let cur = self.device, (try? cur.lockForConfiguration()) != nil else { return }
@@ -820,6 +832,7 @@ final class CameraModel: NSObject, ObservableObject {
     }
 
     func setZoom(_ z: CGFloat) {
+        noteZooming()
         zoom = max(1, min(zoomBase * 20, z))
         applyRoute(animated: true, rate: 2.5)   // slow ramp = smooth glide between knob clicks
     }

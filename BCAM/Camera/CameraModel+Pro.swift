@@ -200,6 +200,7 @@ extension CameraModel {
 
     /// Pinch on the viewfinder: continuous, no ramp lag.
     func pinchZoom(base: CGFloat, scale: CGFloat) {
+        noteZooming()
         zoom = max(1, min(zoomBase * 20, base * scale))
         applyRoute(animated: false)
     }
