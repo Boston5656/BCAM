@@ -50,6 +50,8 @@ struct DotText: View {
 /// Bottom LED strip: name │ clock (blinks + slides in every 5 s) │ live histogram.
 struct LEDBar: View {
     var hist: [Float]
+    /// When set (gallery), replaces the clock and histogram.
+    var info: String? = nil
     private static let fmt: DateFormatter = {
         let f = DateFormatter()
         f.locale = Locale(identifier: "en_US_POSIX")
@@ -97,6 +99,11 @@ struct LEDBar: View {
         let d1 = 2 + name.count * 6 + 2
         for y in 2..<(rows - 2) { put(d1, y, sep) }
 
+        if let info = info {
+            text(info, d1 + 3, Theme.lit, d1 + 3, cols - 2)
+            drawDots(ctx, rows: rows, cols: cols, p: p, ox: ox, lit: lit)
+            return
+        }
         let str = Self.fmt.string(from: date)
         let tw = str.count * 6 - 1
         let lo = d1 + 3, hi = lo + tw + 2, d2 = hi + 2
@@ -126,6 +133,10 @@ struct LEDBar: View {
         }
         for f in [0.0, 0.25, 0.5, 0.75, 1.0] { put(h0 + Int((f * Double(hw - 1)).rounded()), rows - 2, Color(white: 0.33)) }
 
+        drawDots(ctx, rows: rows, cols: cols, p: p, ox: ox, lit: lit)
+    }
+
+    private func drawDots(_ ctx: GraphicsContext, rows: Int, cols: Int, p: CGFloat, ox: CGFloat, lit: [Int: Color]) {
         var dim = Path()
         var groups = [Color: Path]()
         for j in 0..<rows {

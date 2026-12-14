@@ -3,6 +3,7 @@ import SwiftUI
 /// Pyramid-knurled ring. Only the knurl turns; rims and centre key stay still.
 struct Dial: View {
     var onStep: (Int) -> Void
+    var onCenterDown: () -> Void = {}
     var onCenter: () -> Void
     @State private var angle: Double = 0
     @State private var acc: Double = 0
@@ -34,7 +35,7 @@ struct Dial: View {
                 Circle()
                     .fill(LinearGradient(colors: [Color(white: 0.45), Color(white: 0.97)], startPoint: .topLeading, endPoint: .bottomTrailing))
                     .frame(width: s * 0.40, height: s * 0.40)
-                MetalKey(action: onCenter) { EmptyView() }
+                MetalKey(onDown: onCenterDown, action: onCenter) { EmptyView() }
                     .frame(width: s * 0.36, height: s * 0.36)
             }
             .frame(width: s, height: s)

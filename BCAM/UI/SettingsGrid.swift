@@ -1,0 +1,65 @@
+import SwiftUI
+
+/// Big 3×3 settings page (two pages). Dial moves, ● opens/adjusts, centre key backs out.
+struct SettingsGridOverlay: View {
+    @ObservedObject var cam: CameraModel
+
+    var body: some View {
+        let tiles = CameraModel.settingsPages[cam.settingsPage]
+        ZStack {
+            Color(white: 0.03)
+            VStack(spacing: 8) {
+                HStack {
+                    DotText(segments: [DotSegment(text: "SETTINGS")], rows: 9).frame(width: 130, height: 20)
+                    Spacer()
+                    HStack(spacing: 6) {
+                        Text("PAGE \(cam.settingsPage + 1)/2")
+                        Circle().fill(cam.settingsPage == 0 ? Theme.accent : Color(white: 0.35)).frame(width: 6, height: 6)
+                        Circle().fill(cam.settingsPage == 1 ? Theme.accent : Color(white: 0.35)).frame(width: 6, height: 6)
+                    }
+                    .font(.system(size: 10, weight: .bold, design: .monospaced))
+                    .foregroundStyle(Color(white: 0.6))
+                    .contentShape(Rectangle())
+                    .onTapGesture { cam.settingsPage = (cam.settingsPage + 1) % 2; cam.settingsEditing = false; Haptics.tick() }
+                }
+                Grid(horizontalSpacing: 8, verticalSpacing: 8) {
+                    ForEach(0..<3, id: \.self) { r in
+                        GridRow {
+                            ForEach(0..<3, id: \.self) { c in
+                                tile(tiles[r * 3 + c], index: r * 3 + c)
+                            }
+                        }
+                    }
+                }
+            }
+            .padding(12)
+        }
+    }
+
+    private func tile(_ t: String, index: Int) -> some View {
+        let sel = index == cam.settingsSel
+        let editing = sel && cam.settingsEditing
+        return VStack(alignment: .leading, spacing: 2) {
+            Text(CameraModel.tileTitles[t] ?? t)
+                .font(.system(size: 9, weight: .bold, design: .monospaced))
+                .tracking(1.2)
+                .foregroundStyle(Color(white: 0.55))
+            Spacer(minLength: 0)
+            DotText(segments: [DotSegment(text: cam.tileValue(t), accent: sel)], rows: 9)
+                .frame(height: 22)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Spacer(minLength: 0)
+            Text(editing ? "หมุนวงล้อเพื่อปรับ · กดกลาง = เสร็จ" : (CameraModel.tileHints[t] ?? ""))
+                .font(.system(size: 8, design: .monospaced))
+                .foregroundStyle(editing ? Theme.accent : Color(white: 0.42))
+                .lineLimit(1)
+        }
+        .padding(.horizontal, 10).padding(.vertical, 8)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        .background(sel ? Color(red: 0.1, green: 0.04, blue: 0.04) : Color(white: 0.07))
+        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(sel ? Theme.accent : Color(white: 0.17), lineWidth: sel ? 2 : 1))
+        .clipShape(RoundedRectangle(cornerRadius: 6))
+        .contentShape(Rectangle())
+        .onTapGesture { cam.tapTile(index) }
+    }
+}

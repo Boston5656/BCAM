@@ -43,6 +43,7 @@ struct BodyBackground: View {
 /// Recessed well + raised metal key face, like the prototype buttons.
 struct MetalKey<Label: View>: View {
     var wide = false
+    var onDown: (() -> Void)? = nil
     var action: () -> Void
     @ViewBuilder var label: () -> Label
     @State private var pressed = false
@@ -74,7 +75,7 @@ struct MetalKey<Label: View>: View {
         .contentShape(Capsule())
         .gesture(
             DragGesture(minimumDistance: 0)
-                .onChanged { _ in if !pressed { pressed = true; Haptics.tap() } }
+                .onChanged { _ in if !pressed { pressed = true; Haptics.tap(); onDown?() } }
                 .onEnded { _ in pressed = false; action() }
         )
     }

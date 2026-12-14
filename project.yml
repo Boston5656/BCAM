@@ -25,8 +25,8 @@ targets:
       path: BCAM/Info.plist
       properties:
         CFBundleDisplayName: "B•CAM"
-        CFBundleShortVersionString: "0.3.0"
-        CFBundleVersion: "9"
+        CFBundleShortVersionString: "0.4.0"
+        CFBundleVersion: "10"
         UILaunchScreen:
           UIColorName: LaunchBlack
         UISupportedInterfaceOrientations: [UIInterfaceOrientationLandscapeRight]
@@ -38,6 +38,19 @@ targets:
         NSCameraUsageDescription: "B•CAM ใช้กล้องเพื่อถ่ายภาพ"
         NSMicrophoneUsageDescription: "B•CAM ใช้ไมค์ตอนถ่ายวิดีโอ"
         NSPhotoLibraryAddUsageDescription: "B•CAM บันทึกรูปลงคลังภาพ"
+        NSPhotoLibraryUsageDescription: "B•CAM แสดงรูปที่ถ่ายจากแอพใน Gallery และแชร์/ลบได้"
+        LSSupportsOpeningDocumentsInPlace: false
+        UTImportedTypeDeclarations:
+          - UTTypeIdentifier: com.boston.bcam.cube
+            UTTypeDescription: "3D LUT (.cube)"
+            UTTypeConformsTo: [public.data, public.plain-text]
+            UTTypeTagSpecification:
+              public.filename-extension: [cube, CUBE]
+        CFBundleDocumentTypes:
+          - CFBundleTypeName: "3D LUT"
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Alternate
+            LSItemContentTypes: [com.boston.bcam.cube]
         NSBluetoothAlwaysUsageDescription: "B•CAM เชื่อมต่อกริป Retro Bar เพื่อใช้ปุ่มและวงล้อ"
     settings:
       base:

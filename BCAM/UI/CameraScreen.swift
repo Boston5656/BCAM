@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct CameraScreen: View {
     @ObservedObject var cam: CameraModel
@@ -20,7 +21,7 @@ struct CameraScreen: View {
                 HStack(alignment: .top, spacing: gapH) {
                     VStack(spacing: gapV) {
                         Viewfinder(cam: cam).frame(width: vfW, height: vfH)
-                        LEDBar(hist: cam.hist).frame(width: vfW, height: barH)
+                        LEDBar(hist: cam.hist, info: cam.galleryInfo).frame(width: vfW, height: barH)
                     }
                     rightPanel(width: rw, height: vfH + barH + gapV)
                 }
@@ -30,20 +31,23 @@ struct CameraScreen: View {
             }
         }
         .ignoresSafeArea()
+        .fileImporter(isPresented: $cam.importerOpen, allowedContentTypes: [.data], allowsMultipleSelection: true) { result in
+            if case .success(let urls) = result { cam.importLUTs(urls) }
+        }
     }
 
     private func rightPanel(width rw: CGFloat, height ph: CGFloat) -> some View {
         let key = ph * 0.135
         let dial = min(rw * 0.52, ph * 0.29)
         return VStack(spacing: 0) {
-            DotPanel(segments: [DotSegment(text: cam.label(cam.currentMode), accent: cam.menuOpen)])
+            DotPanel(segments: [DotSegment(text: cam.topText, accent: cam.menuOpen || cam.settingsEditing)])
                 .frame(width: rw * 0.82, height: min(ph * 0.14, rw * 0.82 / 3.4))
             Spacer(minLength: dial * 0.16)
-            Dial(onStep: { cam.step($0) }, onCenter: { cam.centerPress() })
+            Dial(onStep: { cam.step($0) }, onCenterDown: { cam.centerDown() }, onCenter: { cam.centerUp() })
                 .frame(width: dial, height: dial)
             Spacer(minLength: dial * 0.12)
             HStack(spacing: 6) {
-                Text("DIAL · \(cam.menuOpen ? "MENU" : cam.currentMode)")
+                Text("DIAL · \(cam.dialLabel)")
                 Circle().fill(grip.connected ? Theme.accent : Color(white: 0.6)).frame(width: 5, height: 5)
             }
             .font(.system(size: max(8, ph * 0.03), weight: .bold, design: .monospaced))
@@ -56,7 +60,7 @@ struct CameraScreen: View {
                         Circle().fill(Theme.accent).frame(width: key * 0.26, height: key * 0.26)
                     }
                     .frame(height: key)
-                    MetalKey(wide: true, action: { cam.menuOpen.toggle() }) { Text("•••") }
+                    MetalKey(wide: true, action: { if cam.galleryOpen { cam.galleryFull = true } else if cam.settingsOpen { cam.settingsOpen = false; cam.menuOpen = true } else { cam.menuOpen.toggle() } }) { Text("•••") }
                         .frame(height: key)
                 }
                 GridRow {
@@ -68,7 +72,7 @@ struct CameraScreen: View {
                         .frame(width: key * 2.2, height: key * 0.82)
                 }
                 GridRow {
-                    MetalKey(action: { cam.showPlayback.toggle() }) {
+                    MetalKey(action: { if cam.galleryOpen { cam.galleryOpen = false } else { cam.openGallery() } }) {
                         Image(systemName: "play.fill").font(.system(size: key * 0.26, weight: .black))
                     }
                     .frame(height: key)

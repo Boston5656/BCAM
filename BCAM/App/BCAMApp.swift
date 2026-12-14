@@ -69,6 +69,7 @@ struct RootView: View {
         .onCameraCaptureEvent { event in
             if event.phase == .ended { cam.shoot() }
         }
+        .onOpenURL { url in cam.importLUTs([url]) }
         .onAppear {
             cam.start()
             let c = cam

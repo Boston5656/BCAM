@@ -16,11 +16,20 @@ private struct ShotJob {
     let look: Look
     let ratio: (Int, Int)
     let heif: Bool
+    let wm: WatermarkStyle
+    let keepOriginal: Bool
+    let number: Int
 }
 
 final class CameraModel: NSObject, ObservableObject {
     // MARK: option tables
-    static let modes = ["EV", "SHUTTER", "ISO", "WB", "LOOK", "RATIO", "FILE", "MP", "GRID", "LENS", "ZOOM", "FLIP", "SOUND"]
+    static let modes = ["EV", "SHUTTER", "ISO", "WB", "LOOK", "RATIO", "FILE", "MP", "GRID", "LENS", "ZOOM", "FLIP", "SOUND", "WMARK", "KEEP"]
+    static let settingsPages: [[String]] = [["EV", "SHUTTER", "ISO", "WB", "LOOK", "RATIO", "FILE", "LENS", "GRIP"],
+                                            ["WMARK", "KEEP", "MP", "ZOOM", "GRID", "FLIP", "SOUND", "LUT+", "GALLERY"]]
+    static let tileTitles = ["EV": "EXPOSURE", "WB": "WHITE BAL", "LOOK": "LOOK / LUT", "WMARK": "WATERMARK", "KEEP": "KEEP ORIGINAL",
+                             "LUT+": "IMPORT LUT", "GRIP": "GRIP", "GALLERY": "GALLERY"]
+    static let tileHints = ["EV": "วงแหวนกริป", "SHUTTER": "KNOB ซ้าย", "ISO": "KNOB ขวา", "LOOK": "LUT ทั้งหมด", "GRIP": "KNOB · SHORTCUT ›",
+                            "LUT+": ".CUBE · .PNG", "GALLERY": "รูปจาก B•CAM ›", "WMARK": "ลายน้ำ", "KEEP": "เก็บรูปไม่มีลายน้ำด้วย"]
     static let evValues: [Float] = (-9...9).map { Float((Double($0) / 3.0 * 10).rounded() / 10) }
     static let wbValues = [0, 2800, 3200, 4000, 5200, 6500, 7500]
     static let ratios: [(Int, Int)] = [(16, 9), (4, 3), (3, 2), (1, 1), (21, 9)]
@@ -72,6 +81,24 @@ final class CameraModel: NSObject, ObservableObject {
     @Published var zoomBase: CGFloat = 1      // raw factor shown as 1X
     var zoomDisplay: String { Self.zoomLabel(zoom / max(zoomBase, 0.01)) }
     @Published var flipFront = true      // mirror the front camera (preview + saved photo)
+    @Published var wmStyle = 0           // WatermarkStyle raw
+    @Published var keepOriginal = true
+    @Published var galleryOpen = false
+    @Published var galleryFull = false
+    @Published var gallerySel = 0
+    @Published var settingsOpen = false
+    @Published var settingsPage = 0
+    @Published var settingsSel = 0
+    @Published var settingsEditing = false
+    @Published var importerOpen = false
+    @Published var toast = ""
+    /// Shortcut layers: [normal, centre-key held, half-press]
+    @Published var gripLayers: [[Int]] = [[0, 1, 2], [7, 4, 3], [6, 8, 5]]
+    @Published var gripSetupLayer = 0
+    var centerHeld = false
+    private var centerDownAt = Date.distantPast
+    private var centerConsumed = false
+    private var halfArmedUntil = Date.distantPast
 
     static let gripControls = ["LEFT KNOB", "RIGHT KNOB", "RING"]
     static let gripTargets = ["SHUTTER", "ISO", "EV", "WB", "LOOK", "RATIO", "LENS", "ZOOM", "GRID", "DIAL", "OFF"]
@@ -121,9 +148,9 @@ final class CameraModel: NSObject, ObservableObject {
             guard ok else { return }
             self.sessionQ.async { self.setup() }
         }
-        PHPhotoLibrary.requestAuthorization(for: .addOnly) { _ in }
+        PHPhotoLibrary.requestAuthorization(for: .readWrite) { _ in DispatchQueue.main.async { GalleryStore.shared.prune() } }
         processQ.async {
-            let l = LUTLoader.loadAll()
+            let l = LUTLoader.loadAll() + LUTImport.loadUserLooks()
             DispatchQueue.main.async {
                 self.looks = l
                 if self.lookIdx >= l.count { self.lookIdx = 0 }
@@ -339,6 +366,15 @@ final class CameraModel: NSObject, ObservableObject {
 
     // MARK: controls
     func step(_ dir: Int) {
+        if galleryOpen { galleryMove(dir); return }
+        if settingsOpen {
+            if settingsEditing { stepMode(selectedTile, dir); return }
+            var i = settingsSel + dir
+            if i > 8 { settingsPage = (settingsPage + 1) % 2; i = 0 }
+            if i < 0 { settingsPage = (settingsPage + 1) % 2; i = 8 }
+            settingsSel = i
+            return
+        }
         if menuOpen {
             mode = (mode + dir + Self.modes.count) % Self.modes.count
             return
@@ -352,7 +388,155 @@ final class CameraModel: NSObject, ObservableObject {
         stepMode(m, dir)
     }
 
-    func nextMode() { mode = (mode + 1) % Self.modes.count }
+    func nextMode() {
+        if galleryOpen { if !GalleryStore.shared.items.isEmpty { galleryFull.toggle() }; return }
+        if settingsOpen { activateTile(); return }
+        mode = (mode + 1) % Self.modes.count
+    }
+
+    // MARK: settings grid
+    var selectedTile: String { Self.settingsPages[settingsPage][max(0, min(8, settingsSel))] }
+
+    func openSettings() {
+        menuOpen = false; galleryOpen = false; gripSetupOpen = false
+        settingsOpen = true; settingsEditing = false
+        Haptics.tap()
+    }
+
+    func tapTile(_ i: Int) {
+        if settingsSel == i && !settingsEditing { activateTile() } else { settingsSel = i; settingsEditing = false }
+        Haptics.tick()
+    }
+
+    func activateTile() {
+        let t = selectedTile
+        switch t {
+        case "GRIP": settingsOpen = false; gripSetupOpen = true
+        case "LUT+": importerOpen = true
+        case "GALLERY": settingsOpen = false; openGallery()
+        case "KEEP", "SOUND", "FLIP": stepMode(t, 1)
+        default:
+            settingsEditing.toggle()
+            if settingsEditing, let i = Self.modes.firstIndex(of: t) { mode = i }
+        }
+        Haptics.tap()
+    }
+
+    func tileValue(_ t: String) -> String {
+        switch t {
+        case "GRIP": return "SETUP"
+        case "LUT+": return "IMPORT"
+        case "GALLERY": return "\(GalleryStore.shared.items.count)"
+        case "EV": return label("EV")
+        case "SHUTTER": return shIdx == 0 ? "AUTO" : label("SHUTTER")
+        case "ISO": return isoIdx == 0 ? "AUTO" : label("ISO").replacingOccurrences(of: "ISO", with: "")
+        case "WB": return wbIdx == 0 ? "AUTO" : "\(Self.wbValues[wbIdx])K"
+        case "FILE": return label("FILE") + " " + label("MP").replacingOccurrences(of: "MP", with: "")
+        case "ZOOM": return zoomDisplay
+        default:
+            let l = label(t)
+            for p in ["SOUND ", "FLIP ", "WB ", "ZOOM "] where l.hasPrefix(p) { return String(l.dropFirst(p.count)) }
+            return l
+        }
+    }
+
+    /// Text for the big display above the dial.
+    var topText: String {
+        if galleryOpen {
+            let items = GalleryStore.shared.items
+            return items.indices.contains(gallerySel) ? String(format: "%04d", items[gallerySel].number) : "----"
+        }
+        if settingsOpen { return settingsEditing ? tileValue(selectedTile) : (Self.tileTitles[selectedTile] ?? selectedTile) }
+        return label(currentMode)
+    }
+
+    var dialLabel: String {
+        if galleryOpen { return "BROWSE" }
+        if settingsOpen { return settingsEditing ? "ADJUST" : "MOVE" }
+        return menuOpen ? "MENU" : currentMode
+    }
+
+    // MARK: gallery
+    func openGallery() {
+        menuOpen = false; settingsOpen = false
+        gallerySel = 0; galleryFull = false; galleryOpen = true
+        Haptics.tap()
+    }
+
+    func galleryMove(_ dir: Int) {
+        let n = GalleryStore.shared.items.count
+        guard n > 0 else { return }
+        gallerySel = max(0, min(n - 1, gallerySel + dir))
+    }
+
+    /// Shown on the LED strip while the gallery is open.
+    var galleryInfo: String? {
+        guard galleryOpen else { return nil }
+        let items = GalleryStore.shared.items
+        guard items.indices.contains(gallerySel) else { return "NO PHOTO" }
+        let r = items[gallerySel]
+        return r.meta + " • " + r.look
+    }
+
+    func shareShot(_ r: ShotRecord) {
+        guard let a = GalleryStore.asset(r.id) else { toast = "เปิดสิทธิ์รูปภาพก่อน"; return }
+        let o = PHImageRequestOptions(); o.isNetworkAccessAllowed = true; o.version = .current
+        PHImageManager.default().requestImageDataAndOrientation(for: a, options: o) { data, uti, _, _ in
+            guard let data = data else { return }
+            let ext = (uti ?? "").contains("heic") ? "heic" : "jpg"
+            let url = FileManager.default.temporaryDirectory.appendingPathComponent(String(format: "BCAM_%04d.", r.number) + ext)
+            try? data.write(to: url)
+            DispatchQueue.main.async { ShareSheet.present([url]) }
+        }
+    }
+
+    func deleteShot(_ r: ShotRecord) {
+        guard let a = GalleryStore.asset(r.id) else { GalleryStore.shared.remove(r.id); return }
+        PHPhotoLibrary.shared().performChanges({ PHAssetChangeRequest.deleteAssets([a] as NSArray) }) { ok, _ in
+            DispatchQueue.main.async {
+                if ok {
+                    GalleryStore.shared.remove(r.id)
+                    self.galleryFull = false
+                    self.gallerySel = max(0, min(self.gallerySel, GalleryStore.shared.items.count - 1))
+                }
+            }
+        }
+    }
+
+    // MARK: LUT import
+    func importLUTs(_ urls: [URL]) {
+        processQ.async {
+            let names = LUTImport.importFiles(urls)
+            let l = LUTLoader.loadAll() + LUTImport.loadUserLooks()
+            DispatchQueue.main.async {
+                self.looks = l
+                if let first = names.first, let i = l.firstIndex(where: { $0.id == "user:" + first }) { self.lookIdx = i }
+                self.updatePreviewLook()
+                self.save()
+                self.toast = names.isEmpty ? "ไฟล์ LUT ใช้ไม่ได้" : "เพิ่ม LUT แล้ว: " + names.joined(separator: ", ")
+                DispatchQueue.main.asyncAfter(deadline: .now() + 3) { self.toast = "" }
+            }
+        }
+    }
+
+    // MARK: centre key (press-and-hold = settings / shortcut layer)
+    func centerDown() {
+        centerHeld = true
+        centerConsumed = false
+        let t = Date()
+        centerDownAt = t
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
+            guard self.centerHeld, self.centerDownAt == t, !self.centerConsumed else { return }
+            self.centerConsumed = true
+            if self.settingsOpen { self.settingsOpen = false } else { self.openSettings() }
+        }
+    }
+
+    func centerUp() {
+        centerHeld = false
+        if centerConsumed { centerConsumed = false; return }
+        centerPress()
+    }
 
     func stepMode(_ m: String, _ dir: Int) {
         func cyc(_ v: Int, _ n: Int) -> Int { n <= 0 ? 0 : ((v + dir) % n + n) % n }
@@ -376,6 +560,8 @@ final class CameraModel: NSObject, ObservableObject {
             let f = flipFront
             sessionQ.async { self.applyMirroringLocked(front: self.device?.position == .front, flip: f) }
         case "SOUND": Sounds.shared.enabled.toggle()
+        case "WMARK": let n = WatermarkStyle.allCases.count; wmStyle = ((wmStyle + dir) % n + n) % n
+        case "KEEP": keepOriginal.toggle()
         default: break
         }
         objectWillChange.send()
@@ -384,6 +570,8 @@ final class CameraModel: NSObject, ObservableObject {
 
     /// Centre button of the dial: back to default for the current setting / close menu.
     func centerPress() {
+        if galleryOpen { if galleryFull { galleryFull = false } else { galleryOpen = false }; return }
+        if settingsOpen { if settingsEditing { settingsEditing = false } else { settingsOpen = false }; return }
         if menuOpen { menuOpen = false; return }
         switch currentMode {
         case "EV": evIdx = 9; applyExposure()
@@ -407,17 +595,32 @@ final class CameraModel: NSObject, ObservableObject {
         case 0x09: gripTurn(1, 1)
         case 0x05: gripTurn(2, -1)
         case 0x06: gripTurn(2, 1)
-        case 0x01: gripEcho = "HALF PRESS → AF"; tapFocus(CGPoint(x: 0.5, y: 0.5))
-        case 0x18: gripEcho = "FULL PRESS → SHOOT"; shoot()
+        case 0x01:
+            if galleryOpen || settingsOpen { galleryOpen = false; settingsOpen = false; return }
+            gripEcho = "HALF PRESS → AF · LAYER 3"
+            halfArmedUntil = Date().addingTimeInterval(3)
+            tapFocus(CGPoint(x: 0.5, y: 0.5))
+        case 0x18:
+            halfArmedUntil = .distantPast
+            if galleryOpen || settingsOpen { galleryOpen = false; settingsOpen = false; return }
+            gripEcho = "FULL PRESS → SHOOT"; shoot()
         default: break
         }
     }
 
     func gripTurn(_ control: Int, _ dir: Int) {
         guard gripMap.indices.contains(control) else { return }
-        let target = Self.gripTargets[max(0, min(Self.gripTargets.count - 1, gripMap[control]))]
-        let d = gripRev[control] ? -dir : dir
-        gripEcho = "\(Self.gripControls[control]) \(d > 0 ? "▶" : "◀") \(target)"
+        let d0 = gripRev[control] ? -dir : dir
+        if galleryOpen || (settingsOpen && !gripSetupOpen) { step(d0); return }
+        var layer = 0
+        if gripSetupOpen { layer = gripSetupLayer }
+        else if centerHeld { layer = 1; centerConsumed = true }
+        else if Date() < halfArmedUntil { layer = 2; halfArmedUntil = Date().addingTimeInterval(3) }
+        let map = layer == 0 ? gripMap : (gripLayers.indices.contains(layer) ? gripLayers[layer] : gripMap)
+        let ti = map.indices.contains(control) ? map[control] : gripMap[control]
+        let target = Self.gripTargets[max(0, min(Self.gripTargets.count - 1, ti))]
+        let d = d0
+        gripEcho = "\(["", "● + ", "HALF + "][layer])\(Self.gripControls[control]) \(d > 0 ? "▶" : "◀") \(target)"
         switch target {
         case "OFF": return
         case "DIAL": step(d)
@@ -428,8 +631,19 @@ final class CameraModel: NSObject, ObservableObject {
 
     func cycleGrip(_ control: Int, _ dir: Int) {
         let n = Self.gripTargets.count
-        gripMap[control] = ((gripMap[control] + dir) % n + n) % n
+        if gripSetupLayer == 0 {
+            gripMap[control] = ((gripMap[control] + dir) % n + n) % n
+        } else if gripLayers.indices.contains(gripSetupLayer) {
+            gripLayers[gripSetupLayer][control] = ((gripLayers[gripSetupLayer][control] + dir) % n + n) % n
+        }
         saveGrip(); Haptics.tick()
+    }
+
+    /// Target shown in GRIP SETUP for the layer being edited.
+    func gripTargetName(_ control: Int) -> String {
+        let m = gripSetupLayer == 0 ? gripMap : gripLayers[max(0, min(gripLayers.count - 1, gripSetupLayer))]
+        let i = m.indices.contains(control) ? m[control] : 0
+        return Self.gripTargets[max(0, min(Self.gripTargets.count - 1, i))]
     }
 
     func toggleGripReverse(_ control: Int) {
@@ -440,6 +654,8 @@ final class CameraModel: NSObject, ObservableObject {
     private func saveGrip() {
         store.set(gripMap, forKey: "bcam.gripMap")
         store.set(gripRev, forKey: "bcam.gripRev")
+        store.set(gripLayers[1], forKey: "bcam.gripL1")
+        store.set(gripLayers[2], forKey: "bcam.gripL2")
     }
 
     // MARK: zoom / mirroring
@@ -500,6 +716,8 @@ final class CameraModel: NSObject, ObservableObject {
             if isoIdx == 0 { return "ISO AUTO" }
             return isoValues.indices.contains(isoIdx - 1) ? "ISO\(isoValues[isoIdx - 1])" : "ISO--"
         case "SOUND": return Sounds.shared.enabled ? "SOUND ON" : "SOUND OFF"
+        case "WMARK": return (WatermarkStyle(rawValue: wmStyle) ?? .off).label
+        case "KEEP": return keepOriginal ? "ON" : "OFF"
         case "ZOOM": return "ZOOM " + zoomDisplay
         case "FLIP": return flipFront ? "FLIP ON" : "FLIP OFF"
         case "WB": return "WB " + (wbIdx == 0 ? "AUTO" : "\(Self.wbValues[wbIdx])K")
@@ -649,7 +867,8 @@ final class CameraModel: NSObject, ObservableObject {
         Haptics.shutter()
         Sounds.shared.playShutter()
         let job = ShotJob(look: looks.indices.contains(lookIdx) ? looks[lookIdx] : Look.standard,
-                          ratio: Self.ratios[ratioIdx], heif: fileIdx == 0)
+                          ratio: Self.ratios[ratioIdx], heif: fileIdx == 0,
+                          wm: WatermarkStyle(rawValue: wmStyle) ?? .off, keepOriginal: keepOriginal, number: shots + 1)
         let dims: CMVideoDimensions? = mpValues.indices.contains(mpIdx) ? mpValues[mpIdx] : nil
         let angle = captureAngle
         sessionQ.async {
@@ -691,13 +910,43 @@ final class CameraModel: NSObject, ObservableObject {
         img = job.look.apply(img)
         img = Self.crop(img, ratio: job.ratio).settingProperties(props)
         let cs = CGColorSpace(name: CGColorSpace.displayP3) ?? CGColorSpaceCreateDeviceRGB()
-        let out: Data? = job.heif
-            ? ciContext.heifRepresentation(of: img, format: .RGBA8, colorSpace: cs, options: [:])
-            : ciContext.jpegRepresentation(of: img, colorSpace: cs, options: [:])
-        guard let out = out else { return }
+        func encode(_ i: CIImage) -> Data? {
+            job.heif ? ciContext.heifRepresentation(of: i, format: .RGBA8, colorSpace: cs, options: [:])
+                     : ciContext.jpegRepresentation(of: i, colorSpace: cs, options: [:])
+        }
+
+        // EXIF → watermark / gallery text
+        let exif = props[kCGImagePropertyExifDictionary as String] as? [String: Any] ?? [:]
+        let t = exif[kCGImagePropertyExifExposureTime as String] as? Double ?? 0
+        let iso = (exif[kCGImagePropertyExifISOSpeedRatings as String] as? [Int])?.first ?? 0
+        let fnum = exif[kCGImagePropertyExifFNumber as String] as? Double ?? 0
+        let mp = Int((Double(img.extent.width) * Double(img.extent.height) / 1_000_000).rounded())
+        let meta = "\(Self.shutterLabel(t)) • ISO\(iso) • F" + String(format: "%.1f", fnum)
+        let df = DateFormatter(); df.locale = Locale(identifier: "en_US_POSIX"); df.dateFormat = "yyyy.MM.dd HH:mm"
+        let lookName = job.look.name
+
+        var original: Data?
+        var finalData: Data?
+        if job.wm != .off, let cg = ciContext.createCGImage(img, from: img.extent, format: .RGBA8, colorSpace: cs),
+           let marked = Watermark.render(cg, style: job.wm,
+                                         info: WatermarkInfo(line1: meta + " • \(mp)MP", look: lookName, date: df.string(from: Date()))) {
+            finalData = encode(CIImage(cgImage: marked).settingProperties(props))
+            if job.keepOriginal { original = encode(img) }
+        }
+        if finalData == nil { finalData = encode(img) }
+        guard let out = finalData else { return }
+
+        var newID: String?
         PHPhotoLibrary.shared().performChanges({
-            PHAssetCreationRequest.forAsset().addResource(with: .photo, data: out, options: nil)
-        }, completionHandler: nil)
+            if let o = original { PHAssetCreationRequest.forAsset().addResource(with: .photo, data: o, options: nil) }
+            let req = PHAssetCreationRequest.forAsset()
+            req.addResource(with: .photo, data: out, options: nil)
+            newID = req.placeholderForCreatedAsset?.localIdentifier
+        }, completionHandler: { ok, _ in
+            if ok, let id = newID {
+                GalleryStore.shared.add(ShotRecord(id: id, number: job.number, date: Date(), meta: meta, look: lookName))
+            }
+        })
         var thumb: UIImage?
         if let ui = UIImage(data: out) {
             let s = 1600 / max(ui.size.width, ui.size.height)
@@ -717,6 +966,8 @@ final class CameraModel: NSObject, ObservableObject {
         let v = [mode, evIdx, shIdx, isoIdx, wbIdx, lookIdx, ratioIdx, fileIdx, mpIdx, gridIdx, lensIdx, shots]
         for (k, x) in zip(keys, v) { store.set(x, forKey: "bcam." + k) }
         store.set(flipFront, forKey: "bcam.flip")
+        store.set(wmStyle, forKey: "bcam.wm")
+        store.set(keepOriginal, forKey: "bcam.keep")
     }
 
     private func load() {
@@ -733,6 +984,12 @@ final class CameraModel: NSObject, ObservableObject {
         if let m = store.array(forKey: "bcam.gripMap") as? [Int], m.count == 3 { gripMap = m.map { max(0, min(Self.gripTargets.count - 1, $0)) } }
         if let r = store.array(forKey: "bcam.gripRev") as? [Bool], r.count == 3 { gripRev = r }
         if store.object(forKey: "bcam.flip") != nil { flipFront = store.bool(forKey: "bcam.flip") }
+        wmStyle = max(0, min(WatermarkStyle.allCases.count - 1, g("wm", 0)))
+        if store.object(forKey: "bcam.keep") != nil { keepOriginal = store.bool(forKey: "bcam.keep") }
+        let nt = Self.gripTargets.count
+        for l in 1...2 {
+            if let m = store.array(forKey: "bcam.gripL\(l)") as? [Int], m.count == 3 { gripLayers[l] = m.map { max(0, min(nt - 1, $0)) } }
+        }
     }
 }
 

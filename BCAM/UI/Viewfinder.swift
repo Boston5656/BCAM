@@ -33,6 +33,18 @@ struct Viewfinder: View {
 
                 if cam.menuOpen { MenuOverlay(cam: cam).frame(width: g.size.width, height: g.size.height) }
                 if cam.gripSetupOpen { GripSetupOverlay(cam: cam).frame(width: g.size.width, height: g.size.height) }
+                if cam.settingsOpen { SettingsGridOverlay(cam: cam).frame(width: g.size.width, height: g.size.height) }
+                if cam.galleryOpen { GalleryOverlay(cam: cam).frame(width: g.size.width, height: g.size.height) }
+                if !cam.toast.isEmpty {
+                    Text(cam.toast)
+                        .font(.system(size: 12, weight: .bold, design: .monospaced))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 12).padding(.vertical, 6)
+                        .background(Color.black.opacity(0.8)).clipShape(Capsule())
+                        .frame(width: g.size.width, height: g.size.height, alignment: .bottom)
+                        .padding(.bottom, 14)
+                        .allowsHitTesting(false)
+                }
 
                 if cam.showPlayback {
                     ZStack {
@@ -232,6 +244,8 @@ struct MenuOverlay: View {
         HStack {
             Spacer()
             VStack(spacing: 0) {
+                ScrollView(.vertical, showsIndicators: false) {
+                VStack(spacing: 0) {
                 ForEach(Array(CameraModel.modes.enumerated()), id: \.offset) { i, m in
                     HStack {
                         Text(m)
@@ -243,15 +257,27 @@ struct MenuOverlay: View {
                     .contentShape(Rectangle())
                     .onTapGesture { cam.mode = i; Haptics.tick() }
                 }
-                HStack {
-                    Text("GRIP SETUP")
-                    Spacer()
-                    Text("›")
                 }
-                .padding(.horizontal, 12).padding(.vertical, 5)
-                .overlay(Rectangle().frame(height: 1).foregroundStyle(Color.white.opacity(0.25)), alignment: .top)
-                .contentShape(Rectangle())
-                .onTapGesture { cam.menuOpen = false; cam.gripSetupOpen = true; Haptics.tap() }
+                }
+                .frame(maxHeight: 190)
+                ForEach(["SETTINGS", "GALLERY", "GRIP SETUP"], id: \.self) { item in
+                    HStack {
+                        Text(item)
+                        Spacer()
+                        Text("›")
+                    }
+                    .padding(.horizontal, 12).padding(.vertical, 5)
+                    .overlay(Rectangle().frame(height: 1).foregroundStyle(Color.white.opacity(0.25)), alignment: .top)
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        cam.menuOpen = false
+                        switch item {
+                        case "SETTINGS": cam.openSettings()
+                        case "GALLERY": cam.openGallery()
+                        default: cam.gripSetupOpen = true; Haptics.tap()
+                        }
+                    }
+                }
             }
             .font(.system(size: 12, weight: .bold, design: .monospaced))
             .foregroundStyle(.white)
@@ -272,7 +298,14 @@ struct GripSetupOverlay: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text("GRIP SETUP · RETRO BAR").bold()
+                Text("GRIP SETUP").bold()
+                ForEach(0..<3, id: \.self) { l in
+                    Text(["NORMAL", "● HOLD", "HALF"][l])
+                        .padding(.horizontal, 8).padding(.vertical, 4)
+                        .background(cam.gripSetupLayer == l ? Theme.accent : Color.white.opacity(0.12))
+                        .clipShape(Capsule())
+                        .onTapGesture { cam.gripSetupLayer = l; Haptics.tick() }
+                }
                 Spacer()
                 Text("DONE")
                     .padding(.horizontal, 10).padding(.vertical, 4)
@@ -284,7 +317,7 @@ struct GripSetupOverlay: View {
                     Text(CameraModel.gripControls[i]).frame(width: 96, alignment: .leading)
                     Text("◀").frame(width: 34, height: 30).background(Color.white.opacity(0.12)).clipShape(RoundedRectangle(cornerRadius: 5))
                         .onTapGesture { cam.cycleGrip(i, -1) }
-                    Text(CameraModel.gripTargets[cam.gripMap[i]]).frame(width: 78)
+                    Text(cam.gripTargetName(i)).frame(width: 78)
                     Text("▶").frame(width: 34, height: 30).background(Color.white.opacity(0.12)).clipShape(RoundedRectangle(cornerRadius: 5))
                         .onTapGesture { cam.cycleGrip(i, 1) }
                     Text(cam.gripRev[i] ? "REVERSE" : "NORMAL")
@@ -294,7 +327,7 @@ struct GripSetupOverlay: View {
                         .onTapGesture { cam.toggleGripReverse(i) }
                 }
             }
-            Text("HALF PRESS = AF + BEEP   ·   FULL PRESS = SHOOT").opacity(0.6)
+            Text(["หมุนเฉยๆ", "กดปุ่มกลางวงล้อค้าง + หมุน", "กดชัตเตอร์ครึ่ง แล้วหมุนภายใน 3 วิ"][cam.gripSetupLayer] + "  ·  กดปุ่มกลางค้าง 1 วิ = SETTINGS").opacity(0.6)
             Text("DIAL = ปรับหัวข้อที่เลือกอยู่บนจอ  ·  ลองหมุน knob ได้เลย").opacity(0.6)
             Text(cam.gripEcho.isEmpty ? (cam.gripConnectedHint) : cam.gripEcho)
                 .foregroundStyle(Theme.accent)
