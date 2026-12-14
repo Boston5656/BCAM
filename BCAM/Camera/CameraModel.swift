@@ -87,7 +87,7 @@ final class CameraModel: NSObject, ObservableObject {
         load()
     }
 
-    var portrait: Bool { Int(captureAngle.rounded()) % 180 != 0 }
+    var portrait: Bool { captureAngle.isFinite && Int(captureAngle.rounded()) % 180 != 0 }
     var currentMode: String { Self.modes[mode] }
 
     // MARK: lifecycle
@@ -287,7 +287,7 @@ final class CameraModel: NSObject, ObservableObject {
 
     // MARK: labels
     static func shutterLabel(_ s: Double) -> String {
-        if s <= 0 { return "--" }
+        guard s.isFinite, s > 0, s < 100_000 else { return "--" }
         return s >= 0.95 ? "\(Int(s.rounded()))\"" : "1/\(Int((1 / s).rounded()))"
     }
 
@@ -310,7 +310,9 @@ final class CameraModel: NSObject, ObservableObject {
     }
 
     var shutterDisplay: String { shIdx == 0 ? Self.shutterLabel(liveShutter) : label("SHUTTER") }
-    var isoDisplay: String { isoIdx == 0 ? "ISO\(Int(liveISO.rounded()))" : label("ISO") }
+    var isoDisplay: String { isoIdx == 0 ? "ISO\(Self.safeInt(liveISO))" : label("ISO") }
+
+    static func safeInt(_ v: Float) -> Int { v.isFinite ? Int(max(-1_000_000, min(1_000_000, v)).rounded()) : 0 }
 
     // MARK: device settings
     func applyExposure() {
@@ -356,13 +358,14 @@ final class CameraModel: NSObject, ObservableObject {
     /// Reads live values; in shutter- or ISO-priority, steers the automatic one toward the meter.
     private func pollDevice() {
         guard let d = device else { return }
-        liveISO = d.iso
-        liveShutter = d.exposureDuration.seconds
-        meterOffset = d.exposureTargetOffset
+        let iso = d.iso, dur = d.exposureDuration.seconds, off = d.exposureTargetOffset
+        if iso.isFinite { liveISO = iso }
+        if dur.isFinite && dur > 0 { liveShutter = dur }
+        meterOffset = off.isFinite ? off : 0
         let shManual = shIdx > 0, isoManual = isoIdx > 0
         guard shManual != isoManual, d.exposureMode == .custom else { return }
         let err = d.exposureTargetOffset - Self.evValues[evIdx]
-        guard abs(err) > 0.15 else { return }
+        guard err.isFinite, abs(err) > 0.15 else { return }
         let k = pow(2, -err * 0.6)
         sessionQ.async {
             guard (try? d.lockForConfiguration()) != nil else { return }

@@ -78,7 +78,7 @@ struct Viewfinder: View {
                     Spacer()
                     HStack(spacing: 4) {
                         Text("ISO").foregroundStyle(.black).padding(.horizontal, 3).background(Color.white)
-                        Text("\(Int(cam.liveISO.rounded()))")
+                        Text("\(CameraModel.safeInt(cam.liveISO))")
                     }
                 }
                 .padding(.horizontal, pad * 1.4).padding(.top, pad)
@@ -88,7 +88,7 @@ struct Viewfinder: View {
                     Spacer()
                     EVScale(value: meter).frame(width: size.width * 0.32, height: fs * 2.2)
                     Spacer()
-                    Text(String(format: "F%.1f ", cam.aperture) + cam.shutterDisplay)
+                    Text(String(format: "F%.1f ", cam.aperture.isFinite ? cam.aperture : 0) + cam.shutterDisplay)
                 }
                 .padding(.horizontal, pad * 1.4).padding(.bottom, pad)
             }
@@ -140,7 +140,7 @@ struct EVScale: View {
                 p.addLine(to: CGPoint(x: x, y: y1))
                 ctx.stroke(p, with: .color(.white), lineWidth: major ? 1.4 : 1)
             }
-            let v = CGFloat(max(-3, min(3, value)))
+            let v = CGFloat(value.isFinite ? max(-3, min(3, value)) : 0)
             let x = size.width * (0.5 + 0.42 * v / 3)
             var t = Path()
             t.move(to: CGPoint(x: x, y: y1 + 3))

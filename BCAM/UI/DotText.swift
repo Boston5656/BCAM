@@ -118,7 +118,7 @@ struct LEDBar: View {
         if !hist.isEmpty {
             for i in 0..<hw {
                 let src = min(hist.count - 1, Int(Double(i) / Double(hw) * Double(hist.count)))
-                let v = hist[src]
+                let v = hist[src].isFinite ? max(0, min(1, hist[src])) : 0
                 let n = Int((Double(v) * Double(hh)).rounded())
                 let clip = (i < 2 || i > hw - 3) && v > 0.35
                 for k in 0..<n { put(h0 + i, bot - k, clip ? Theme.accent : (k == n - 1 ? Theme.lit : Color(white: 0.72))) }
