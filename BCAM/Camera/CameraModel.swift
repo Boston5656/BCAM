@@ -306,6 +306,7 @@ final class CameraModel: NSObject, ObservableObject {
         }
         session.addInput(input)
         if !session.outputs.contains(photoOut), session.canAddOutput(photoOut) { session.addOutput(photoOut) }
+        if !videoMode { pickHighResPhotoFormat(dev) }
         if !session.outputs.contains(videoOut) {
             videoOut.videoSettings = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA]
             videoOut.alwaysDiscardsLateVideoFrames = true
@@ -377,6 +378,31 @@ final class CameraModel: NSObject, ObservableObject {
             let a = c.videoRotationAngleForHorizonLevelCapture
             DispatchQueue.main.async { self?.captureAngle = a }
         }
+    }
+
+    /// The .photo preset on the multi-lens (virtual) camera stops at 24MP. Choose the format that offers
+    /// the biggest still (48MP) while keeping a light 4:3 preview stream.
+    func pickHighResPhotoFormat(_ dev: AVCaptureDevice) {
+        func px(_ d: CMVideoDimensions) -> Int { Int(d.width) * Int(d.height) }
+        let candidates = dev.formats.filter { f in
+            let v = CMVideoFormatDescriptionGetDimensions(f.formatDescription)
+            let ratio = Double(v.width) / Double(max(1, v.height))
+            return abs(ratio - 4.0 / 3.0) < 0.02 && !f.supportedMaxPhotoDimensions.isEmpty
+        }
+        let best = candidates.max { a, b in
+            let pa = a.supportedMaxPhotoDimensions.map(px).max() ?? 0
+            let pb = b.supportedMaxPhotoDimensions.map(px).max() ?? 0
+            if pa != pb { return pa < pb }
+            // same still size: prefer the preview stream closest to 1920 wide (cheaper to filter live)
+            let va = CMVideoFormatDescriptionGetDimensions(a.formatDescription).width
+            let vb = CMVideoFormatDescriptionGetDimensions(b.formatDescription).width
+            return abs(Int(va) - 1920) > abs(Int(vb) - 1920)
+        }
+        let current = dev.activeFormat.supportedMaxPhotoDimensions.map(px).max() ?? 0
+        guard let f = best, (f.supportedMaxPhotoDimensions.map(px).max() ?? 0) > current,
+              (try? dev.lockForConfiguration()) != nil else { return }
+        dev.activeFormat = f
+        dev.unlockForConfiguration()
     }
 
     static func uniqueByMP(_ dims: [CMVideoDimensions]) -> [CMVideoDimensions] {
