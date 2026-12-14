@@ -83,15 +83,15 @@ struct AssetThumb: View {
     @StateObject private var loader = AssetImage()
 
     var body: some View {
-        ZStack {
-            Color(white: 0.11)
-            if let img = loader.image {
-                if fill { Image(uiImage: img).resizable().scaledToFill() } else { Image(uiImage: img).resizable().scaledToFit() }
-            } else {
-                Text("PHOTO").font(.system(size: 9, design: .monospaced)).foregroundStyle(Color(white: 0.4))
+        Color(white: 0.11)
+            .overlay {
+                if let img = loader.image {
+                    if fill { Image(uiImage: img).resizable().scaledToFill() } else { Image(uiImage: img).resizable().scaledToFit() }
+                } else {
+                    Text("PHOTO").font(.system(size: 9, design: .monospaced)).foregroundStyle(Color(white: 0.4))
+                }
             }
-        }
-        .clipped()
+            .clipped()
         .onAppear { loader.load(id, size: size) }
         .onChange(of: id) { loader.load(id, size: size) }
     }
@@ -124,26 +124,24 @@ struct GalleryOverlay: View {
                         Text("ยังไม่มีรูปจาก B•CAM").font(.system(size: 13, weight: .semibold)).foregroundStyle(Color(white: 0.6))
                         Spacer()
                     } else {
-                        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 4), spacing: 8) {
-                            ForEach(Array(pageItems.enumerated()), id: \.element.id) { i, r in
-                                let idx = page * 8 + i
-                                AssetThumb(id: r.id, size: 360)
-                                    .aspectRatio(4.0 / 3.0, contentMode: .fit)
-                                    .overlay(alignment: .bottomLeading) {
-                                        DotText(segments: [DotSegment(text: String(format: "%04d", r.number))], rows: 9)
-                                            .frame(width: 58, height: 14).padding(3)
+                        GeometryReader { gg in
+                            let gap: CGFloat = 8
+                            let cw = (gg.size.width - gap * 3) / 4
+                            let chh = min(cw * 3 / 4, (gg.size.height - gap) / 2)
+                            VStack(alignment: .leading, spacing: gap) {
+                                ForEach(0..<2, id: \.self) { row in
+                                    HStack(spacing: gap) {
+                                        ForEach(0..<4, id: \.self) { col in
+                                            let i = row * 4 + col
+                                            if pageItems.indices.contains(i) {
+                                                cell(pageItems[i], idx: page * 8 + i, sel: sel)
+                                                    .frame(width: cw, height: chh)
+                                            } else {
+                                                Color.clear.frame(width: cw, height: chh)
+                                            }
+                                        }
                                     }
-                                    .overlay(alignment: .topTrailing) {
-                                        Text(r.look).font(.system(size: 8, weight: .bold, design: .monospaced))
-                                            .foregroundStyle(.white).padding(.horizontal, 3).background(Color.black.opacity(0.6)).padding(4)
-                                    }
-                                    .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(idx == sel ? Theme.accent : Color(white: 0.18), lineWidth: idx == sel ? 2 : 1))
-                                    .clipShape(RoundedRectangle(cornerRadius: 4))
-                                    .contentShape(Rectangle())
-                                    .onTapGesture {
-                                        if idx == sel { cam.galleryFull = true } else { cam.gallerySel = idx }
-                                        Haptics.tick()
-                                    }
+                                }
                             }
                         }
                         Spacer(minLength: 0)
@@ -156,6 +154,29 @@ struct GalleryOverlay: View {
             }
         }
         .onAppear { store.prune() }
+    }
+
+    private func cell(_ r: ShotRecord, idx: Int, sel: Int) -> some View {
+        AssetThumb(id: r.id, size: 360)
+            .overlay(alignment: .bottomLeading) {
+                Text(String(format: "%04d", r.number))
+                    .font(.system(size: 10, weight: .heavy, design: .monospaced))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 4).padding(.vertical, 1)
+                    .background(Color.black.opacity(0.7))
+                    .padding(4)
+            }
+            .overlay(alignment: .topTrailing) {
+                Text(r.look).font(.system(size: 8, weight: .bold, design: .monospaced))
+                    .foregroundStyle(.white).padding(.horizontal, 3).background(Color.black.opacity(0.6)).padding(4)
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 4))
+            .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(idx == sel ? Theme.accent : Color(white: 0.18), lineWidth: idx == sel ? 2 : 1))
+            .contentShape(Rectangle())
+            .onTapGesture {
+                if idx == sel { cam.galleryFull = true } else { cam.gallerySel = idx }
+                Haptics.tick()
+            }
     }
 
     private func full(_ r: ShotRecord, index: Int, total: Int) -> some View {

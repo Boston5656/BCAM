@@ -9,6 +9,7 @@ struct Viewfinder: View {
             let fit = PreviewRenderer.fitRect(in: g.size, ratio: ratio)
             ZStack(alignment: .topLeading) {
                 PreviewView(renderer: cam.renderer)
+                    .opacity(cam.galleryOpen ? 0 : 1)
                     .contentShape(Rectangle())
                     .gesture(SpatialTapGesture().onEnded { v in
                         guard fit.contains(v.location) else { return }
