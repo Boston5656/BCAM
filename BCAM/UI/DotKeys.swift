@@ -198,12 +198,6 @@ struct Dial: View {
         GeometryReader { g in
             let s = min(g.size.width, g.size.height)
             ZStack {
-                ForEach(0..<4, id: \.self) { i in
-                    Circle().fill(Color(white: 0.25))
-                        .frame(width: s * 0.045, height: s * 0.045)
-                        .offset(y: -s * 0.56)
-                        .rotationEffect(.degrees(Double(i) * 90))
-                }
                 Circle()
                     .fill(LinearGradient(colors: [Theme.metal(0.98), Theme.metal(0.55)], startPoint: .topLeading, endPoint: .bottomTrailing))
                     .shadow(color: .black.opacity(0.35), radius: s * 0.03, y: s * 0.02)
