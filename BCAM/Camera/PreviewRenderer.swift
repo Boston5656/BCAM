@@ -1,4 +1,5 @@
 import MetalKit
+import AVFoundation
 import CoreImage
 import SwiftUI
 
@@ -11,6 +12,9 @@ final class PreviewRenderer: NSObject, MTKViewDelegate {
     private let lock = NSLock()
     private var _image: CIImage?
     private let colorSpace = CGColorSpaceCreateDeviceRGB()
+
+    /// Hidden preview layer living in our window – only so Apple's RotationCoordinator knows the UI orientation.
+    let anchorLayer = AVCaptureVideoPreviewLayer()
 
     /// width / height of the visible crop (already swapped when the camera is held upright)
     var ratio: CGFloat = 16.0 / 9.0
@@ -72,6 +76,9 @@ struct PreviewView: UIViewRepresentable {
         v.isPaused = false
         v.backgroundColor = .black
         v.delegate = renderer
+        renderer.anchorLayer.frame = CGRect(x: 0, y: 0, width: 2, height: 2)
+        renderer.anchorLayer.opacity = 0
+        v.layer.addSublayer(renderer.anchorLayer)
         return v
     }
 

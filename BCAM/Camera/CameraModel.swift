@@ -89,6 +89,11 @@ final class CameraModel: NSObject, ObservableObject {
     private var device: AVCaptureDevice?
     private var coordinator: AVCaptureDevice.RotationCoordinator?
     private var angleObs: NSKeyValueObservation?
+    private var previewAngleObs: NSKeyValueObservation?
+    /// Physical back lenses of the virtual camera, with the virtual zoom factor where each one takes over.
+    private var backPhysical: [(dev: AVCaptureDevice, start: CGFloat)] = []
+    /// Apple's virtual (multi-lens) camera can't do manual shutter/ISO/WB, so manual settings run on the physical lens.
+    var manualActive: Bool { shIdx > 0 || isoIdx > 0 || wbIdx > 0 }
     private var previewFilter: CIFilter?        // videoQ only
     private var frameCount = 0                  // videoQ only
     private var lastShot: CFTimeInterval = 0
@@ -173,35 +178,69 @@ final class CameraModel: NSObject, ObservableObject {
         let o = lenses[i]
         lensIdx = i
         zoomBase = o.base
-        let z = o.zoom ?? zoom
-        let same = device === o.device
-        zoom = z
-        sessionQ.async {
-            if !same { self.configure(o.device) }
-            guard let d = self.device, (try? d.lockForConfiguration()) != nil else { return }
-            defer { d.unlockForConfiguration() }
-            let v = max(d.minAvailableVideoZoomFactor, min(d.maxAvailableVideoZoomFactor, z))
-            if same { d.ramp(toVideoZoomFactor: v, withRate: 24) } else { d.videoZoomFactor = v }
-        }
+        zoom = o.zoom ?? zoom
+        applyRoute(animated: true)
         save()
     }
 
+    /// Which real device + zoom factor to use for the current lens/zoom and manual state.
+    private func resolveRoute() -> (AVCaptureDevice, CGFloat)? {
+        guard lenses.indices.contains(lensIdx) else { return nil }
+        let o = lenses[lensIdx]
+        if o.device.position == .front || !manualActive || backPhysical.isEmpty { return (o.device, zoom) }
+        let p = backPhysical.last(where: { zoom >= $0.start - 0.001 }) ?? backPhysical[0]
+        return (p.dev, zoom / p.start)
+    }
+
+    func applyRoute(animated: Bool) {
+        guard let route = resolveRoute() else { return }
+        let d = route.0, z = route.1
+        let same = device === d
+        sessionQ.async {
+            if !same { self.configure(d) }
+            guard let cur = self.device, (try? cur.lockForConfiguration()) != nil else { return }
+            defer { cur.unlockForConfiguration() }
+            let v = max(cur.minAvailableVideoZoomFactor, min(cur.maxAvailableVideoZoomFactor, z))
+            if same && animated { cur.ramp(toVideoZoomFactor: v, withRate: 24) } else { cur.cancelVideoZoomRamp(); cur.videoZoomFactor = v }
+        }
+    }
+
+    /// Call after changing shutter / ISO / WB: hops between virtual and physical camera when needed.
+    private func manualChanged(from wasManual: Bool, apply: () -> Void) {
+        if wasManual != manualActive, let route = resolveRoute(), route.0 !== device {
+            applyRoute(animated: false)      // configure() re-applies exposure + WB on the new device
+        } else {
+            apply()
+        }
+    }
+
     private func setup() {
+        AVCaptureDevice.centerStageControlMode = .app
+        AVCaptureDevice.isCenterStageEnabled = false
         let ls = Self.discoverLenses()
         guard !ls.isEmpty else { return }
+        if let b = ls.first(where: { $0.device.position == .back })?.device {
+            let sw = b.virtualDeviceSwitchOverVideoZoomFactors.map { CGFloat(truncating: $0) }
+            let cons = b.constituentDevices
+            let order: [AVCaptureDevice.DeviceType] = [.builtInUltraWideCamera, .builtInWideAngleCamera, .builtInTelephotoCamera]
+            let phys = order.compactMap { t in cons.first { $0.deviceType == t } }
+            if phys.count >= 2 {
+                var list: [(dev: AVCaptureDevice, start: CGFloat)] = []
+                for (i, d) in phys.enumerated() {
+                    list.append((dev: d, start: i == 0 ? 1 : (sw.indices.contains(i - 1) ? sw[i - 1] : 1)))
+                }
+                backPhysical = list
+            }
+        }
         let oneX = ls.firstIndex { $0.label == "1X" } ?? 0
         let idx = (lensIdx >= 0 && lensIdx < ls.count) ? lensIdx : oneX
         let o = ls[idx]
-        configure(o.device)
-        if let z = o.zoom, (try? o.device.lockForConfiguration()) != nil {
-            o.device.videoZoomFactor = max(o.device.minAvailableVideoZoomFactor, min(o.device.maxAvailableVideoZoomFactor, z))
-            o.device.unlockForConfiguration()
-        }
         DispatchQueue.main.async {
             self.lenses = ls; self.lensIdx = idx; self.lastBackIdx = oneX
             self.zoomBase = o.base; self.zoom = o.zoom ?? 1
+            self.applyRoute(animated: false)
+            self.sessionQ.async { if !self.session.isRunning { self.session.startRunning() } }
         }
-        session.startRunning()
     }
 
     /// sessionQ
@@ -240,11 +279,7 @@ final class CameraModel: NSObject, ObservableObject {
         let d = CMVideoFormatDescriptionGetDimensions(fmt.formatDescription)
         frameAspect = CGFloat(max(d.width, d.height)) / CGFloat(max(1, min(d.width, d.height)))
 
-        coordinator = AVCaptureDevice.RotationCoordinator(device: dev, previewLayer: nil)
-        angleObs = coordinator?.observe(\.videoRotationAngleForHorizonLevelCapture, options: [.initial, .new]) { [weak self] c, _ in
-            let a = c.videoRotationAngleForHorizonLevelCapture
-            DispatchQueue.main.async { self?.captureAngle = a }
-        }
+        DispatchQueue.main.async { self.setupRotation(dev, front: front) }
 
         var isos = Self.isoStops.filter { Float($0) >= fmt.minISO - 0.5 && Float($0) <= fmt.maxISO + 0.5 }
         let lo = Int(fmt.minISO.rounded()), hi = Int(fmt.maxISO.rounded())
@@ -266,6 +301,27 @@ final class CameraModel: NSObject, ObservableObject {
             self.applyWB()
             self.updatePreviewLook()
             self.updateRenderRatio()
+        }
+    }
+
+    /// main thread: Apple's RotationCoordinator gives the capture angle (photo upright when held vertical)
+    /// and, for the front camera, the preview angle that matches our fixed landscape UI.
+    private func setupRotation(_ dev: AVCaptureDevice, front: Bool) {
+        let coord = AVCaptureDevice.RotationCoordinator(device: dev, previewLayer: renderer.anchorLayer.superlayer == nil ? nil : renderer.anchorLayer)
+        coordinator = coord
+        previewAngleObs = nil
+        if front {
+            previewAngleObs = coord.observe(\.videoRotationAngleForHorizonLevelPreview, options: [.initial, .new]) { [weak self] c, _ in
+                let a = c.videoRotationAngleForHorizonLevelPreview
+                self?.sessionQ.async {
+                    guard let conn = self?.videoOut.connection(with: .video), conn.isVideoRotationAngleSupported(a) else { return }
+                    conn.videoRotationAngle = a
+                }
+            }
+        }
+        angleObs = coord.observe(\.videoRotationAngleForHorizonLevelCapture, options: [.initial, .new]) { [weak self] c, _ in
+            let a = c.videoRotationAngleForHorizonLevelCapture
+            DispatchQueue.main.async { self?.captureAngle = a }
         }
     }
 
@@ -303,9 +359,9 @@ final class CameraModel: NSObject, ObservableObject {
         func clampStep(_ v: Int, _ n: Int) -> Int { max(0, min(n - 1, v + dir)) }
         switch m {
         case "EV": evIdx = clampStep(evIdx, Self.evValues.count); applyExposure()
-        case "SHUTTER": shIdx = clampStep(shIdx, shValues.count + 1); applyExposure()
-        case "ISO": isoIdx = clampStep(isoIdx, isoValues.count + 1); applyExposure()
-        case "WB": wbIdx = clampStep(wbIdx, Self.wbValues.count); applyWB()
+        case "SHUTTER": let w = manualActive; shIdx = clampStep(shIdx, shValues.count + 1); manualChanged(from: w) { applyExposure() }
+        case "ISO": let w = manualActive; isoIdx = clampStep(isoIdx, isoValues.count + 1); manualChanged(from: w) { applyExposure() }
+        case "WB": let w = manualActive; wbIdx = clampStep(wbIdx, Self.wbValues.count); manualChanged(from: w) { applyWB() }
         case "LOOK": lookIdx = cyc(lookIdx, looks.count); updatePreviewLook()
         case "RATIO": ratioIdx = cyc(ratioIdx, Self.ratios.count)
         case "FILE": fileIdx = cyc(fileIdx, Self.files.count)
@@ -331,9 +387,9 @@ final class CameraModel: NSObject, ObservableObject {
         if menuOpen { menuOpen = false; return }
         switch currentMode {
         case "EV": evIdx = 9; applyExposure()
-        case "SHUTTER": shIdx = 0; applyExposure()
-        case "ISO": isoIdx = 0; applyExposure()
-        case "WB": wbIdx = 0; applyWB()
+        case "SHUTTER": let w = manualActive; shIdx = 0; manualChanged(from: w) { applyExposure() }
+        case "ISO": let w = manualActive; isoIdx = 0; manualChanged(from: w) { applyExposure() }
+        case "WB": let w = manualActive; wbIdx = 0; manualChanged(from: w) { applyWB() }
         case "LOOK": lookIdx = 0; updatePreviewLook()
         case "RATIO": ratioIdx = 0
         case "GRID": gridIdx = 0
@@ -390,20 +446,14 @@ final class CameraModel: NSObject, ObservableObject {
     func stepZoom(_ dir: Int) {
         var z = zoom * pow(1.09, CGFloat(dir))
         // gentle snap onto the lens presets so 1X / 2X / 4X land exactly
-        for p in lenses where p.device === device { if let pz = p.zoom, abs(z - pz) / pz < 0.045 { z = pz } }
+        let front = lenses.indices.contains(lensIdx) && lenses[lensIdx].device.position == .front
+        for p in lenses where (p.device.position == .front) == front { if let pz = p.zoom, abs(z - pz) / pz < 0.045 { z = pz } }
         setZoom(z)
     }
 
     func setZoom(_ z: CGFloat) {
-        guard let d = device else { return }
-        let maxZ = min(d.maxAvailableVideoZoomFactor, zoomBase * 20)
-        let v = max(d.minAvailableVideoZoomFactor, min(maxZ, z))
-        zoom = v
-        sessionQ.async {
-            guard (try? d.lockForConfiguration()) != nil else { return }
-            d.ramp(toVideoZoomFactor: v, withRate: 12)
-            d.unlockForConfiguration()
-        }
+        zoom = max(1, min(zoomBase * 20, z))
+        applyRoute(animated: true)
     }
 
     /// sessionQ
