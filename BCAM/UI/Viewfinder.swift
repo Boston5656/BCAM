@@ -82,7 +82,7 @@ struct Viewfinder: View {
                 }
 
                 if !cam.authorized {
-                    Text("เปิดสิทธิ์กล้องใน Settings › B•CAM")
+                    Text("ALLOW CAMERA IN SETTINGS › B•CAM")
                         .font(.system(size: 14, weight: .semibold)).foregroundStyle(.white)
                         .frame(width: g.size.width, height: g.size.height)
                 }
@@ -384,8 +384,8 @@ struct GripSetupOverlay: View {
                         .onTapGesture { cam.toggleGripReverse(i) }
                 }
             }
-            Text(["หมุนเฉยๆ", "กดปุ่ม FN ค้าง + หมุน", "กดชัตเตอร์ครึ่ง แล้วหมุนภายใน 3 วิ"][cam.gripSetupLayer] + "  ·  กดปุ่มกลางค้าง 1 วิ = SETTINGS").opacity(0.6)
-            Text("DIAL = ปรับหัวข้อที่เลือกอยู่บนจอ  ·  ลองหมุน knob ได้เลย").opacity(0.6)
+            Text(["TURN", "FN + TURN", "HALF PRESS + TURN"][cam.gripSetupLayer]).opacity(0.6)
+            Text("DIAL  ASSIGN").opacity(0.6)
             Text(cam.gripEcho.isEmpty ? (cam.gripConnectedHint) : cam.gripEcho)
                 .foregroundStyle(Theme.accent)
         }
@@ -446,7 +446,7 @@ struct OptionMenuOverlay: View {
                     .onAppear { proxy.scrollTo(cam.optionSel, anchor: .center) }
                     .onChange(of: cam.optionSel) { withAnimation(.easeOut(duration: 0.12)) { proxy.scrollTo(cam.optionSel, anchor: .center) } }
                 }
-                Text(m == "LOOK" ? "DIAL = เลื่อน · ● = เลือก · ••• = ★ · กดกลาง = ออก" : "DIAL = เลื่อน · ● = เลือก · กดกลาง = ออก")
+                Text(m == "LOOK" ? "DIAL  SCROLL   ·   ●  SELECT   ·   •••  ★   ·   CENTER  BACK" : "DIAL  SCROLL   ·   ●  SELECT   ·   CENTER  BACK")
                     .font(.system(size: 9)).foregroundStyle(Color(white: 0.5))
             }
             .padding(10)

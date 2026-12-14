@@ -43,7 +43,10 @@ extension CameraModel {
         case "FLASH": return Self.flashNames
         case "RATIO": return Self.ratios.map { "\($0.0):\($0.1)" }
         case "FILE": return Self.files
-        case "MP": return mpValues.map { "\(Self.mpOf($0))MP" }
+        case "MP":
+            var l = mpValues.map { "\(Self.mpOf($0))MP" }
+            if !videoMode, !isFront, !backPhysical.isEmpty, !mpValues.contains(where: { Self.mpOf($0) >= 40 }) { l.append("48MP") }
+            return l
         case "GRID": return Self.grids
         case "LENS", "ZOOM": return lenses.map { $0.label }
         case "WMARK": return WatermarkStyle.allCases.map { $0.label }
@@ -66,7 +69,7 @@ extension CameraModel {
         case "FLASH": return flashIdx
         case "RATIO": return ratioIdx
         case "FILE": return fileIdx
-        case "MP": return mpIdx
+        case "MP": return mpWant >= 40 && !mpValues.contains(where: { Self.mpOf($0) >= 40 }) ? optionList("MP").count - 1 : mpIdx
         case "GRID": return gridIdx
         case "LENS", "ZOOM": return max(0, lensIdx)
         case "WMARK": return wmStyle
@@ -96,7 +99,11 @@ extension CameraModel {
         case "FLASH": flashIdx = i
         case "RATIO": ratioIdx = i
         case "FILE": fileIdx = i
-        case "MP": mpIdx = i
+        case "MP":
+            let label = optionList("MP")[i]
+            mpWant = Int(label.dropLast(2)) ?? 24
+            if mpValues.indices.contains(i) { mpIdx = i }
+            if let r = resolveRoute(), r.0 !== device { applyRoute(animated: false) }
         case "GRID": gridIdx = i
         case "LENS", "ZOOM": selectLens(i)
         case "WMARK": wmStyle = i

@@ -30,8 +30,8 @@ final class CameraModel: NSObject, ObservableObject {
                                             ["GRIP", "LUT+", "GALLERY", "FAVONLY", "VRES", "FPS", "RESET", "ABOUT", "LOOK"]]
     static let tileTitles = ["EV": "EXPOSURE", "WB": "WHITE BAL", "LOOK": "LOOK / LUT", "WMARK": "WATERMARK", "KEEP": "KEEP ORIGINAL",
                              "LUT+": "IMPORT LUT", "GRIP": "GRIP", "GALLERY": "GALLERY", "FAVONLY": "LUT LIST", "VRES": "VIDEO RES", "FPS": "VIDEO FPS", "FX": "8/16 BIT", "MODE": "MODE"]
-    static let tileHints = ["EV": "วงแหวนกริป", "SHUTTER": "KNOB ซ้าย", "ISO": "KNOB ขวา", "LOOK": "LUT ทั้งหมด", "GRIP": "KNOB · SHORTCUT ›",
-                            "LUT+": ".CUBE · .PNG", "GALLERY": "รูปจาก B•CAM ›", "WMARK": "ลายน้ำ", "KEEP": "เก็บรูปไม่มีลายน้ำด้วย", "FAVONLY": "ON = เฉพาะ ★", "FLASH": "หลัง = LED · หน้า = จอ", "RESET": "ค่าเริ่มต้น", "MODE": "ภาพนิ่ง / วิดีโอ"]
+    static let tileHints = ["EV": "RING", "SHUTTER": "LEFT KNOB", "ISO": "RIGHT KNOB", "LOOK": "ALL LUTS", "GRIP": "KNOB · SHORTCUT ›",
+                            "LUT+": ".CUBE · .PNG", "GALLERY": "PHOTOS ›", "WMARK": "WATERMARK", "KEEP": "SAVE CLEAN COPY", "FAVONLY": "★ ONLY", "FLASH": "LED / SCREEN", "RESET": "DEFAULTS", "MODE": "PHOTO / VIDEO"]
     static let evValues: [Float] = (-9...9).map { Float((Double($0) / 3.0 * 10).rounded() / 10) }
     static let wbValues = [0] + Array(stride(from: 2300, through: 10000, by: 100))
     static let ratios: [(Int, Int)] = [(16, 9), (4, 3), (3, 2), (1, 1), (21, 9)]
@@ -54,6 +54,8 @@ final class CameraModel: NSObject, ObservableObject {
     @Published var ratioIdx = 0 { didSet { updateRenderRatio() } }
     @Published var fileIdx = 0
     @Published var mpIdx = 0
+    var mpWant = 24                 // wanted MP (12/24/48); 48 needs the physical lens
+    @Published var galleryZoom: CGFloat = 1
     @Published var gridIdx = 1
     @Published var lensIdx = 0
     @Published var shots = 0
@@ -152,6 +154,7 @@ final class CameraModel: NSObject, ObservableObject {
     var backPhysical: [(dev: AVCaptureDevice, start: CGFloat)] = []
     /// Apple's virtual (multi-lens) camera can't do manual shutter/ISO/WB, so manual settings run on the physical lens.
     var manualActive: Bool { shIdx > 0 || isoIdx > 0 || wbIdx > 0 }
+    var routePhysical: Bool { manualActive || (mpWant >= 40 && !videoMode) }
     var previewFilter: CIFilter?        // videoQ only
     var frameCount = 0                  // videoQ only
     var lastShot: CFTimeInterval = 0
@@ -238,7 +241,7 @@ final class CameraModel: NSObject, ObservableObject {
     func resolveRoute() -> (AVCaptureDevice, CGFloat)? {
         guard lenses.indices.contains(lensIdx) else { return nil }
         let o = lenses[lensIdx]
-        if o.device.position == .front || !manualActive || backPhysical.isEmpty { return (o.device, zoom) }
+        if o.device.position == .front || !routePhysical || backPhysical.isEmpty { return (o.device, zoom) }
         let p = backPhysical.last(where: { zoom >= $0.start - 0.001 }) ?? backPhysical[0]
         return (p.dev, zoom / p.start)
     }
@@ -349,7 +352,8 @@ final class CameraModel: NSObject, ObservableObject {
             self.mpValues = dims
             if self.isoIdx > isos.count { self.isoIdx = 0 }
             if self.shIdx > shs.count { self.shIdx = 0 }
-            if self.mpIdx >= dims.count { self.mpIdx = max(0, dims.count - 1) }
+            let want = self.mpWant
+            self.mpIdx = dims.lastIndex(where: { Self.mpOf($0) <= want + 1 }) ?? 0
             self.aperture = ap
             self.applyExposure()
             self.applyWB()
@@ -537,7 +541,7 @@ final class CameraModel: NSObject, ObservableObject {
     func galleryMove(_ dir: Int) {
         let n = GalleryStore.shared.items.count
         guard n > 0 else { return }
-        gallerySel = max(0, min(n - 1, gallerySel + dir))
+        gallerySel = max(0, min(n - 1, gallerySel + dir)); galleryZoom = 1
     }
 
     /// Shown on the LED strip while the gallery is open.
@@ -550,7 +554,7 @@ final class CameraModel: NSObject, ObservableObject {
     }
 
     func shareShot(_ r: ShotRecord) {
-        guard let a = GalleryStore.asset(r.id) else { toast = "เปิดสิทธิ์รูปภาพก่อน"; return }
+        guard let a = GalleryStore.asset(r.id) else { toast = "ALLOW PHOTOS ACCESS"; return }
         if a.mediaType == .video {
             let vo = PHVideoRequestOptions(); vo.isNetworkAccessAllowed = true
             PHImageManager.default().requestAVAsset(forVideo: a, options: vo) { av, _, _ in
@@ -609,7 +613,7 @@ final class CameraModel: NSObject, ObservableObject {
                 if let first = names.first, let i = l.firstIndex(where: { $0.name == LUTImport.displayName(first) }) { self.lookIdx = i }
                 self.updatePreviewLook()
                 self.save()
-                self.toast = names.isEmpty ? "ไฟล์ LUT ใช้ไม่ได้" : "เพิ่ม LUT แล้ว: " + names.joined(separator: ", ")
+                self.toast = names.isEmpty ? "LUT NOT SUPPORTED" : "LUT ADDED: " + names.joined(separator: ", ")
                 DispatchQueue.main.asyncAfter(deadline: .now() + 3) { self.toast = "" }
             }
         }
@@ -633,7 +637,7 @@ final class CameraModel: NSObject, ObservableObject {
         if menuKeyUsed { menuKeyUsed = false; return }
         guard Date().timeIntervalSince(fnDownAt) < 0.6 else { return }
         fnLatched.toggle()
-        toast = fnLatched ? "FN ON · knob = ชั้นที่ 2" : "FN OFF"
+        toast = fnLatched ? "FN ON" : "FN OFF"
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { if self.toast.hasPrefix("FN") { self.toast = "" } }
     }
 
@@ -677,7 +681,7 @@ final class CameraModel: NSObject, ObservableObject {
             pick(m, ((currentOption(m) + dir) % n + n) % n)
         case "RATIO": ratioIdx = cyc(ratioIdx, Self.ratios.count)
         case "FILE": fileIdx = cyc(fileIdx, Self.files.count)
-        case "MP": mpIdx = cyc(mpIdx, mpValues.count)
+        case "MP": let l = optionList("MP"); if !l.isEmpty { pick("MP", cyc(currentOption("MP"), l.count)) }
         case "GRID": gridIdx = cyc(gridIdx, Self.grids.count)
         case "LENS":
             guard lenses.count > 1 else { break }
@@ -699,7 +703,12 @@ final class CameraModel: NSObject, ObservableObject {
     /// Centre button of the dial: back to default for the current setting / close menu.
     func centerPress() {
         if optionMode != nil { closeOptions(); return }
-        if galleryOpen { if galleryFull { galleryFull = false } else { galleryOpen = false }; return }
+        if galleryOpen {
+            guard !GalleryStore.shared.items.isEmpty else { return }
+            if !galleryFull { galleryZoom = 1; galleryFull = true }
+            else { galleryZoom = galleryZoom >= 4 ? 1 : galleryZoom * 2 }
+            Haptics.tick(); return
+        }
         if settingsOpen { if settingsEditing { settingsEditing = false } else { settingsOpen = false }; return }
         if menuOpen { menuOpen = false; return }
         switch currentMode {
@@ -866,7 +875,7 @@ final class CameraModel: NSObject, ObservableObject {
         }
     }
 
-    var gripConnectedHint: String { "หมุน knob หรือกดชัตเตอร์บนกริปเพื่อทดสอบ" }
+    var gripConnectedHint: String { "TURN A KNOB TO TEST" }
 
     var shutterDisplay: String { shIdx == 0 ? Self.shutterLabel(liveShutter) : label("SHUTTER") }
     var isoDisplay: String { isoIdx == 0 ? "ISO\(Self.safeInt(liveISO))" : label("ISO") }
@@ -1106,6 +1115,7 @@ final class CameraModel: NSObject, ObservableObject {
     let keys = ["mode", "ev", "sh", "iso", "wb", "look", "ratio", "file", "mp", "grid", "lens2", "shots"]
 
     func save() {
+        UserDefaults.standard.set(mpWant, forKey: "bcam.mpWant")
         let v = [mode, evIdx, shIdx, isoIdx, wbIdx, lookIdx, ratioIdx, fileIdx, mpIdx, gridIdx, lensIdx, shots]
         for (k, x) in zip(keys, v) { store.set(x, forKey: "bcam." + k) }
         store.set(flipFront, forKey: "bcam.flip")
@@ -1126,7 +1136,7 @@ final class CameraModel: NSObject, ObservableObject {
         lookIdx = g("look", 1)
         ratioIdx = min(g("ratio", 0), Self.ratios.count - 1)
         fileIdx = min(g("file", 0), Self.files.count - 1)
-        mpIdx = g("mp", 99); gridIdx = min(g("grid", 1), Self.grids.count - 1)
+        mpIdx = g("mp", 99); mpWant = UserDefaults.standard.object(forKey: "bcam.mpWant") as? Int ?? 24; gridIdx = min(g("grid", 1), Self.grids.count - 1)
         lensIdx = g("lens2", -1); shots = g("shots", 0)
         if let m = store.array(forKey: "bcam.gripMap") as? [Int], m.count == 3 { gripMap = m.map { max(0, min(Self.gripTargets.count - 1, $0)) } }
         if let r = store.array(forKey: "bcam.gripRev") as? [Bool], r.count == 3 { gripRev = r }

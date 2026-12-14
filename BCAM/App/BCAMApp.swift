@@ -55,7 +55,7 @@ struct RootView: View {
             }
             if let c = crash, !showSplash {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("LAST CRASH — แคปหน้านี้ส่งมา แล้วแตะเพื่อปิด").bold()
+                    Text("LAST CRASH — TAP TO CLOSE").bold()
                     Text(c).textSelection(.enabled)
                 }
                 .font(.system(size: 10, design: .monospaced))

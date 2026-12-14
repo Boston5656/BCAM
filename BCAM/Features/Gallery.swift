@@ -108,6 +108,9 @@ struct AssetThumb: View {
 struct GalleryOverlay: View {
     @ObservedObject var cam: CameraModel
     @ObservedObject var store = GalleryStore.shared
+    @State private var pinchStart: CGFloat? = nil
+    @State private var pan: CGSize = .zero
+    @State private var panStart: CGSize = .zero
 
     var body: some View {
         let items = store.items
@@ -128,7 +131,7 @@ struct GalleryOverlay: View {
                     }
                     if items.isEmpty {
                         Spacer()
-                        Text("ยังไม่มีรูปจาก B•CAM").font(.system(size: 13, weight: .semibold)).foregroundStyle(Color(white: 0.6))
+                        Text("NO PHOTOS YET").font(.system(size: 13, weight: .semibold)).foregroundStyle(Color(white: 0.6))
                         Spacer()
                     } else {
                         GeometryReader { gg in
@@ -153,7 +156,7 @@ struct GalleryOverlay: View {
                         }
                         Spacer(minLength: 0)
                     }
-                    Text("DIAL = เลื่อน · ● = ดูเต็ม · ▶ = กลับกล้อง")
+                    Text("DIAL  SELECT   ·   CENTER  VIEW / ZOOM   ·   ▶  EXIT")
                         .font(Theme.dot(9)).foregroundStyle(Color(white: 0.45))
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
@@ -188,13 +191,36 @@ struct GalleryOverlay: View {
 
     private func full(_ r: ShotRecord, index: Int, total: Int) -> some View {
         ZStack(alignment: .bottom) {
-            AssetThumb(id: r.id, size: 2200, fill: false)
-                .onTapGesture { cam.galleryFull = false }
+            GeometryReader { g in
+                let z = cam.galleryZoom
+                let maxX = g.size.width * (z - 1) / 2, maxY = g.size.height * (z - 1) / 2
+                AssetThumb(id: r.id, size: 4000, fill: false)
+                    .frame(width: g.size.width, height: g.size.height)
+                    .scaleEffect(z)
+                    .offset(x: max(-maxX, min(maxX, pan.width)), y: max(-maxY, min(maxY, pan.height)))
+                    .clipped()
+                    .contentShape(Rectangle())
+                    .gesture(MagnificationGesture()
+                        .onChanged { v in
+                            if pinchStart == nil { pinchStart = cam.galleryZoom }
+                            cam.galleryZoom = max(1, min(6, (pinchStart ?? 1) * v))
+                        }
+                        .onEnded { _ in pinchStart = nil; if cam.galleryZoom < 1.05 { cam.galleryZoom = 1; pan = .zero; panStart = .zero } })
+                    .simultaneousGesture(DragGesture(minimumDistance: 4)
+                        .onChanged { v in if cam.galleryZoom > 1 { pan = CGSize(width: panStart.width + v.translation.width, height: panStart.height + v.translation.height) } }
+                        .onEnded { _ in panStart = CGSize(width: max(-maxX, min(maxX, pan.width)), height: max(-maxY, min(maxY, pan.height))); pan = panStart })
+                    .onTapGesture(count: 2) { cam.galleryZoom = cam.galleryZoom > 1 ? 1 : 2.5 }
+            }
+            .onChange(of: cam.galleryZoom) { _, z in if z <= 1 { pan = .zero; panStart = .zero } }
+            .onChange(of: cam.gallerySel) { _, _ in pan = .zero; panStart = .zero }
+            if cam.galleryZoom > 1 {
+                VStack { HStack { Spacer(); Text(String(format: "%.1fX", cam.galleryZoom)).font(Theme.dot(11)).foregroundStyle(.white).padding(6).background(Color.black.opacity(0.6)).padding(8) }; Spacer() }
+            }
             HStack(spacing: 10) {
                 Button("SHARE") { cam.shareShot(r) }
                 Button("DELETE") { cam.deleteShot(r) }
                 Spacer()
-                Button("BACK") { cam.galleryFull = false }
+                Button("BACK") { cam.galleryZoom = 1; cam.galleryFull = false }
             }
             .buttonStyle(.plain)
             .font(Theme.dot(12))

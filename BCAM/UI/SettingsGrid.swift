@@ -50,7 +50,7 @@ struct SettingsGridOverlay: View {
                 .frame(height: 22)
                 .frame(maxWidth: .infinity, alignment: .leading)
             Spacer(minLength: 0)
-            Text(editing ? "หมุนวงล้อเพื่อปรับ · กดกลาง = เสร็จ" : (CameraModel.tileHints[t] ?? ""))
+            Text(editing ? "DIAL  ADJUST   ·   CENTER  DONE" : (CameraModel.tileHints[t] ?? ""))
                 .font(Theme.dot(8))
                 .foregroundStyle(editing ? Theme.accent : Color(white: 0.42))
                 .lineLimit(1)
