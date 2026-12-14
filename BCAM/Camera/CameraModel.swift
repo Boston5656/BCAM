@@ -621,11 +621,7 @@ final class CameraModel: NSObject, ObservableObject {
         centerConsumed = false
         let t = Date()
         centerDownAt = t
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
-            guard self.centerHeld, self.centerDownAt == t, !self.centerConsumed else { return }
-            self.centerConsumed = true
-            if self.settingsOpen { self.settingsOpen = false } else { self.openSettings() }
-        }
+        _ = t // dial centre = click only; settings live on the ••• key
     }
 
     /// FN key (left of the top display): hold while turning a knob = shortcut layer 2.
