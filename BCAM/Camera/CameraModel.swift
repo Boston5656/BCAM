@@ -96,6 +96,8 @@ final class CameraModel: NSObject, ObservableObject {
     @Published var gripLayers: [[Int]] = [[0, 1, 2], [7, 4, 3], [6, 8, 5]]
     @Published var gripSetupLayer = 0
     var centerHeld = false
+    private var menuKeyHeld = false
+    private var menuKeyUsed = false
     private var centerDownAt = Date.distantPast
     private var centerConsumed = false
     private var halfArmedUntil = Date.distantPast
@@ -532,6 +534,17 @@ final class CameraModel: NSObject, ObservableObject {
         }
     }
 
+    /// ••• key: tap = menu; hold while turning a knob = shortcut layer 2.
+    func menuKeyDown() { menuKeyHeld = true; menuKeyUsed = false }
+
+    func menuKeyUp() {
+        menuKeyHeld = false
+        if menuKeyUsed { menuKeyUsed = false; return }
+        if galleryOpen { galleryFull = true }
+        else if settingsOpen { settingsOpen = false; menuOpen = true }
+        else { menuOpen.toggle() }
+    }
+
     func centerUp() {
         centerHeld = false
         if centerConsumed { centerConsumed = false; return }
@@ -614,13 +627,13 @@ final class CameraModel: NSObject, ObservableObject {
         if galleryOpen || (settingsOpen && !gripSetupOpen) { step(d0); return }
         var layer = 0
         if gripSetupOpen { layer = gripSetupLayer }
-        else if centerHeld { layer = 1; centerConsumed = true }
+        else if menuKeyHeld { layer = 1; menuKeyUsed = true }
         else if Date() < halfArmedUntil { layer = 2; halfArmedUntil = Date().addingTimeInterval(3) }
         let map = layer == 0 ? gripMap : (gripLayers.indices.contains(layer) ? gripLayers[layer] : gripMap)
         let ti = map.indices.contains(control) ? map[control] : gripMap[control]
         let target = Self.gripTargets[max(0, min(Self.gripTargets.count - 1, ti))]
         let d = d0
-        gripEcho = "\(["", "● + ", "HALF + "][layer])\(Self.gripControls[control]) \(d > 0 ? "▶" : "◀") \(target)"
+        gripEcho = "\(["", "••• + ", "HALF + "][layer])\(Self.gripControls[control]) \(d > 0 ? "▶" : "◀") \(target)"
         switch target {
         case "OFF": return
         case "DIAL": step(d)

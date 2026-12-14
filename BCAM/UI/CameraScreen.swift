@@ -60,7 +60,7 @@ struct CameraScreen: View {
                         Circle().fill(Theme.accent).frame(width: key * 0.26, height: key * 0.26)
                     }
                     .frame(height: key)
-                    MetalKey(wide: true, action: { if cam.galleryOpen { cam.galleryFull = true } else if cam.settingsOpen { cam.settingsOpen = false; cam.menuOpen = true } else { cam.menuOpen.toggle() } }) { Text("•••") }
+                    MetalKey(wide: true, onDown: { cam.menuKeyDown() }, action: { cam.menuKeyUp() }) { Text("•••") }
                         .frame(height: key)
                 }
                 GridRow {

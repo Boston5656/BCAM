@@ -300,7 +300,7 @@ struct GripSetupOverlay: View {
             HStack {
                 Text("GRIP SETUP").bold()
                 ForEach(0..<3, id: \.self) { l in
-                    Text(["NORMAL", "● HOLD", "HALF"][l])
+                    Text(["NORMAL", "••• HOLD", "HALF"][l])
                         .padding(.horizontal, 8).padding(.vertical, 4)
                         .background(cam.gripSetupLayer == l ? Theme.accent : Color.white.opacity(0.12))
                         .clipShape(Capsule())
@@ -327,7 +327,7 @@ struct GripSetupOverlay: View {
                         .onTapGesture { cam.toggleGripReverse(i) }
                 }
             }
-            Text(["หมุนเฉยๆ", "กดปุ่มกลางวงล้อค้าง + หมุน", "กดชัตเตอร์ครึ่ง แล้วหมุนภายใน 3 วิ"][cam.gripSetupLayer] + "  ·  กดปุ่มกลางค้าง 1 วิ = SETTINGS").opacity(0.6)
+            Text(["หมุนเฉยๆ", "กดปุ่ม ••• ค้าง + หมุน", "กดชัตเตอร์ครึ่ง แล้วหมุนภายใน 3 วิ"][cam.gripSetupLayer] + "  ·  กดปุ่มกลางค้าง 1 วิ = SETTINGS").opacity(0.6)
             Text("DIAL = ปรับหัวข้อที่เลือกอยู่บนจอ  ·  ลองหมุน knob ได้เลย").opacity(0.6)
             Text(cam.gripEcho.isEmpty ? (cam.gripConnectedHint) : cam.gripEcho)
                 .foregroundStyle(Theme.accent)
