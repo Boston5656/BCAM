@@ -34,14 +34,14 @@ struct CameraScreen: View {
 
     private func rightPanel(width rw: CGFloat, height ph: CGFloat) -> some View {
         let key = ph * 0.135
-        let dial = min(rw * 0.56, ph * 0.33)
+        let dial = min(rw * 0.52, ph * 0.29)
         return VStack(spacing: 0) {
             DotPanel(segments: [DotSegment(text: cam.label(cam.currentMode), accent: cam.menuOpen)])
                 .frame(width: rw * 0.82, height: min(ph * 0.14, rw * 0.82 / 3.4))
-            Spacer(minLength: 4)
+            Spacer(minLength: dial * 0.16)
             Dial(onStep: { cam.step($0) }, onCenter: { cam.centerPress() })
                 .frame(width: dial, height: dial)
-            Spacer(minLength: 2)
+            Spacer(minLength: dial * 0.12)
             HStack(spacing: 6) {
                 Text("DIAL · \(cam.menuOpen ? "MENU" : cam.currentMode)")
                 Circle().fill(grip.connected ? Theme.accent : Color(white: 0.6)).frame(width: 5, height: 5)

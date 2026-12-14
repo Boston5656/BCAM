@@ -16,7 +16,7 @@ private struct ShotJob {
 
 final class CameraModel: NSObject, ObservableObject {
     // MARK: option tables
-    static let modes = ["EV", "SHUTTER", "ISO", "WB", "LOOK", "RATIO", "FILE", "MP", "GRID", "LENS"]
+    static let modes = ["EV", "SHUTTER", "ISO", "WB", "LOOK", "RATIO", "FILE", "MP", "GRID", "LENS", "SOUND"]
     static let evValues: [Float] = (-9...9).map { Float((Double($0) / 3.0 * 10).rounded() / 10) }
     static let wbValues = [0, 2800, 3200, 4000, 5200, 6500, 7500]
     static let ratios: [(Int, Int)] = [(16, 9), (4, 3), (3, 2), (1, 1), (21, 9)]
@@ -250,8 +250,10 @@ final class CameraModel: NSObject, ObservableObject {
             lensIdx = cyc(lensIdx, lenses.count)
             let d = lenses[lensIdx].device
             sessionQ.async { self.configure(d) }
+        case "SOUND": Sounds.shared.enabled.toggle()
         default: break
         }
+        objectWillChange.send()
         save()
     }
 
@@ -296,14 +298,19 @@ final class CameraModel: NSObject, ObservableObject {
         case "EV":
             let v = Self.evValues[evIdx]
             return (v >= 0 ? "+" : "") + String(format: "%.1fEV", v)
-        case "SHUTTER": return shIdx == 0 ? "S AUTO" : Self.shutterLabel(shValues[shIdx - 1])
-        case "ISO": return isoIdx == 0 ? "ISO AUTO" : "ISO\(isoValues[isoIdx - 1])"
+        case "SHUTTER":
+            if shIdx == 0 { return "S AUTO" }
+            return shValues.indices.contains(shIdx - 1) ? Self.shutterLabel(shValues[shIdx - 1]) : "--"
+        case "ISO":
+            if isoIdx == 0 { return "ISO AUTO" }
+            return isoValues.indices.contains(isoIdx - 1) ? "ISO\(isoValues[isoIdx - 1])" : "ISO--"
+        case "SOUND": return Sounds.shared.enabled ? "SOUND ON" : "SOUND OFF"
         case "WB": return "WB " + (wbIdx == 0 ? "AUTO" : "\(Self.wbValues[wbIdx])K")
         case "LOOK": return looks.indices.contains(lookIdx) ? looks[lookIdx].name : "STD"
         case "RATIO": let r = Self.ratios[ratioIdx]; return "\(r.0):\(r.1)"
         case "FILE": return Self.files[fileIdx]
         case "MP": return mpValues.indices.contains(mpIdx) ? "\(Self.mpOf(mpValues[mpIdx]))MP" : "--MP"
-        case "GRID": return Self.grids[gridIdx]
+        case "GRID": return Self.grids.indices.contains(gridIdx) ? Self.grids[gridIdx] : "OFF"
         case "LENS": return lenses.indices.contains(lensIdx) ? lenses[lensIdx].label : "--"
         default: return ""
         }
@@ -432,6 +439,7 @@ final class CameraModel: NSObject, ObservableObject {
         guard now - lastShot > 0.45, device != nil else { return }
         lastShot = now
         Haptics.shutter()
+        Sounds.shared.playShutter()
         let job = ShotJob(look: looks.indices.contains(lookIdx) ? looks[lookIdx] : Look.standard,
                           ratio: Self.ratios[ratioIdx], heif: fileIdx == 0)
         let dims: CMVideoDimensions? = mpValues.indices.contains(mpIdx) ? mpValues[mpIdx] : nil
@@ -440,6 +448,7 @@ final class CameraModel: NSObject, ObservableObject {
             let codec: AVVideoCodecType = job.heif ? .hevc : .jpeg
             let s = self.photoOut.availablePhotoCodecTypes.contains(codec)
                 ? AVCapturePhotoSettings(format: [AVVideoCodecKey: codec]) : AVCapturePhotoSettings()
+            if self.photoOut.isShutterSoundSuppressionSupported { s.isShutterSoundSuppressionEnabled = true }
             if let dims = dims {
                 let cap = self.photoOut.maxPhotoDimensions
                 if Int(dims.width) * Int(dims.height) <= Int(cap.width) * Int(cap.height) { s.maxPhotoDimensions = dims }

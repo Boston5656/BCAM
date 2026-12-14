@@ -53,8 +53,8 @@ struct Dial: View {
                             if d < -180 { d += 360 }
                             angle += d
                             acc += d
-                            while acc >= 18 { acc -= 18; onStep(1); Haptics.tick() }
-                            while acc <= -18 { acc += 18; onStep(-1); Haptics.tick() }
+                            while acc >= 18 { acc -= 18; onStep(1); Haptics.tick(); Sounds.shared.playTick() }
+                            while acc <= -18 { acc += 18; onStep(-1); Haptics.tick(); Sounds.shared.playTick() }
                         }
                         lastA = a
                     }
