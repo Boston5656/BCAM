@@ -105,6 +105,7 @@ struct Viewfinder: View {
         // everything else lives on the info panel; the viewfinder keeps only frame marks, count and meter
         return ZStack {
             Brackets().stroke(Theme.lit.opacity(0.9), style: StrokeStyle(lineWidth: 2.2, lineCap: .round, dash: [0.01, 6]))
+            CenterMark().frame(width: 34, height: 34)
             VStack(spacing: 0) {
                 Text(String(format: "%04d", cam.shots)).padding(.top, pad)
                 Spacer()
@@ -117,15 +118,27 @@ struct Viewfinder: View {
     }
 }
 
+/// Centre mark: a clean ring of 12 dots with one dot in the middle.
+struct CenterMark: View {
+    var body: some View {
+        Canvas { ctx, size in
+            let c = CGPoint(x: size.width / 2, y: size.height / 2), r = min(size.width, size.height) * 0.42, d: CGFloat = 2.6
+            var p = Path()
+            for i in 0..<12 {
+                let a = Double(i) / 12 * 2 * .pi
+                p.addEllipse(in: CGRect(x: c.x + CGFloat(cos(a)) * r - d / 2, y: c.y + CGFloat(sin(a)) * r - d / 2, width: d, height: d))
+            }
+            p.addEllipse(in: CGRect(x: c.x - d / 2, y: c.y - d / 2, width: d, height: d))
+            ctx.fill(p, with: .color(Theme.lit.opacity(0.9)))
+        }
+    }
+}
+
 struct Brackets: Shape {
     func path(in r: CGRect) -> Path {
         var p = Path()
         let i = min(r.width, r.height) * 0.03, l = min(r.width, r.height) * 0.1
         p.addRect(r.insetBy(dx: i, dy: i))
-        let c = CGPoint(x: r.midX, y: r.midY)
-        p.move(to: CGPoint(x: c.x - 10, y: c.y)); p.addLine(to: CGPoint(x: c.x + 10, y: c.y))
-        p.move(to: CGPoint(x: c.x, y: c.y - 10)); p.addLine(to: CGPoint(x: c.x, y: c.y + 10))
-        p.addEllipse(in: CGRect(x: c.x - 7, y: c.y - 7, width: 14, height: 14))
         let j = i * 3.5
         p.move(to: CGPoint(x: r.minX + j, y: r.minY + j + l)); p.addLine(to: CGPoint(x: r.minX + j, y: r.minY + j)); p.addLine(to: CGPoint(x: r.minX + j + l, y: r.minY + j))
         p.move(to: CGPoint(x: r.maxX - j, y: r.minY + j + l)); p.addLine(to: CGPoint(x: r.maxX - j, y: r.minY + j)); p.addLine(to: CGPoint(x: r.maxX - j - l, y: r.minY + j))
