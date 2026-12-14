@@ -2,6 +2,9 @@ import SwiftUI
 import AVKit
 
 final class AppDelegate: NSObject, UIApplicationDelegate {
+    /// CAMERA mode is landscape only; PHONE mode may also stand upright.
+    static var mask: UIInterfaceOrientationMask = UserDefaults.standard.string(forKey: "bcam.ui") == "PHONE" ? [.portrait, .landscapeRight] : .landscapeRight
+
     func application(_ application: UIApplication,
                      didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         // Remember the last Objective-C exception so the next launch can show what went wrong.
@@ -15,7 +18,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
 
     func application(_ application: UIApplication,
                      supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask {
-        .landscapeRight
+        Self.mask
     }
 }
 
@@ -43,7 +46,9 @@ struct RootView: View {
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
-            CameraScreen(cam: cam, grip: grip)
+            Group {
+                if cam.uiMode == "PHONE" { PhoneScreen(cam: cam) } else { CameraScreen(cam: cam, grip: grip) }
+            }
                 .id(cam.skinTick)                     // rebuild with the new body / dot colours
                 .opacity(showSplash ? 0 : 1)
             if cam.screenFlashOn { Color.white.ignoresSafeArea().allowsHitTesting(false) }

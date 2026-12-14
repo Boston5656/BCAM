@@ -28,11 +28,11 @@ final class CameraModel: NSObject, ObservableObject {
     static let settingsPages: [[String]] = [["MODE", "EV", "SHUTTER", "ISO", "WB", "LOOK", "FX", "FLASH", "LENS"],
                                             ["RATIO", "FILE", "MP", "ZOOM", "GRID", "WMARK", "KEEP", "FLIP", "SOUND"],
                                             ["GRIP", "LUT+", "GALLERY", "FAVONLY", "VRES", "FPS", "NAME", "PILL", "RESET"],
-                                            ["BODY", "DOTS", "SLIDER", "GRID", "LOOK", "ZOOM", "WMARK", "SOUND", "ABOUT"]]
+                                            ["UI", "BODY", "DOTS", "SLIDER", "SHUTFX", "TIMER", "GRID", "SOUND", "ABOUT"]]
     static let tileTitles = ["EV": "EXPOSURE", "WB": "WHITE BAL", "LOOK": "LOOK / LUT", "WMARK": "WATERMARK", "KEEP": "KEEP ORIGINAL",
-                             "LUT+": "IMPORT LUT", "GRIP": "GRIP", "GALLERY": "GALLERY", "FAVONLY": "LUT LIST", "VRES": "VIDEO RES", "FPS": "VIDEO FPS", "FX": "8/16 BIT", "MODE": "MODE", "NAME": "LED NAME", "PILL": "— KEY", "BODY": "BODY", "DOTS": "DOT COLOUR", "SLIDER": "SCROLL STRIP"]
+                             "LUT+": "IMPORT LUT", "GRIP": "GRIP", "GALLERY": "GALLERY", "FAVONLY": "LUT LIST", "VRES": "VIDEO RES", "FPS": "VIDEO FPS", "FX": "8/16 BIT", "MODE": "MODE", "NAME": "LED NAME", "PILL": "— KEY", "BODY": "BODY", "DOTS": "DOT COLOUR", "SLIDER": "SCROLL STRIP", "UI": "UI MODE", "SHUTFX": "SHUTTER FX", "TIMER": "SELF-TIMER"]
     static let tileHints = ["EV": "RING", "SHUTTER": "LEFT KNOB", "ISO": "RIGHT KNOB", "LOOK": "ALL LUTS", "GRIP": "KNOB · SHORTCUT ›",
-                            "LUT+": ".CUBE · .PNG", "GALLERY": "PHOTOS ›", "WMARK": "WATERMARK", "KEEP": "SAVE CLEAN COPY", "FAVONLY": "★ ONLY", "FLASH": "LED / SCREEN", "RESET": "DEFAULTS", "MODE": "PHOTO / VIDEO", "NAME": "BOTTOM BAR", "PILL": "KEY FACE", "BODY": "SILVER / BLACK / WHITE", "DOTS": "ALL DISPLAYS", "SLIDER": "STRIP CONTROLS", "ABOUT": "VERSION"]
+                            "LUT+": ".CUBE · .PNG", "GALLERY": "PHOTOS ›", "WMARK": "WATERMARK", "KEEP": "SAVE CLEAN COPY", "FAVONLY": "★ ONLY", "FLASH": "LED / SCREEN", "RESET": "DEFAULTS", "MODE": "PHOTO / VIDEO", "NAME": "BOTTOM BAR", "PILL": "KEY FACE", "BODY": "SILVER / BLACK / WHITE", "DOTS": "ALL DISPLAYS", "SLIDER": "STRIP CONTROLS", "ABOUT": "VERSION", "UI": "CAMERA / PHONE", "SHUTFX": "PHONE KEY", "TIMER": "OFF · 3S · 10S"]
     static let evValues: [Float] = (-9...9).map { Float((Double($0) / 3.0 * 10).rounded() / 10) }
     static let wbValues = [0] + Array(stride(from: 2300, through: 10000, by: 100))
     static let ratios: [(Int, Int)] = [(16, 9), (4, 3), (3, 2), (1, 1), (21, 9)]
@@ -98,6 +98,17 @@ final class CameraModel: NSObject, ObservableObject {
     @Published var vresIdx = 0
     @Published var fpsIdx = 1
     @Published var isRecording = false
+    @Published var uiMode = UserDefaults.standard.string(forKey: "bcam.ui") ?? "CAMERA" {
+        didSet { UserDefaults.standard.set(uiMode, forKey: "bcam.ui"); applyOrientation(); if let d = device { setupRotation(d, front: d.position == .front) } } }
+    var connAngle: CGFloat = 0                         // rotation applied to the preview frames (90 in PHONE portrait)
+    @Published var phoneTab = 0
+    @Published var afLocked = false
+    @Published var timerSecs = UserDefaults.standard.integer(forKey: "bcam.timer") {
+        didSet { UserDefaults.standard.set(timerSecs, forKey: "bcam.timer") } }
+    @Published var countdownEnd: Date? = nil
+    @Published var shutFx = UserDefaults.standard.object(forKey: "bcam.shutfx") as? Int ?? 1 {
+        didSet { UserDefaults.standard.set(shutFx, forKey: "bcam.shutfx") } }
+    var shotAt = Date.distantPast
     @Published var skinTick = 0                         // bump to redraw everything after a skin change
     @Published var stripTarget = UserDefaults.standard.string(forKey: "bcam.strip") ?? "ZOOM" {
         didSet { UserDefaults.standard.set(stripTarget, forKey: "bcam.strip") } }
@@ -346,7 +357,7 @@ final class CameraModel: NSObject, ObservableObject {
         let front = dev.position == .front
         if let c = videoOut.connection(with: .video) {
             let a: CGFloat = 0   // landscape-right UI: both cameras need 0° (front at 180° showed upside down)
-            if c.isVideoRotationAngleSupported(a) { c.videoRotationAngle = a }
+            if c.isVideoRotationAngleSupported(a) { c.videoRotationAngle = a; connAngle = a }
         }
         session.commitConfiguration()
         device = dev
@@ -397,13 +408,22 @@ final class CameraModel: NSObject, ObservableObject {
         let coord = AVCaptureDevice.RotationCoordinator(device: dev, previewLayer: renderer.anchorLayer.superlayer == nil ? nil : renderer.anchorLayer)
         coordinator = coord
         previewAngleObs = nil
-        if front {
+        if front || uiMode == "PHONE" {
+            // PHONE mode can stand upright, so the preview follows the UI orientation (front camera always did).
             previewAngleObs = coord.observe(\.videoRotationAngleForHorizonLevelPreview, options: [.initial, .new]) { [weak self] c, _ in
                 let a = c.videoRotationAngleForHorizonLevelPreview
                 self?.sessionQ.async {
-                    guard let conn = self?.videoOut.connection(with: .video), conn.isVideoRotationAngleSupported(a) else { return }
+                    guard let self, let conn = self.videoOut.connection(with: .video), conn.isVideoRotationAngleSupported(a) else { return }
                     conn.videoRotationAngle = a
+                    self.connAngle = a
+                    DispatchQueue.main.async { self.updateRenderRatio() }
                 }
+            }
+        } else if connAngle != 0 {
+            sessionQ.async {
+                if let conn = self.videoOut.connection(with: .video), conn.isVideoRotationAngleSupported(0) { conn.videoRotationAngle = 0 }
+                self.connAngle = 0
+                DispatchQueue.main.async { self.updateRenderRatio() }
             }
         }
         angleObs = coord.observe(\.videoRotationAngleForHorizonLevelCapture, options: [.initial, .new]) { [weak self] c, _ in
@@ -534,6 +554,9 @@ final class CameraModel: NSObject, ObservableObject {
         case "BODY": return Theme.bodyNames[Theme.bodyIdx]
         case "DOTS": return Theme.dotNames[Theme.dotIdx]
         case "SLIDER": return stripTarget
+        case "UI": return uiMode
+        case "SHUTFX": return Self.shutFxNames[max(0, min(1, shutFx))]
+        case "TIMER": return timerSecs == 0 ? "OFF" : "\(timerSecs)S"
         case "PILL": return Self.pillNames[max(0, min(3, pillStyle))]
         case "MODE": return videoMode ? "VIDEO" : "PHOTO"
         case "EV": return label("EV")
@@ -998,8 +1021,10 @@ final class CameraModel: NSObject, ObservableObject {
         afTarget = point
         afStamp = Date()
         focusBeepAt = Date()
-        let cs = PreviewRenderer.cropSize(frameAspect: frameAspect, ratio: renderer.ratio)
-        let p = CGPoint(x: (1 - cs.width) / 2 + point.x * cs.width, y: (1 - cs.height) / 2 + point.y * cs.height)
+        let upright = Int(connAngle.rounded()) % 180 == 90
+        let cs = PreviewRenderer.cropSize(frameAspect: upright ? 1 / frameAspect : frameAspect, ratio: renderer.ratio)
+        var p = CGPoint(x: (1 - cs.width) / 2 + point.x * cs.width, y: (1 - cs.height) / 2 + point.y * cs.height)
+        if upright { p = CGPoint(x: p.y, y: 1 - p.x) }          // back to sensor (landscape) coordinates
         sessionQ.async { [weak self] in
             guard let d = self?.device, (try? d.lockForConfiguration()) != nil else { return }
             defer { d.unlockForConfiguration() }
@@ -1036,7 +1061,9 @@ final class CameraModel: NSObject, ObservableObject {
     func updateRenderRatio() {
         let r = Self.ratios[ratioIdx]
         let base = CGFloat(r.0) / CGFloat(r.1)
-        renderer.ratio = videoMode ? 16.0 / 9.0 : base   // viewfinder never rotates; the saved photo does
+        let r0 = videoMode ? 16.0 / 9.0 : base   // camera mode: viewfinder never rotates; the saved photo does
+        let upright = Int(connAngle.rounded()) % 180 == 90
+        renderer.ratio = upright ? 1 / r0 : r0
     }
 
     // MARK: capture

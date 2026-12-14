@@ -39,6 +39,9 @@ extension CameraModel {
         case "BODY": return Theme.bodyNames
         case "DOTS": return Theme.dotNames
         case "SLIDER": return Self.stripTargets
+        case "UI": return ["CAMERA", "PHONE"]
+        case "SHUTFX": return Self.shutFxNames
+        case "TIMER": return ["OFF", "3S", "10S"]
         case "EV": return Self.evValues.map { ($0 >= 0 ? "+" : "") + String(format: "%.1f EV", $0) }
         case "SHUTTER": return ["AUTO"] + shValues.map { Self.shutterLabel($0) }
         case "ISO": return ["AUTO"] + isoValues.map { "ISO \($0)" }
@@ -69,6 +72,9 @@ extension CameraModel {
         case "BODY": return Theme.bodyIdx
         case "DOTS": return Theme.dotIdx
         case "SLIDER": return Self.stripTargets.firstIndex(of: stripTarget) ?? 0
+        case "UI": return uiMode == "PHONE" ? 1 : 0
+        case "SHUTFX": return shutFx
+        case "TIMER": return timerSecs == 3 ? 1 : (timerSecs == 10 ? 2 : 0)
         case "EV": return evIdx
         case "SHUTTER": return shIdx
         case "ISO": return isoIdx
@@ -102,6 +108,9 @@ extension CameraModel {
         case "BODY": Theme.bodyIdx = i; skinTick += 1
         case "DOTS": Theme.dotIdx = i; skinTick += 1
         case "SLIDER": stripTarget = Self.stripTargets[i]
+        case "UI": uiMode = i == 1 ? "PHONE" : "CAMERA"
+        case "SHUTFX": shutFx = i
+        case "TIMER": timerSecs = [0, 3, 10][i]
         case "PILL": pillStyle = i; if i == 1 { DispatchQueue.main.async { self.askText("PILL") } }
         case "EV": evIdx = i; applyExposure()
         case "SHUTTER": shIdx = i; manualChanged(from: wasManual) { applyExposure() }
@@ -291,7 +300,7 @@ extension CameraModel {
             }
         }
         videoQ.async {
-            self.recordAngle = angle
+            self.recordAngle = angle - self.connAngle     // frames may already be upright in PHONE mode
             self.writerState = 1          // start on next video frame
         }
     }
@@ -390,6 +399,62 @@ extension CameraModel {
 // MARK: - dot-matrix keys
 extension CameraModel {
     static let stripTargets = ["ZOOM", "EV", "SHUTTER", "ISO", "WB", "LOOK"]
+    static let shutFxNames = ["RED", "GLITCH"]
+    static let focalStops: [CGFloat] = [13, 16, 24, 28, 35, 50, 100, 135, 200]
+
+    var isFrontLens: Bool { lenses.indices.contains(lensIdx) && lenses[lensIdx].device.position == .front }
+    var focalNow: CGFloat { 24 * zoom / max(zoomBase, 0.01) }
+    func setFocal(_ f: CGFloat) { setZoom(f / 24 * zoomBase) }
+
+    // MARK: PHONE mode
+    func applyOrientation() {
+        AppDelegate.mask = uiMode == "PHONE" ? [.portrait, .landscapeRight] : .landscapeRight
+        for case let scene as UIWindowScene in UIApplication.shared.connectedScenes {
+            scene.windows.first?.rootViewController?.setNeedsUpdateOfSupportedInterfaceOrientations()
+            if uiMode != "PHONE" { scene.requestGeometryUpdate(.iOS(interfaceOrientations: .landscapeRight)) { _ in } }
+        }
+    }
+
+    /// SHOOTING key: honours the self-timer (press again to cancel).
+    func phoneShoot() {
+        if countdownEnd != nil { countdownEnd = nil; Haptics.tick(); return }
+        if timerSecs > 0 && !videoMode && !isRecording {
+            let end = Date().addingTimeInterval(TimeInterval(timerSecs))
+            countdownEnd = end
+            for k in 0..<timerSecs { DispatchQueue.main.asyncAfter(deadline: .now() + Double(k)) { if self.countdownEnd == end { Haptics.tick(); Sounds.shared.playTick() } } }
+            DispatchQueue.main.asyncAfter(deadline: .now() + Double(timerSecs)) {
+                guard self.countdownEnd == end else { return }
+                self.countdownEnd = nil; self.shotAt = Date(); self.shoot()
+            }
+            return
+        }
+        shotAt = Date()
+        shoot()
+    }
+
+    /// Focus key = half press: focus + exposure lock; press again to release.
+    func toggleAFLock() {
+        if afLocked {
+            afLocked = false
+            sessionQ.async { [weak self] in
+                guard let d = self?.device, (try? d.lockForConfiguration()) != nil else { return }
+                if d.isFocusModeSupported(.continuousAutoFocus) { d.focusMode = .continuousAutoFocus }
+                if d.exposureMode == .locked, d.isExposureModeSupported(.continuousAutoExposure) { d.exposureMode = .continuousAutoExposure }
+                d.unlockForConfiguration()
+            }
+            Haptics.tick()
+            return
+        }
+        afLocked = true
+        tapFocus(afTarget ?? CGPoint(x: 0.5, y: 0.5))
+        Sounds.shared.playFocus(); Haptics.tap()
+        sessionQ.asyncAfter(deadline: .now() + 0.45) { [weak self] in
+            guard let self, self.afLocked, let d = self.device, (try? d.lockForConfiguration()) != nil else { return }
+            if d.isFocusModeSupported(.locked) { d.focusMode = .locked }
+            if !self.manualActive, d.isExposureModeSupported(.locked) { d.exposureMode = .locked }
+            d.unlockForConfiguration()
+        }
+    }
 
     /// Focal length (35 mm equivalent) of what the back camera currently frames.
     var focalText: String {
