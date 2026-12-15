@@ -22,7 +22,7 @@ struct CameraScreen: View {
                     VStack(spacing: gapV) {
                         Viewfinder(cam: cam).frame(width: vfW, height: vfH)
                             .overlay { if cam.lensCaseOpen { LensCaseView(cam: cam) } }
-                        LEDBar(hist: cam.hist, name: cam.ledName, info: cam.galleryInfo).frame(width: vfW, height: barH)
+                        BottomStrip(cam: cam).frame(width: vfW, height: barH)
                     }
                     rightPanel(width: rw, height: vfH + barH + gapV)
                 }
@@ -138,8 +138,9 @@ struct CameraScreen: View {
 
     private var pillKey: some View {
         ScreenKey(wide: true, aspect: 3.4, shape: .capsule, cols: 52, rows: 11,
-                  live: cam.pillStyle == 2 || (cam.pillStyle == 1 && DotPix.w7(cam.pillText) > 46), fps: 20,
-                  onDown: { cam.menuDown() }, action: { cam.menuUp() }) { px, d in
+                  live: cam.quickAnimAt != nil || cam.pillStyle == 2 || (cam.pillStyle == 1 && DotPix.w7(cam.pillText) > 46), fps: cam.quickAnimAt != nil ? 60 : 20,
+                  onSwipe: { cam.quickSwipe() }, action: { cam.menuUp() }) { px, d in
+            if let a = cam.quickAnimAt { KeyGlitch.word("QUICK", d.timeIntervalSince(a), d, &px); return }
             switch cam.pillStyle {
             case 1, 2, 3:
                 let str: String

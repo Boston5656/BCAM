@@ -30,11 +30,11 @@ final class CameraModel: NSObject, ObservableObject {
     static let settingsPages: [[String]] = [["MODE", "EV", "SHUTTER", "ISO", "WB", "LOOK", "FX", "FLASH", "LENS"],
                                             ["RATIO", "FILE", "MP", "ZOOM", "GRID", "WMARK", "KEEP", "FLIP", "SOUND"],
                                             ["GRIP", "LUT+", "GALLERY", "FAVONLY", "VRES", "FPS", "NAME", "PILL", "RESET"],
-                                            ["UI", "BODY", "DOTS", "SLIDER", "SHUTFX", "TIMER", "GRID", "SOUND", "ABOUT"]]
+                                            ["UI", "BODY", "DOTS", "SLIDER", "SHUTFX", "TIMER", "QUICK", "SOUND", "ABOUT"]]
     static let tileTitles = ["EV": "EXPOSURE", "WB": "WHITE BAL", "LOOK": "LOOK / LUT", "WMARK": "WATERMARK", "KEEP": "KEEP ORIGINAL",
-                             "LUT+": "IMPORT LUT", "GRIP": "GRIP", "GALLERY": "GALLERY", "FAVONLY": "LUT LIST", "VRES": "VIDEO RES", "FPS": "VIDEO FPS", "FX": "8/16 BIT", "MODE": "MODE", "NAME": "LED NAME", "PILL": "— KEY", "BODY": "BODY", "DOTS": "DOT COLOUR", "SLIDER": "SCROLL STRIP", "UI": "UI MODE", "SHUTFX": "SHUTTER FX", "TIMER": "SELF-TIMER"]
+                             "LUT+": "IMPORT LUT", "GRIP": "GRIP", "GALLERY": "GALLERY", "FAVONLY": "LUT LIST", "VRES": "VIDEO RES", "FPS": "VIDEO FPS", "FX": "8/16 BIT", "MODE": "MODE", "NAME": "LED NAME", "PILL": "— KEY", "BODY": "BODY", "DOTS": "DOT COLOUR", "SLIDER": "SCROLL STRIP", "UI": "UI MODE", "SHUTFX": "SHUTTER FX", "TIMER": "SELF-TIMER", "QUICK": "QUICK MENU"]
     static let tileHints = ["EV": "RING", "SHUTTER": "LEFT KNOB", "ISO": "RIGHT KNOB", "LOOK": "ALL LUTS", "GRIP": "KNOB · SHORTCUT ›",
-                            "LUT+": ".CUBE · .PNG", "GALLERY": "PHOTOS ›", "WMARK": "WATERMARK", "KEEP": "SAVE CLEAN COPY", "FAVONLY": "★ ONLY", "FLASH": "LED / SCREEN", "RESET": "DEFAULTS", "MODE": "PHOTO / VIDEO", "NAME": "BOTTOM BAR", "PILL": "KEY FACE", "BODY": "SILVER / BLACK / WHITE", "DOTS": "ALL DISPLAYS", "SLIDER": "STRIP CONTROLS", "ABOUT": "VERSION", "UI": "CAMERA / PHONE", "SHUTFX": "PHONE KEY", "TIMER": "OFF · 3S · 10S"]
+                            "LUT+": ".CUBE · .PNG", "GALLERY": "PHOTOS ›", "WMARK": "WATERMARK", "KEEP": "SAVE CLEAN COPY", "FAVONLY": "★ ONLY", "FLASH": "LED / SCREEN", "RESET": "DEFAULTS", "MODE": "PHOTO / VIDEO", "NAME": "BOTTOM BAR", "PILL": "KEY FACE", "BODY": "SILVER / BLACK / WHITE", "DOTS": "ALL DISPLAYS", "SLIDER": "STRIP CONTROLS", "ABOUT": "VERSION", "UI": "CAMERA / PHONE", "SHUTFX": "PHONE KEY", "TIMER": "OFF · 3S · 10S", "QUICK": "CHOOSE ITEMS"]
     static let evValues: [Float] = (-9...9).map { Float((Double($0) / 3.0 * 10).rounded() / 10) }
     static let wbValues = [0] + Array(stride(from: 2300, through: 10000, by: 100))
     static let ratios: [(Int, Int)] = [(16, 9), (4, 3), (3, 2), (1, 1), (21, 9)]
@@ -66,6 +66,13 @@ final class CameraModel: NSObject, ObservableObject {
     @Published var favLenses: Set<String> = Set(UserDefaults.standard.stringArray(forKey: "bcam.favLenses") ?? ["28", "35", "70-200"]) {
         didSet { UserDefaults.standard.set(Array(favLenses), forKey: "bcam.favLenses") } }
     @Published var lensCaseOpen = false
+    /// Quick menu: which settings it lists (chosen in Setting › QUICK MENU), and the row the dial is on.
+    @Published var quickItems: [String] = UserDefaults.standard.stringArray(forKey: "bcam.quick") ?? CameraModel.quickDefault {
+        didSet { UserDefaults.standard.set(quickItems, forKey: "bcam.quick") } }
+    @Published var quickSel = 0
+    @Published var quickAnimAt: Date? = nil         // glitch on the setting key after it was swiped
+    var resting = false                             // main: session stopped because Setting / Gallery covers the picture
+    var restPending = false
     /// Manual exposure values as real numbers (not list positions), so a lens with a different list keeps the same value.
     var expSnap: (sh: Double?, iso: Float?, ev: Float, wb: Int) = (nil, nil, 0, 0)
     @Published var galleryZoom: CGFloat = 1
@@ -109,7 +116,7 @@ final class CameraModel: NSObject, ObservableObject {
     @Published var videoMode = false
     @Published var vresIdx = 0
     @Published var fpsIdx = 1
-    @Published var isRecording = false
+    @Published var isRecording = false { didSet { restCheck() } }
     @Published var uiMode = UserDefaults.standard.string(forKey: "bcam.ui") ?? "CAMERA" {
         didSet { UserDefaults.standard.set(uiMode, forKey: "bcam.ui"); if uiMode != "PHONE" { phonePortrait = false }; applyOrientation(); applyPhoneAngle() } }
     /// PHONE mode held upright → preview frames are turned to portrait (set by PhoneScreen from its size).
@@ -149,13 +156,12 @@ final class CameraModel: NSObject, ObservableObject {
     var writerState = 0           // videoQ: 0 idle, 1 start on next frame, 2 writing, 3 finishing
     var recordAngle: CGFloat = 0
     var fxLevel = 0               // videoQ
-    var menuDownAt = Date.distantPast
     @Published var wmStyle = 0           // WatermarkStyle raw
     @Published var keepOriginal = true
-    @Published var galleryOpen = false
+    @Published var galleryOpen = false { didSet { restCheck() } }
     @Published var galleryFull = false
     @Published var gallerySel = 0
-    @Published var settingsOpen = false
+    @Published var settingsOpen = false { didSet { restCheck() } }
     @Published var settingsPage = 0
     @Published var settingsSel = 0
     @Published var settingsEditing = false
@@ -346,7 +352,7 @@ final class CameraModel: NSObject, ObservableObject {
             self.lenses = ls; self.lensIdx = idx; self.lastBackIdx = oneX
             self.zoomBase = o.base; self.zoom = o.zoom ?? 1
             self.applyRoute(animated: false)
-            self.sessionQ.async { if !self.session.isRunning { self.session.startRunning() } }
+            if !self.resting { self.sessionQ.async { if !self.session.isRunning { self.session.startRunning() } } }
         }
     }
 
@@ -496,6 +502,7 @@ final class CameraModel: NSObject, ObservableObject {
             optionSel = max(0, min(n - 1, optionSel + dir))
             return
         }
+        if lensCaseOpen { stepLensCase(dir); return }
         if galleryOpen { galleryMove(dir); return }
         if settingsOpen {
             if settingsEditing { stepMode(selectedTile, dir); return }
@@ -506,7 +513,7 @@ final class CameraModel: NSObject, ObservableObject {
             return
         }
         if menuOpen {
-            mode = (mode + dir + Self.modes.count) % Self.modes.count
+            moveQuick(dir)
             return
         }
         stepMode(currentMode, dir)
@@ -529,14 +536,15 @@ final class CameraModel: NSObject, ObservableObject {
     var selectedTile: String { Self.settingsPages[max(0, min(Self.settingsPages.count - 1, settingsPage))][max(0, min(8, settingsSel))] }
 
     func openSettings() {
-        menuOpen = false; galleryOpen = false; gripSetupOpen = false
+        menuOpen = false; galleryOpen = false; gripSetupOpen = false; lensCaseOpen = false; optionMode = nil
+        countdownEnd = nil
         settingsOpen = true; settingsEditing = false
         Haptics.tap()
     }
 
     func tapTile(_ i: Int) {
-        if settingsSel == i && !settingsEditing { activateTile() } else { settingsSel = i; settingsEditing = false }
-        Haptics.tick()
+        settingsSel = i; settingsEditing = false        // one tap opens it
+        activateTile()
     }
 
     func activateTile() {
@@ -579,6 +587,7 @@ final class CameraModel: NSObject, ObservableObject {
         case "UI": return uiMode
         case "SHUTFX": return Self.shutFxNames[max(0, min(1, shutFx))]
         case "TIMER": return timerSecs == 0 ? "OFF" : "\(timerSecs)S"
+        case "QUICK": return "\(quickItems.count) ITEMS"
         case "PILL": return Self.pillNames[max(0, min(3, pillStyle))]
         case "MODE": return videoMode ? "VIDEO" : "PHOTO"
         case "EV": return label("EV")
@@ -600,11 +609,13 @@ final class CameraModel: NSObject, ObservableObject {
             let items = GalleryStore.shared.items
             return items.indices.contains(gallerySel) ? String(format: "%04d", items[gallerySel].number) : "----"
         }
+        if menuOpen, let q = quickCurrent { return q.value }
         if settingsOpen { return settingsEditing ? tileValue(selectedTile) : (Self.tileTitles[selectedTile] ?? selectedTile) }
         return label(currentMode)
     }
 
     var dialLabel: String {
+        if lensCaseOpen { return "LENS" }
         if galleryOpen { return "BROWSE" }
         if settingsOpen { return settingsEditing ? "ADJUST" : "MOVE" }
         return menuOpen ? "MENU" : currentMode
@@ -612,8 +623,8 @@ final class CameraModel: NSObject, ObservableObject {
 
     // MARK: gallery
     func openGallery() {
-        menuOpen = false; settingsOpen = false
-        gallerySel = 0; galleryFull = false; galleryOpen = true
+        menuOpen = false; settingsOpen = false; gripSetupOpen = false; lensCaseOpen = false; optionMode = nil
+        galleryZoom = 1; gallerySel = 0; galleryFull = false; galleryOpen = true
         Haptics.tap()
     }
 
@@ -653,13 +664,20 @@ final class CameraModel: NSObject, ObservableObject {
     }
 
     func deleteShot(_ r: ShotRecord) {
-        guard let a = GalleryStore.asset(r.id) else { GalleryStore.shared.remove(r.id); return }
+        guard let a = GalleryStore.asset(r.id) else {
+            GalleryStore.shared.remove(r.id)
+            gallerySel = max(0, min(gallerySel, GalleryStore.shared.items.count - 1))
+            if GalleryStore.shared.items.isEmpty { galleryFull = false }
+            return
+        }
         PHPhotoLibrary.shared().performChanges({ PHAssetChangeRequest.deleteAssets([a] as NSArray) }) { ok, _ in
             DispatchQueue.main.async {
                 if ok {
                     GalleryStore.shared.remove(r.id)
-                    self.galleryFull = false
-                    self.gallerySel = max(0, min(self.gallerySel, GalleryStore.shared.items.count - 1))
+                    let left = GalleryStore.shared.items.count       // stay in the big view on the next photo
+                    if left == 0 { self.galleryFull = false }
+                    self.galleryZoom = 1
+                    self.gallerySel = max(0, min(self.gallerySel, left - 1))
                 }
             }
         }
@@ -720,24 +738,13 @@ final class CameraModel: NSObject, ObservableObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { if self.toast.hasPrefix("FN") { self.toast = "" } }
     }
 
-    /// ••• key: tap = small menu, hold = big settings; with the LOOK sub-menu open, tap = ★ favourite.
-    func menuDown() { menuDownAt = Date() }
-
+    /// Setting key (name pill in CAMERA, gear in PHONE): press = full settings, or one step back out of what is open.
+    /// Swiping the key right → left opens the quick menu instead (see quickSwipe).
     func menuUp() {
-        if Date().timeIntervalSince(menuDownAt) > 0.5 {
-            optionMode = nil
-            if settingsOpen { settingsOpen = false } else { openSettings() }
-            return
-        }
-        if optionMode == "LOOK" { toggleFavorite(orderIndex: optionSel); return }
+        if lensCaseOpen { lensCaseOpen = false; return }
         if optionMode != nil { closeOptions(); return }
-        menuPress()
-    }
-
-    func menuPress() {
-        if galleryOpen { galleryFull = true }
-        else if settingsOpen { settingsOpen = false; menuOpen = true }
-        else { menuOpen.toggle() }
+        if menuOpen { menuOpen = false; return }
+        if settingsOpen { settingsOpen = false } else { openSettings() }
     }
 
     func centerUp() {
@@ -782,6 +789,7 @@ final class CameraModel: NSObject, ObservableObject {
     /// Centre button of the dial: back to default for the current setting / close menu.
     func centerPress() {
         if optionMode != nil { closeOptions(); return }
+        if lensCaseOpen { lensCaseOpen = false; return }
         if galleryOpen {
             guard !GalleryStore.shared.items.isEmpty else { return }
             if !galleryFull { galleryZoom = 1; galleryFull = true }
@@ -813,13 +821,13 @@ final class CameraModel: NSObject, ObservableObject {
         case 0x05: gripTurn(2, -1)
         case 0x06: gripTurn(2, 1)
         case 0x01:
-            if galleryOpen || settingsOpen { galleryOpen = false; settingsOpen = false; return }
+            if galleryOpen || settingsOpen { galleryOpen = false; settingsOpen = false; optionMode = nil; return }
             gripEcho = "HALF PRESS → AF · LAYER 3"
             halfArmedUntil = Date().addingTimeInterval(3)
             tapFocus(CGPoint(x: 0.5, y: 0.5))
         case 0x18:
             halfArmedUntil = .distantPast
-            if galleryOpen || settingsOpen { galleryOpen = false; settingsOpen = false; return }
+            if galleryOpen || settingsOpen { galleryOpen = false; settingsOpen = false; optionMode = nil; return }
             gripEcho = "FULL PRESS → SHOOT"; shoot()
         default: break
         }
@@ -1022,7 +1030,7 @@ final class CameraModel: NSObject, ObservableObject {
 
     /// Reads live values; in shutter- or ISO-priority, steers the automatic one toward the meter.
     func pollDevice() {
-        guard let d = device else { return }
+        guard !resting, let d = device else { return }
         if let t = focusBeepAt {
             let e = Date().timeIntervalSince(t)
             if (e > 0.18 && !d.isAdjustingFocus) || e > 1.5 {
@@ -1106,6 +1114,7 @@ final class CameraModel: NSObject, ObservableObject {
 
     // MARK: capture
     func shoot() {
+        if backToCamera() { return }
         let now = CACurrentMediaTime()
         guard now - lastShot > 0.45, device != nil else { return }
         lastShot = now
@@ -1136,6 +1145,7 @@ final class CameraModel: NSObject, ObservableObject {
             if let c = self.photoOut.connection(with: .video), c.isVideoRotationAngleSupported(angle) {
                 c.videoRotationAngle = angle
             }
+            guard self.session.isRunning, self.photoOut.connection(with: .video)?.isActive == true else { return }
             self.jobs[s.uniqueID] = job
             self.photoOut.capturePhoto(with: s, delegate: self)
         }

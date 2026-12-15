@@ -61,6 +61,7 @@ struct InfoPanel: View {
     @ObservedObject var cam: CameraModel
     @State private var car = LensCarousel()
     @State private var startX: CGFloat?
+    @GestureState private var touching = false
 
     var body: some View {
         GeometryReader { g in
@@ -79,6 +80,7 @@ struct InfoPanel: View {
             .contentShape(Rectangle())
             // swipe sideways = lens page (★ lenses); flips back to the status page 1.5 s after letting go
             .gesture(DragGesture(minimumDistance: 8)
+                .updating($touching) { _, s, _ in s = true }
                 .onChanged { v in
                     guard !cam.isFrontLens else { return }
                     if startX == nil {
@@ -96,8 +98,16 @@ struct InfoPanel: View {
                 })
             .simultaneousGesture(LongPressGesture(minimumDuration: 0.6).onEnded { _ in
                 guard !cam.isFrontLens else { return }
-                cam.lensCaseOpen = true; Haptics.tap()
+                car.cancel(); cam.lensCaseOpen = true; Haptics.tap()
             })
+            // tap while the lens page shows = all lenses
+            .simultaneousGesture(TapGesture().onEnded {
+                guard !cam.isFrontLens, Date() < car.until else { return }
+                car.cancel(); cam.lensCaseOpen = true; Haptics.tap()
+            })
+            .onChange(of: touching) { _, on in
+                if !on { DispatchQueue.main.async { if startX != nil { startX = nil; car.cancel() } } }
+            }
         }
     }
 
@@ -115,7 +125,7 @@ struct InfoPanel: View {
             for (k, n) in items.enumerated() {
                 let off = car.off(k, cols)
                 guard abs(off) < cols else { continue }
-                px.lensCardWide(n, mounted: n == cam.lensName, fav: n.map { cam.favLenses.contains($0) } ?? false, off: off, big: true)
+                px.lensCardTall(n, mounted: n == cam.lensName, fav: n.map { cam.favLenses.contains($0) } ?? false, off: off)
             }
             px.text3x("LENS", 0, 0, RED)
             let cur = items.firstIndex(where: { $0 == cam.lensName }) ?? 0

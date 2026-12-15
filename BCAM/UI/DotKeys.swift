@@ -155,6 +155,8 @@ struct ScreenKey: View {
     var live = false
     var fps: Double = 30
     var onDown: (() -> Void)? = nil
+    /// Finger dragged right → left across the key: runs this instead of `action`.
+    var onSwipe: (() -> Void)? = nil
     var action: () -> Void
     var paint: (inout DotPix, Date) -> Void
     @State private var pressed = false
@@ -186,7 +188,10 @@ struct ScreenKey: View {
         .gesture(
             DragGesture(minimumDistance: 0)
                 .onChanged { _ in if !pressed { pressed = true; Haptics.tap(); onDown?() } }
-                .onEnded { _ in pressed = false; action() }
+                .onEnded { v in
+                    pressed = false
+                    if let onSwipe, v.translation.width < -16, abs(v.translation.width) > abs(v.translation.height) { onSwipe() } else { action() }
+                }
         )
     }
 

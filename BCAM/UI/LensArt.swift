@@ -2,7 +2,7 @@ import SwiftUI
 import Foundation
 import QuartzCore
 
-// Lens case drawing: flat side view in dots (front element to the LEFT, mount to the right), cards, the case list,
+// Lens case drawing: flat side view in dots (front element to the LEFT, mount to the right), cards,
 // and the two landscape PHONE screens (LENS | ZOOM).
 
 enum LensInk {
@@ -15,7 +15,7 @@ enum LensInk {
 extension Font3 {
     static let more: [Character: String] = [
         "D": "110101101101110", "G": "011100101101011", "H": "101101111101101", "I": "111010010010111", "K": "101101110101101",
-        "U": "101101101101111", "V": "101101101101010", "W": "101101111111101", "Y": "101101010010010", "·": "000000010000000"]
+        "U": "101101101101111", "V": "101101101101010", "W": "101101111111101", "Y": "101101010010010", "/": "001001010100100", "·": "000000010000000"]
 }
 
 extension DotPix {
@@ -92,31 +92,46 @@ extension DotPix {
         for x in stride(from: -half, through: half, by: 4) { for y in 0..<(x % 8 == 0 ? 5 : 3) { set(cx + x, cy + 2 - y, Theme.lit) } }
     }
 
-    /// Card for a wide screen (pill / info panel): art on the left, name · tag · MP on the right.
+    /// The lens drawn as large as it fits inside a box and centred in it — hood, bulging glass and tripod foot included.
+    mutating func lensArtFit(_ L: LensProfile, x: Int, y: Int, w: Int, h: Int) {
+        guard w > 8, h > 6 else { return }
+        let front = L.hood ? 1.3 : (L.bulb ? 0.6 : 0.3)                          // sticks out in front of the body
+        let upU = L.r * (L.hood ? 1.18 : 1.06), downU = L.foot ? L.r * 1.7 : upU
+        let s = min(5, Double(w - 4) / (L.h * 1.7 + front), Double(h - 4) / (upU + downU))
+        let cx = Double(x) + Double(w) / 2 + front * s / 2
+        let cy = Double(y) + Double(h - 1) / 2 + (upU - downU) * s / 2
+        lensArt(L, cx, Int(cy.rounded()), s, .greatestFiniteMagnitude)
+    }
+
+    /// Card for a wide screen (portrait pill): art on the left, name · tag · MP on the right.
     mutating func lensCardWide(_ name: String?, mounted: Bool, fav: Bool, off: Int, big: Bool) {
-        let L = LensProfile.named(name), H = rows, cy = H / 2, sc = big ? 2 : 1
-        let ax = Double(off) + Double(cols) * 0.28, tx = off + Int(Double(cols) * 0.5)
-        if let L { lensArt(L, ax, cy, min(5, (Double(H) / 2 - 4) / (L.r * 1.25)), Double(cols) * 0.32) }
-        else { freeGlyph(Int(ax), cy, 14) }
-        let y0 = (H - (sc * 7 + 14)) / 2
+        let L = LensProfile.named(name), H = rows
+        let side = H / 2 + 2, tx0 = Int(Double(cols) * 0.5), tx = off + tx0       // keep clear of the pill's round ends
         let nm = name ?? "FREE"
-        if big { text7x2(nm, tx, y0, mounted ? Theme.accent : Theme.lit) } else { text7(nm, tx, y0, mounted ? Theme.accent : Theme.lit) }
+        let sc = big && tx0 + nm.count * 12 - 2 <= cols - side ? 2 : 1
+        if let L { lensArtFit(L, x: off + side, y: 2, w: tx0 - side - 8, h: H - 4) }
+        else { freeGlyph(off + (side + tx0 - 8) / 2, H / 2, 14) }
+        let y0 = (H - (sc * 7 + 14)) / 2
+        if sc == 2 { text7x2(nm, tx, y0, mounted ? Theme.accent : Theme.lit) } else { text7(nm, tx, y0, mounted ? Theme.accent : Theme.lit) }
         text3x(L?.tag ?? "13-200 ZOOM", tx, y0 + sc * 7 + 3, Theme.litMid)
         let m = L?.mpText ?? "48-12MP"
         text3x(m, tx, y0 + sc * 7 + 9, (L?.lowMP ?? false) ? LensInk.orange : Theme.litMid)
         if fav { bitmap(Self.star, tx + Font3.w(m) + 3, y0 + sc * 7 + 9, Theme.accent) }
     }
 
-    /// Card for a squarish screen: art on top, name, MP + ★ below.
-    mutating func lensCardTall(_ name: String?, mounted: Bool, fav: Bool, off: Int) {
-        let L = LensProfile.named(name), cx = off + cols / 2, cy = Int(Double(rows) * 0.34)
-        if let L { lensArt(L, Double(cx), cy, min(5, Double(rows) * 0.15 / (L.r * 1.25)), Double(cols) * 0.8) }
-        else { freeGlyph(cx, cy, 16) }
+    /// Card for a squarish screen: art on top, name, MP + ★ below — everything centred. Double-size name where it fits.
+    mutating func lensCardTall(_ name: String?, mounted: Bool, fav: Bool, off: Int, top: Int = 8, big: Bool = true) {
+        let L = LensProfile.named(name), cx = off + cols / 2
         let nm = name ?? "FREE"
-        text7(nm, cx - DotPix.w7(nm) / 2, rows - 16, mounted ? Theme.accent : Theme.lit)
+        let sc = big && rows >= 50 && nm.count * 12 - 2 <= cols - 4 ? 2 : 1
+        let yName = rows - 8 - sc * 7 - 1
+        if let L { lensArtFit(L, x: off + 3, y: top, w: cols - 6, h: yName - top - 2) }
+        else { freeGlyph(cx, (top + yName) / 2 - 2, 16) }
+        let c = mounted ? Theme.accent : Theme.lit
+        if sc == 2 { text7x2(nm, cx - (nm.count * 12 - 2) / 2, yName, c) } else { text7(nm, cx - DotPix.w7(nm) / 2, yName, c) }
         let m = L?.mpText ?? "48-12MP", w = Font3.w(m) + (fav ? 7 : 0), x0 = cx - w / 2
-        text3x(m, x0, rows - 7, (L?.lowMP ?? false) ? LensInk.orange : Theme.litMid)
-        if fav { bitmap(Self.star, x0 + Font3.w(m) + 2, rows - 7, Theme.accent) }
+        text3x(m, x0, rows - 6, (L?.lowMP ?? false) ? LensInk.orange : Theme.litMid)
+        if fav { bitmap(Self.star, x0 + Font3.w(m) + 2, rows - 6, Theme.accent) }
     }
 }
 
@@ -136,6 +151,9 @@ final class LensCarousel {
     }
     func off(_ k: Int, _ width: Int) -> Int { Int(((Double(k) - pos) * Double(width) + drag).rounded()) }
 
+    /// Touch was cancelled: put the card straight back in the middle.
+    func cancel() { dragging = false; drag = 0; until = .distantPast }
+
     /// Finger lifted: move one card if dragged far enough; returns the lens to mount.
     func release(_ items: [String?], mounted: String?, width: Int) -> String?? {
         dragging = false
@@ -149,74 +167,13 @@ final class LensCarousel {
     }
 }
 
-// MARK: - the whole case (long-press a lens screen): ★ keeps a lens in the swipe list, tap the name to mount it
-
-struct LensCaseView: View {
-    @ObservedObject var cam: CameraModel
-
-    private struct Row { let name: String?; let x0: Int, y0: Int, w: Int, h: Int }
-
-    private func layout(_ cols: Int, _ rows: Int) -> [Row] {
-        let names: [String?] = [nil] + LensProfile.all.map { Optional($0.name) }
-        let rh = 11, per = max(1, (rows - 19) / rh)                // as many rows as fit, then more columns
-        let ncol = Int((Double(names.count) / Double(per)).rounded(.up)), cw = cols / max(1, ncol)
-        return names.enumerated().map { k, n in
-            Row(name: n, x0: 4 + (k / per) * cw, y0: 19 + (k % per) * rh, w: cw - 8, h: rh)
-        }
-    }
-
-    private func grid(_ size: CGSize) -> (Int, Int, CGFloat) {
-        let landscape = size.width > size.height
-        let cols = landscape ? 180 : 130
-        let p = size.width / CGFloat(cols + 2)
-        return (cols, max(40, Int(size.height / p) - 2), p)
-    }
-
-    var body: some View {
-        GeometryReader { g in
-            let gr = grid(g.size)
-            let cols = gr.0, rows = gr.1, p = gr.2
-            ZStack {
-                RoundedRectangle(cornerRadius: 22, style: .continuous).fill(Color(white: 0.03))
-                Canvas { ctx, size in draw(ctx, size, cols, rows) }
-            }
-            .contentShape(Rectangle())
-            .onTapGesture(coordinateSpace: .local) { loc in
-                let ox = (g.size.width - CGFloat(cols) * p) / 2, oy = (g.size.height - CGFloat(rows) * p) / 2
-                let x = Int((loc.x - ox) / p), y = Int((loc.y - oy) / p)
-                if y < 15 { if x > cols - 34 { cam.lensCaseOpen = false; Haptics.tap() }; return }
-                guard let r = layout(cols, rows).first(where: { x >= $0.x0 && x <= $0.x0 + $0.w && y >= $0.y0 - 2 && y < $0.y0 - 2 + $0.h }) else { return }
-                if let n = r.name, x < r.x0 + 8 { cam.toggleFavLens(n); return }
-                cam.mountLens(r.name); cam.lensCaseOpen = false
-            }
-        }
-    }
-
-    private func draw(_ ctx: GraphicsContext, _ size: CGSize, _ cols: Int, _ rows: Int) {
-        var px = DotPix(cols, rows)
-        px.text7("LENS CASE", 4, 4, Theme.lit)
-        px.text7("DONE", cols - 4 - DotPix.w7("DONE"), 4, Theme.accent)
-        for x in stride(from: 0, to: cols, by: 2) { px.set(x, 14, LensInk.sep) }
-        for r in layout(cols, rows) {
-            let L = LensProfile.named(r.name), fav = r.name.map { cam.favLenses.contains($0) } ?? false
-            if L != nil { px.bitmap(DotPix.star, r.x0, r.y0 + 1, fav ? Theme.accent : Color(white: 0.23)) }
-            let mounted = r.name == cam.lensName
-            px.text7(r.name ?? "FREE", r.x0 + 9, r.y0, mounted ? Theme.accent : (L != nil && !fav ? Theme.litMid : Theme.lit))
-            let m = L?.mpText ?? "48-12MP"
-            if r.w >= 9 + DotPix.w7(r.name ?? "FREE") + 4 + Font3.w(m) {           // MP only where it fits
-                px.text3x(m, r.x0 + r.w - 2 - Font3.w(m), r.y0 + 1, (L?.lowMP ?? false) ? LensInk.orange : Color(white: 0.42))
-            }
-        }
-        px.draw(ctx, size, shape: .rect, pad: 1)
-    }
-}
-
-// MARK: - landscape PHONE: LENS screen (swipe ★ lenses, long-press = case)
+// MARK: - landscape PHONE: LENS screen (swipe = next lens, tap = all lenses)
 
 struct PhoneLensScreen: View {
     @ObservedObject var cam: CameraModel
     @State private var car = LensCarousel()
     @State private var startX: CGFloat?
+    @GestureState private var touching = false
     private let cols = 76, rows = 44
 
     var body: some View {
@@ -229,9 +186,11 @@ struct PhoneLensScreen: View {
                 TimelineView(.animation) { _ in
                     Canvas { ctx, size in draw(ctx, size) }
                 }
+                .clipShape(RoundedRectangle(cornerRadius: g.size.height * 0.2, style: .continuous))
             }
             .contentShape(Rectangle())
             .gesture(DragGesture(minimumDistance: 4)
+                .updating($touching) { _, s, _ in s = true }
                 .onChanged { v in
                     if startX == nil { startX = v.startLocation.x; car.dragging = true }
                     car.drag = Double((v.location.x - (startX ?? 0)) / p)
@@ -240,7 +199,11 @@ struct PhoneLensScreen: View {
                     startX = nil
                     if case .some(let n) = car.release(cam.lensItems, mounted: cam.lensName, width: cols) { cam.mountLens(n) }
                 })
-            .simultaneousGesture(LongPressGesture(minimumDuration: 0.5).onEnded { _ in cam.lensCaseOpen = true; Haptics.tap() })
+            .simultaneousGesture(TapGesture().onEnded { if !cam.lensCaseOpen { cam.lensCaseOpen = true; Haptics.tap() } })      // tap = all lenses
+            .simultaneousGesture(LongPressGesture(minimumDuration: 0.5).onEnded { _ in car.cancel(); cam.lensCaseOpen = true; Haptics.tap() })
+            .onChange(of: touching) { _, on in
+                if !on { DispatchQueue.main.async { if startX != nil { startX = nil; car.cancel() } } }  // cancelled swipe left the card off centre
+            }
         }
     }
 
@@ -280,6 +243,7 @@ struct PhoneZoomScreen: View {
                 TimelineView(.animation) { _ in
                     Canvas { ctx, size in draw(ctx, size) }
                 }
+                .clipShape(RoundedRectangle(cornerRadius: g.size.height * 0.2, style: .continuous))
             }
             .contentShape(Rectangle())
             .gesture(DragGesture(minimumDistance: 2)

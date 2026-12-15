@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Big 3×3 settings page (two pages). Dial moves, ● opens/adjusts, centre key backs out.
+/// Big 3×3 settings pages. One tap opens a tile (its values fill the page); dial moves, ● opens, centre key backs out.
 struct SettingsGridOverlay: View {
     @ObservedObject var cam: CameraModel
 
@@ -54,14 +54,14 @@ struct SettingsGridOverlay: View {
                 .tracking(1.2)
                 .foregroundStyle(Color(white: 0.55))
             Spacer(minLength: 0)
-            DotText(segments: [DotSegment(text: cam.tileValue(t), accent: sel)], rows: 9)
+            GlitchText(key: "tile." + t, text: cam.tileValue(t), accent: sel)
                 .frame(height: 22)
                 .frame(maxWidth: .infinity, alignment: .leading)
             Spacer(minLength: 0)
             Text(editing ? "DIAL  ADJUST   ·   CENTER  DONE" : (CameraModel.tileHints[t] ?? ""))
                 .font(Theme.dot(8))
                 .foregroundStyle(editing ? Theme.accent : Color(white: 0.42))
-                .lineLimit(1)
+                .lineLimit(1).minimumScaleFactor(0.6)
         }
         .padding(.horizontal, 10).padding(.vertical, 8)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)

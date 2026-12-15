@@ -9,7 +9,7 @@ struct Viewfinder: View {
             let ratio = cam.renderer.ratio
             let fit = PreviewRenderer.fitRect(in: g.size, ratio: ratio)
             ZStack(alignment: .topLeading) {
-                PreviewView(renderer: cam.renderer)
+                PreviewView(renderer: cam.renderer, paused: cam.cameraResting)
                     .opacity(cam.galleryOpen ? 0 : 1)
                     .contentShape(Rectangle())
                     .gesture(SpatialTapGesture().onEnded { v in
@@ -31,7 +31,6 @@ struct Viewfinder: View {
                 Group {
                     GridOverlay(kind: CameraModel.grids[cam.gridIdx])
                     AFOverlay(target: cam.afTarget, stamp: cam.afStamp)
-                    hud(size: fit.size)
                 }
                 .frame(width: fit.width, height: fit.height)
                 .offset(x: fit.minX, y: fit.minY)
@@ -39,11 +38,11 @@ struct Viewfinder: View {
 
                 FlashOverlay(tick: cam.flashTick)
 
-                if cam.menuOpen { MenuOverlay(cam: cam).frame(width: g.size.width, height: g.size.height) }
-                if cam.gripSetupOpen { GripSetupOverlay(cam: cam).frame(width: g.size.width, height: g.size.height) }
+                if cam.menuOpen { QuickMenuOverlay(cam: cam).frame(width: g.size.width, height: g.size.height) }
+                if cam.gripSetupOpen { GripSetupOverlay(cam: cam).scaleEffect(min(1, g.size.width / 460)).frame(width: g.size.width, height: g.size.height) }
                 if cam.settingsOpen { SettingsGridOverlay(cam: cam).frame(width: g.size.width, height: g.size.height) }
                 if cam.galleryOpen { GalleryOverlay(cam: cam).frame(width: g.size.width, height: g.size.height) }
-                if cam.optionMode != nil { OptionMenuOverlay(cam: cam).frame(width: g.size.width, height: g.size.height) }
+                if cam.optionMode != nil { OptionPage(cam: cam).frame(width: g.size.width, height: g.size.height) }
                 if cam.isRecording {
                     TimelineView(.periodic(from: .now, by: 0.5)) { _ in
                         HStack(spacing: 6) {
@@ -92,84 +91,6 @@ struct Viewfinder: View {
             .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(Color.black, lineWidth: 2))
             .shadow(color: .white.opacity(0.35), radius: 0, x: 0, y: 1)
-        }
-    }
-
-    // MARK: HUD
-    private func hud(size: CGSize) -> some View {
-        let fs = max(8, size.height * 0.045)
-        let font = Theme.dot(fs)
-        let pad = size.height * 0.07
-        let ev = CameraModel.evValues[cam.evIdx]
-        let meter = cam.isoIdx > 0 && cam.shIdx > 0 ? cam.meterOffset : ev
-        // everything else lives on the info panel; the viewfinder keeps only frame marks, count and meter
-        return ZStack {
-            Brackets().stroke(Theme.lit.opacity(0.9), style: StrokeStyle(lineWidth: 2.2, lineCap: .round, dash: [0.01, 6]))
-            CenterMark().frame(width: 34, height: 34)
-            VStack(spacing: 0) {
-                Text(String(format: "%04d", cam.shots)).padding(.top, pad)
-                Spacer()
-                TimelineView(.animation(minimumInterval: 1.0 / 30)) { _ in EVScale(value: cam.isoIdx > 0 && cam.shIdx > 0 ? cam.meterOffset : ev) }.frame(width: size.width * 0.32, height: fs * 2.2).padding(.bottom, pad)
-            }
-        }
-        .font(font)
-        .foregroundStyle(Theme.lit)
-        .shadow(color: .black.opacity(0.6), radius: 1.5)
-    }
-}
-
-/// Centre mark: a clean ring of 12 dots with one dot in the middle.
-struct CenterMark: View {
-    var body: some View {
-        Canvas { ctx, size in
-            let c = CGPoint(x: size.width / 2, y: size.height / 2), r = min(size.width, size.height) * 0.42, d: CGFloat = 2.6
-            var p = Path()
-            for i in 0..<12 {
-                let a = Double(i) / 12 * 2 * .pi
-                p.addEllipse(in: CGRect(x: c.x + CGFloat(cos(a)) * r - d / 2, y: c.y + CGFloat(sin(a)) * r - d / 2, width: d, height: d))
-            }
-            p.addEllipse(in: CGRect(x: c.x - d / 2, y: c.y - d / 2, width: d, height: d))
-            ctx.fill(p, with: .color(Theme.lit.opacity(0.9)))
-        }
-    }
-}
-
-struct Brackets: Shape {
-    func path(in r: CGRect) -> Path {
-        var p = Path()
-        let i = min(r.width, r.height) * 0.03, l = min(r.width, r.height) * 0.1
-        p.addRect(r.insetBy(dx: i, dy: i))
-        let j = i * 3.5
-        p.move(to: CGPoint(x: r.minX + j, y: r.minY + j + l)); p.addLine(to: CGPoint(x: r.minX + j, y: r.minY + j)); p.addLine(to: CGPoint(x: r.minX + j + l, y: r.minY + j))
-        p.move(to: CGPoint(x: r.maxX - j, y: r.minY + j + l)); p.addLine(to: CGPoint(x: r.maxX - j, y: r.minY + j)); p.addLine(to: CGPoint(x: r.maxX - j - l, y: r.minY + j))
-        p.move(to: CGPoint(x: r.minX + j, y: r.maxY - j - l)); p.addLine(to: CGPoint(x: r.minX + j, y: r.maxY - j)); p.addLine(to: CGPoint(x: r.minX + j + l, y: r.maxY - j))
-        p.move(to: CGPoint(x: r.maxX - j, y: r.maxY - j - l)); p.addLine(to: CGPoint(x: r.maxX - j, y: r.maxY - j)); p.addLine(to: CGPoint(x: r.maxX - j - l, y: r.maxY - j))
-        return p
-    }
-}
-
-struct EVScale: View {
-    var value: Float
-    var body: some View {
-        Canvas { ctx, size in
-            let n = 19
-            let y0 = size.height * 0.15, y1 = size.height * 0.6
-            for k in 0..<n {
-                let x = size.width * (0.08 + 0.84 * CGFloat(k) / CGFloat(n - 1))
-                let major = k % 3 == 0
-                var p = Path()
-                p.move(to: CGPoint(x: x, y: major ? y0 : (y0 + y1) / 2))
-                p.addLine(to: CGPoint(x: x, y: y1))
-                ctx.stroke(p, with: .color(Theme.lit), lineWidth: major ? 1.4 : 1)
-            }
-            let v = CGFloat(value.isFinite ? max(-3, min(3, value)) : 0)
-            let x = size.width * (0.5 + 0.42 * v / 3)
-            var t = Path()
-            t.move(to: CGPoint(x: x, y: y1 + 3))
-            t.addLine(to: CGPoint(x: x - 5, y: size.height))
-            t.addLine(to: CGPoint(x: x + 5, y: size.height))
-            t.closeSubpath()
-            ctx.fill(t, with: .color(abs(v) > 0.05 ? Theme.accent : Theme.lit))
         }
     }
 }
@@ -275,64 +196,6 @@ struct FlashOverlay: View {
     }
 }
 
-struct MenuOverlay: View {
-    @ObservedObject var cam: CameraModel
-    var body: some View {
-        HStack {
-            Spacer()
-            VStack(spacing: 0) {
-                ScrollViewReader { proxy in
-                ScrollView(.vertical, showsIndicators: false) {
-                VStack(spacing: 0) {
-                ForEach(Array(CameraModel.modes.enumerated()), id: \.offset) { i, m in
-                    HStack {
-                        Text(m)
-                        Spacer()
-                        Text(cam.label(m))
-                    }
-                    .padding(.horizontal, 12).padding(.vertical, 3)
-                    .background(i == cam.mode ? Theme.accent : Color.clear)
-                    .contentShape(Rectangle())
-                    .id(i)
-                    .onTapGesture { cam.mode = i; cam.openOptions(m) }
-                }
-                }
-                }
-                .onAppear { proxy.scrollTo(cam.mode, anchor: .center) }
-                .onChange(of: cam.mode) { withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo(cam.mode, anchor: .center) } }
-                }
-                .frame(maxHeight: 190)
-                ForEach(["SETTINGS", "GALLERY", "GRIP SETUP"], id: \.self) { item in
-                    HStack {
-                        Text(item)
-                        Spacer()
-                        Text("›")
-                    }
-                    .padding(.horizontal, 12).padding(.vertical, 5)
-                    .overlay(Rectangle().frame(height: 1).foregroundStyle(Color.white.opacity(0.25)), alignment: .top)
-                    .contentShape(Rectangle())
-                    .onTapGesture {
-                        cam.menuOpen = false
-                        switch item {
-                        case "SETTINGS": cam.openSettings()
-                        case "GALLERY": cam.openGallery()
-                        default: cam.gripSetupOpen = true; Haptics.tap()
-                        }
-                    }
-                }
-            }
-            .font(Theme.dot(12))
-            .foregroundStyle(.white)
-            .padding(.vertical, 8)
-            .frame(width: 230)
-            .background(Color(white: 0.04).opacity(0.86))
-            .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Color.white.opacity(0.25)))
-            .clipShape(RoundedRectangle(cornerRadius: 6))
-            .padding(.trailing, 14)
-        }
-    }
-}
-
 /// Assign what each Retro Bar control does. Turn a knob while this is open to test it.
 struct GripSetupOverlay: View {
     @ObservedObject var cam: CameraModel
@@ -381,65 +244,5 @@ struct GripSetupOverlay: View {
         .background(Color(white: 0.04).opacity(0.9))
         .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.white.opacity(0.25)))
         .clipShape(RoundedRectangle(cornerRadius: 8))
-    }
-}
-
-/// Sub-menu: every value of one setting. Dial / knob moves, ● or tap picks, centre key backs out.
-/// In LOOK, ••• (or the star) toggles ★ favourite.
-struct OptionMenuOverlay: View {
-    @ObservedObject var cam: CameraModel
-
-    var body: some View {
-        let m = cam.optionMode ?? ""
-        let items = cam.optionList(m)
-        let current = cam.currentOption(m)
-        HStack {
-            Spacer()
-            VStack(alignment: .leading, spacing: 6) {
-                HStack {
-                    DotText(segments: [DotSegment(text: CameraModel.tileTitles[m] ?? m)], rows: 9).frame(width: 150, height: 18)
-                    Spacer()
-                    Text("✕").font(Theme.dot(14)).foregroundStyle(.white)
-                        .frame(width: 30, height: 26).contentShape(Rectangle())
-                        .onTapGesture { cam.closeOptions() }
-                }
-                ScrollViewReader { proxy in
-                    ScrollView(.vertical, showsIndicators: false) {
-                        VStack(spacing: 0) {
-                            ForEach(Array(items.enumerated()), id: \.offset) { i, label in
-                                HStack(spacing: 6) {
-                                    Text(i == current ? "●" : " ").foregroundStyle(Theme.accent)
-                                    Text(label)
-                                    Spacer()
-                                    if m == "LOOK" && i > 0 {
-                                        Text(label.hasPrefix("★") ? "★" : "☆")
-                                            .foregroundStyle(label.hasPrefix("★") ? Color.yellow : Color(white: 0.5))
-                                            .frame(width: 30).contentShape(Rectangle())
-                                            .onTapGesture { cam.toggleFavorite(orderIndex: i) }
-                                    }
-                                }
-                                .font(Theme.dot(13))
-                                .foregroundStyle(.white)
-                                .padding(.horizontal, 10).padding(.vertical, 5)
-                                .background(i == cam.optionSel ? Theme.accent.opacity(0.85) : Color.clear)
-                                .contentShape(Rectangle())
-                                .id(i)
-                                .onTapGesture { cam.optionSel = i; cam.commitOption() }
-                            }
-                        }
-                    }
-                    .onAppear { proxy.scrollTo(cam.optionSel, anchor: .center) }
-                    .onChange(of: cam.optionSel) { withAnimation(.easeOut(duration: 0.12)) { proxy.scrollTo(cam.optionSel, anchor: .center) } }
-                }
-                Text(m == "LOOK" ? "DIAL  SCROLL   ·   ●  SELECT   ·   •••  ★   ·   CENTER  BACK" : "DIAL  SCROLL   ·   ●  SELECT   ·   CENTER  BACK")
-                    .font(.system(size: 9)).foregroundStyle(Color(white: 0.5))
-            }
-            .padding(10)
-            .frame(width: 260)
-            .background(Color(white: 0.04).opacity(0.92))
-            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.white.opacity(0.25)))
-            .clipShape(RoundedRectangle(cornerRadius: 8))
-            .padding(.vertical, 8).padding(.trailing, 10)
-        }
     }
 }

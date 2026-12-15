@@ -103,6 +103,8 @@ final class PreviewRenderer: NSObject, MTKViewDelegate {
 
 struct PreviewView: UIViewRepresentable {
     let renderer: PreviewRenderer
+    /// Covered by Setting / Gallery: stop drawing.
+    var paused = false
 
     func makeUIView(context: Context) -> MTKView {
         let v = MTKView(frame: .zero, device: renderer.device)
@@ -119,5 +121,5 @@ struct PreviewView: UIViewRepresentable {
         return v
     }
 
-    func updateUIView(_ uiView: MTKView, context: Context) {}
+    func updateUIView(_ uiView: MTKView, context: Context) { if uiView.isPaused != paused { uiView.isPaused = paused } }
 }

@@ -75,7 +75,7 @@ struct PhoneScreen: View {
         return VStack(spacing: gap) {
             Viewfinder(cam: cam).frame(width: w, height: vf)
                 .overlay { if cam.lensCaseOpen { LensCaseView(cam: cam) } }
-            LEDBar(hist: cam.hist, name: cam.ledName, info: cam.galleryInfo).frame(width: w, height: led)
+            BottomStrip(cam: cam).frame(width: w, height: led)
             PhoneInfo(cam: cam).frame(width: w, height: info)
             keyRow(width: w, height: keys)
             PhoneZoom(cam: cam).frame(width: w, height: zoom)
@@ -105,8 +105,8 @@ struct PhoneScreen: View {
                 .frame(width: rw, height: scrH)
                 keyCluster(width: rw, height: keysH * 1.9).zIndex(2)
                 Spacer(minLength: 0)
-                LEDBar(hist: cam.hist, name: cam.ledName, info: cam.galleryInfo, short: true).frame(width: rw, height: barH)
-                    .allowsHitTesting(false)
+                BottomStrip(cam: cam, short: true).frame(width: rw, height: barH)
+                    .allowsHitTesting(cam.galleryFull)
             }
             .frame(width: rw, height: ph)
         }
@@ -127,9 +127,7 @@ struct PhoneScreen: View {
                 .frame(width: af, height: k)
                 .padding(.leading, k * 0.04)
             Spacer(minLength: 0)
-            ScreenKey(cols: 19, rows: 19, action: { if cam.settingsOpen { cam.settingsOpen = false } else { cam.openSettings() } }) { px, _ in
-                px.bitmap(PhoneIcons.gear, 5, 5, cam.settingsOpen ? Theme.accent : Theme.lit)
-            }
+            settingKey
             .frame(width: k, height: k)
             .contentShape(Rectangle())
         }
@@ -160,8 +158,10 @@ struct PhoneScreen: View {
     }
 
     private var settingKey: some View {
-        ScreenKey(cols: 19, rows: 19, action: { if cam.settingsOpen { cam.settingsOpen = false } else { cam.openSettings() } }) { px, _ in
-            px.bitmap(PhoneIcons.gear, 5, 5, cam.settingsOpen ? Theme.accent : Theme.lit)
+        ScreenKey(cols: 19, rows: 19, live: cam.quickAnimAt != nil, fps: 60,
+                  onSwipe: { cam.quickSwipe() }, action: { cam.menuUp() }) { px, d in
+            if let a = cam.quickAnimAt { KeyGlitch.icon(PhoneIcons.gear, 5, 5, d.timeIntervalSince(a), d, &px); return }
+            px.bitmap(PhoneIcons.gear, 5, 5, cam.settingsOpen || cam.menuOpen ? Theme.accent : Theme.lit)
         }
     }
 
@@ -348,6 +348,7 @@ struct PhoneZoom: View {
     @State private var startZoom: CGFloat = 1
     @State private var moved = false
     @State private var onPage = false
+    @GestureState private var touching = false
     @State private var car = LensCarousel()
     @State private var ease = Ease(rate: 20)
     private let rows = 30
@@ -369,6 +370,7 @@ struct PhoneZoom: View {
             }
             .contentShape(Capsule())
             .gesture(DragGesture(minimumDistance: 0)
+                .updating($touching) { _, s, _ in s = true }
                 .onChanged { v in
                     guard !cam.isFrontLens else { return }
                     let x = v.location.x / p
@@ -392,13 +394,14 @@ struct PhoneZoom: View {
                 }
                 .onEnded { v in
                     defer { startX = nil }
-                    guard !cam.isFrontLens else { return }
+                    guard !cam.isFrontLens, !cam.lensCaseOpen else { car.cancel(); return }
                     let x = v.location.x / p
                     let tagEnd = CGFloat(rows / 2 + 1 + tagW)
                     if onPage {
                         if moved, case .some(let n) = car.release(cam.lensItems, mounted: cam.lensName, width: cols) { cam.mountLens(n) }
                         car.dragging = false; car.drag = 0
-                        car.until = (!moved && x < tagEnd) ? .distantPast : Date().addingTimeInterval(1.5)   // flips back 1.5 s after letting go
+                        if !moved { car.until = .distantPast; cam.lensCaseOpen = true; Haptics.tap(); return }   // tap the lens = all lenses
+                        car.until = Date().addingTimeInterval(1.5)                                              // flips back 1.5 s after letting go
                         return
                     }
                     guard !moved else { return }
@@ -413,9 +416,17 @@ struct PhoneZoom: View {
                 })
             .simultaneousGesture(LongPressGesture(minimumDuration: 0.55).onEnded { _ in
                 guard !cam.isFrontLens else { return }
-                car.until = .distantPast; cam.lensCaseOpen = true; Haptics.tap()
+                car.cancel(); cam.lensCaseOpen = true; Haptics.tap()
             })
+            .onChange(of: touching) { _, on in if !on { DispatchQueue.main.async { cancelDrag() } } }
         }
+    }
+
+    /// The system took the touch away (long-press, notification…): never leave a half-swiped card behind.
+    private func cancelDrag() {
+        guard startX != nil else { return }
+        startX = nil; moved = false
+        if onPage { car.cancel() }
     }
 
     private func stops() -> [CGFloat] {
@@ -450,7 +461,7 @@ struct PhoneZoom: View {
                 px.lensCardWide(n, mounted: n == cam.lensName, fav: n.map { cam.favLenses.contains($0) } ?? false, off: off, big: rows >= 28)
             }
             let cur = items.firstIndex(where: { $0 == cam.lensName }) ?? 0
-            let pg = "\(cur + 1)/\(items.count)"; px.text3x(pg, cols - tagX - Font3.w(pg), 2, Color(white: 0.4))
+            let pg = "\(cur + 1)/\(items.count)"; px.text3x(pg, cols - tagX - 4 - Font3.w(pg), rows - 6, Color(white: 0.4))
             px.draw(ctx, size, shape: .capsule, pad: 0); return
         }
         let L = cam.mountedLens, prime = L?.prime ?? false

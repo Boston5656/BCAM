@@ -28,6 +28,7 @@ extension CameraModel {
     func commitOption() {
         guard let m = optionMode else { return }
         pick(m, optionSel)
+        if m == "QUICK" { Haptics.tick(); return }          // tick list: stays open until DONE
         optionMode = nil
         Haptics.tap()
     }
@@ -36,6 +37,7 @@ extension CameraModel {
         switch m {
         case "MODE": return ["PHOTO", "VIDEO"]
         case "PILL": return Self.pillNames
+        case "QUICK": return Self.quickPool.map { Self.tileTitles[$0] ?? $0 }
         case "BODY": return Theme.bodyNames
         case "DOTS": return Theme.dotNames
         case "SLIDER": return Self.stripTargets
@@ -108,6 +110,10 @@ extension CameraModel {
         case "BODY": Theme.bodyIdx = i; skinTick += 1
         case "DOTS": Theme.dotIdx = i; skinTick += 1
         case "SLIDER": stripTarget = Self.stripTargets[i]
+        case "QUICK":
+            let q = Self.quickPool[i]
+            let on = Set(quickItems).symmetricDifference([q])
+            quickItems = Self.quickPool.filter { on.contains($0) }      // always listed in the same order
         case "UI": uiMode = i == 1 ? "PHONE" : "CAMERA"
         case "SHUTFX": shutFx = i
         case "TIMER": timerSecs = [0, 3, 10][i]
@@ -437,6 +443,7 @@ extension CameraModel {
     /// SHOOTING key: honours the self-timer (press again to cancel).
     func phoneShoot() {
         if countdownEnd != nil { countdownEnd = nil; Haptics.tick(); return }
+        if backToCamera() { return }
         if timerSecs > 0 && !videoMode && !isRecording {
             let end = Date().addingTimeInterval(TimeInterval(timerSecs))
             countdownEnd = end
@@ -453,6 +460,7 @@ extension CameraModel {
 
     /// Focus key = half press: focus + exposure lock; press again to release.
     func toggleAFLock() {
+        guard !cameraResting else { return }
         if afLocked {
             afLocked = false
             sessionQ.async { [weak self] in
@@ -494,14 +502,14 @@ extension CameraModel {
     /// Top display: what the strip is changing (for a moment), otherwise the usual readout.
     var topDisplay: String {
         if Date() < stripUntil { return stripTarget == "ZOOM" ? focalText : label(stripTarget) }
-        if galleryOpen || settingsOpen { return topText }
+        if galleryOpen || settingsOpen || menuOpen { return topText }
         return program + " " + topText          // P / S / M first (swipe the display to change)
     }
 
     /// ● key: PHOTO ⇄ VIDEO (in sub-menus / gallery / settings it still selects).
     func modeKey() {
         if optionMode != nil || galleryOpen || settingsOpen { nextMode(); return }
-        if menuOpen { openOptions(currentMode); return }
+        if menuOpen { activateQuick(quickSel); return }
         guard !isRecording else { Haptics.tick(); return }
         setVideoMode(!videoMode)
         animateModeKey()

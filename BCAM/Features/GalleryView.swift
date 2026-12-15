@@ -1,0 +1,286 @@
+import SwiftUI
+
+/// The strip under the viewfinder: name · clock · histogram, or the photo's keys while one is open full size.
+struct BottomStrip: View {
+    @ObservedObject var cam: CameraModel
+    var short = false
+    var body: some View {
+        if cam.galleryOpen && cam.galleryFull { GalleryBar(cam: cam) }
+        else { LEDBar(hist: cam.hist, name: cam.ledName, info: cam.galleryInfo, short: short) }
+    }
+}
+
+/// BACK │ shot details (scrolls) │ SHARE │ bin
+struct GalleryBar: View {
+    @ObservedObject var cam: CameraModel
+    @ObservedObject var store = GalleryStore.shared
+    @GestureState private var touch: CGPoint? = nil
+    private let rows = 15
+    private static let bin = ["...XXX...", "XXXXXXXXX", ".X.....X.", ".X.X.X.X.", ".X.X.X.X.", ".X.X.X.X.", ".X.X.X.X.", ".X.....X.", "..XXXXX.."]
+
+    private enum Zone { case back, info, share, bin }
+    private static let backW = 30, shareW = 37, binW = 24
+
+    private func zone(_ col: Int, _ cols: Int) -> Zone {
+        if col < Self.backW { return .back }
+        if col >= cols - Self.binW { return .bin }
+        if col >= cols - Self.binW - Self.shareW { return .share }
+        return .info
+    }
+
+    private var shot: ShotRecord? {
+        let i = min(cam.gallerySel, store.items.count - 1)
+        return store.items.indices.contains(i) ? store.items[i] : nil
+    }
+
+    var body: some View {
+        GeometryReader { g in
+            let p = g.size.height * 0.76 / CGFloat(rows)
+            let inset = g.size.width * 0.035
+            let cols = max(100, Int(g.size.width * 0.93 / max(0.5, p)))
+            let at = { (x: CGFloat) -> Zone in zone(Int(((x - inset) / max(0.5, p)).rounded(.down)), cols) }
+            let held = touch.map { at($0.x) }
+            ZStack {
+                Capsule().fill(Color(white: 0.012))
+                    .overlay(Capsule().strokeBorder(Color.black.opacity(0.7), lineWidth: 1))
+                    .shadow(color: .white.opacity(0.7), radius: 0, x: 0, y: 1.5)
+                TimelineView(.animation(minimumInterval: 1.0 / 30)) { tl in
+                    Canvas { ctx, size in draw(ctx, size, cols, held, tl.date) }
+                }
+                .padding(.vertical, g.size.height * 0.12)
+                .padding(.horizontal, inset)
+            }
+            .contentShape(Rectangle())
+            .gesture(DragGesture(minimumDistance: 0)
+                .updating($touch) { v, s, _ in s = v.startLocation }
+                .onEnded { v in
+                    let z = at(v.startLocation.x)
+                    guard z == at(v.location.x), abs(v.translation.height) < 40 else { return }     // slid off the key = nothing happens
+                    press(z)
+                })
+        }
+    }
+
+    private func press(_ z: Zone) {
+        switch z {
+        case .back: cam.galleryZoom = 1; cam.galleryFull = false; Haptics.tap()
+        case .share: if let r = shot { Haptics.tap(); cam.shareShot(r) }
+        case .bin: if let r = shot { Haptics.tap(); cam.deleteShot(r) }        // iOS asks before anything is deleted
+        case .info: break
+        }
+    }
+
+    private func draw(_ ctx: GraphicsContext, _ size: CGSize, _ cols: Int, _ held: Zone?, _ now: Date) {
+        var px = DotPix(cols, rows)
+        let sep = Color(white: 0.42)
+        func ink(_ z: Zone) -> Color { held == z ? Theme.accent : Theme.lit }
+        let binX = cols - Self.binW, shareX = binX - Self.shareW
+        let lo = Self.backW + 3, hi = shareX - 2
+        // details first, so the keys paint over whatever runs past the edges
+        if let r = shot, hi - lo > 20 {
+            let s = String(format: "%04d • ", r.number) + r.meta + " • " + r.look
+            let w = DotPix.w7(s)
+            if w <= hi - lo { px.text7(s, lo + (hi - lo - w) / 2, 4, Theme.litMid) }
+            else {
+                let L = w + 18, off = Int(now.timeIntervalSinceReferenceDate * 1000 / 50) % L
+                px.text7(s, lo - off, 4, Theme.litMid); px.text7(s, lo - off + L, 4, Theme.litMid)
+            }
+            px.clear(0, 0, lo, rows); px.clear(hi, 0, cols - hi, rows)
+        }
+        px.text7("BACK", 3, 4, ink(.back))
+        px.text7("SHARE", shareX + 4, 4, ink(.share))
+        px.bitmap(Self.bin, binX + 8, 3, held == .bin ? Theme.lit : Theme.red)
+        for x in [Self.backW, shareX, binX] { for y in 2..<(rows - 2) { px.set(x, y, sep) } }
+        px.draw(ctx, size, shape: .rect, pad: 0)
+    }
+}
+
+/// Dot-matrix gallery inside the viewfinder: 4×2 pages, or one photo full size. Both follow the finger sideways.
+struct GalleryOverlay: View {
+    @ObservedObject var cam: CameraModel
+    @ObservedObject var store = GalleryStore.shared
+    @State private var pinchStart: CGFloat? = nil
+    @State private var pan: CGSize = .zero
+    @State private var panStart: CGSize = .zero
+    @State private var dragX: CGFloat = 0
+    @GestureState private var touching = false
+    private let per = 8
+
+    var body: some View {
+        let items = store.items
+        let sel = min(cam.gallerySel, max(0, items.count - 1))
+        ZStack {
+            Color(white: 0.03)
+            if cam.galleryFull, items.indices.contains(sel) { full(items, sel) } else { grid(items, sel) }
+        }
+        .onAppear { store.prune() }
+        .onChange(of: touching) { _, on in                       // touch taken away mid-swipe → slide back
+            if !on { DispatchQueue.main.async { if dragX != 0 { withAnimation(.easeOut(duration: 0.2)) { dragX = 0 } } } }
+        }
+        .onChange(of: cam.galleryFull) { pan = .zero; panStart = .zero; dragX = 0 }
+    }
+
+    /// Where a swipe ends: −1, 0 or +1.
+    private func turn(_ v: DragGesture.Value, _ w: CGFloat) -> Int {
+        let d = v.translation.width
+        guard abs(d) > w * 0.16 || (abs(d) > 15 && abs(v.predictedEndTranslation.width) > w * 0.45) else { return 0 }
+        return d < 0 ? 1 : -1
+    }
+
+    // MARK: 4×2 pages
+
+    private func grid(_ items: [ShotRecord], _ sel: Int) -> some View {
+        VStack(spacing: 8) {
+            HStack {
+                DotText(segments: [DotSegment(text: "GALLERY")], rows: 9).frame(width: 120, height: 20)
+                Spacer()
+                DotText(segments: [DotSegment(text: items.isEmpty ? "0/0" : "\(sel + 1)/\(items.count)")], rows: 9)
+                    .frame(width: 110, height: 18)
+            }
+            if items.isEmpty {
+                Spacer()
+                Text("NO PHOTOS YET").font(.system(size: 13, weight: .semibold)).foregroundStyle(Color(white: 0.6))
+                Spacer()
+            } else {
+                GeometryReader { g in pager(items, sel, g.size) }
+            }
+            Text("SWIPE  PAGE   ·   TAP AGAIN  VIEW")
+                .font(Theme.dot(9)).foregroundStyle(Color(white: 0.45))
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(12)
+    }
+
+    private func pager(_ items: [ShotRecord], _ sel: Int, _ size: CGSize) -> some View {
+        let page = sel / per, last = (items.count - 1) / per
+        let w = size.width
+        return ZStack(alignment: .topLeading) {
+            ForEach(Array(max(0, page - 1)...min(last, page + 1)), id: \.self) { p in
+                pageView(items, p, sel, size)
+                    .offset(x: CGFloat(p - page) * (w + 16) + dragX)
+                    .transition(.identity)
+            }
+        }
+        .frame(width: w, height: size.height, alignment: .topLeading)
+        .clipped()
+        .contentShape(Rectangle())
+        .simultaneousGesture(DragGesture(minimumDistance: 12)
+            .updating($touching) { _, s, _ in s = true }
+            .onChanged { v in
+                let d = v.translation.width
+                dragX = d * ((page == 0 && d > 0) || (page == last && d < 0) ? 0.25 : 1)
+            }
+            .onEnded { v in
+                let n = max(0, min(last, page + turn(v, w)))
+                if n != page { Haptics.tick() }
+                withAnimation(.easeOut(duration: 0.22)) {
+                    if n != page { cam.gallerySel = n * per }
+                    dragX = 0
+                }
+            })
+    }
+
+    private func pageView(_ items: [ShotRecord], _ page: Int, _ sel: Int, _ size: CGSize) -> some View {
+        let gap: CGFloat = 8
+        let cw = max(1, (size.width - gap * 3) / 4)
+        let ch = max(1, min(cw * 3 / 4, (size.height - gap) / 2))
+        return VStack(alignment: .leading, spacing: gap) {
+            ForEach(0..<2, id: \.self) { row in
+                HStack(spacing: gap) {
+                    ForEach(0..<4, id: \.self) { col in
+                        let i = page * per + row * 4 + col
+                        Group {
+                            if items.indices.contains(i) { cell(items[i], idx: i, sel: sel) } else { Color.clear }
+                        }
+                        .frame(width: cw, height: ch)
+                    }
+                }
+            }
+        }
+    }
+
+    private func cell(_ r: ShotRecord, idx: Int, sel: Int) -> some View {
+        AssetThumb(id: r.id, size: 360)
+            .overlay(alignment: .bottomLeading) {
+                Text(String(format: "%04d", r.number))
+                    .font(Theme.dot(10))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 4).padding(.vertical, 1)
+                    .background(Color.black.opacity(0.7))
+                    .padding(4)
+            }
+            .overlay(alignment: .topTrailing) {
+                Text(r.look).font(Theme.dot(8))
+                    .foregroundStyle(.white).padding(.horizontal, 3).background(Color.black.opacity(0.6)).padding(4)
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 4))
+            .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(idx == sel ? Theme.accent : Color(white: 0.18), lineWidth: idx == sel ? 2 : 1))
+            .contentShape(Rectangle())
+            .onTapGesture {
+                if idx == sel { cam.galleryFull = true } else { cam.gallerySel = idx }
+                Haptics.tick()
+            }
+    }
+
+    // MARK: one photo — swipe = previous / next, pinch or double-tap = zoom (then drag = pan)
+
+    private func full(_ items: [ShotRecord], _ sel: Int) -> some View {
+        GeometryReader { g in
+            let w = g.size.width, h = g.size.height
+            let z = cam.galleryZoom
+            let maxX = w * (z - 1) / 2, maxY = h * (z - 1) / 2
+            let near = Array(max(0, sel - 1)...min(items.count - 1, sel + 1))
+            ZStack {
+                ForEach(near.map { items[$0] }) { r in
+                    let i = items.firstIndex(of: r) ?? sel
+                    let here = i == sel
+                    AssetThumb(id: r.id, size: here ? 4000 : 1600, fill: false)
+                        .frame(width: w, height: h)
+                        .scaleEffect(here ? z : 1)
+                        .offset(x: here ? max(-maxX, min(maxX, pan.width)) : 0, y: here ? max(-maxY, min(maxY, pan.height)) : 0)
+                        .offset(x: CGFloat(i - sel) * (w + 12) + dragX)
+                        .transition(.identity)
+                }
+            }
+            .frame(width: w, height: h)
+            .clipped()
+            .contentShape(Rectangle())
+            .gesture(MagnificationGesture()
+                .onChanged { v in
+                    if pinchStart == nil { pinchStart = cam.galleryZoom; dragX = 0 }
+                    cam.galleryZoom = max(1, min(6, (pinchStart ?? 1) * v))
+                }
+                .onEnded { _ in pinchStart = nil; if cam.galleryZoom < 1.05 { cam.galleryZoom = 1 } })
+            .simultaneousGesture(DragGesture(minimumDistance: 8)
+                .updating($touching) { _, s, _ in s = true }
+                .onChanged { v in
+                    if cam.galleryZoom > 1 {
+                        pan = CGSize(width: panStart.width + v.translation.width, height: panStart.height + v.translation.height)
+                    } else if pinchStart == nil {
+                        let d = v.translation.width
+                        dragX = d * ((sel == 0 && d > 0) || (sel == items.count - 1 && d < 0) ? 0.25 : 1)
+                    }
+                }
+                .onEnded { v in
+                    if cam.galleryZoom > 1 {
+                        panStart = CGSize(width: max(-maxX, min(maxX, pan.width)), height: max(-maxY, min(maxY, pan.height)))
+                        pan = panStart
+                        return
+                    }
+                    guard pinchStart == nil, dragX != 0 else { return }
+                    let n = max(0, min(items.count - 1, sel + turn(v, w)))
+                    if n != sel { Haptics.tick() }
+                    withAnimation(.easeOut(duration: 0.22)) { cam.gallerySel = n; dragX = 0 }
+                })
+            .onTapGesture(count: 2) { cam.galleryZoom = cam.galleryZoom > 1 ? 1 : 2.5 }
+            .onChange(of: cam.galleryZoom) { _, v in if v <= 1 { pan = .zero; panStart = .zero } }
+            .onChange(of: cam.gallerySel) { pan = .zero; panStart = .zero }
+            .overlay(alignment: .topTrailing) {
+                if z > 1 {
+                    Text(String(format: "%.1fX", z)).font(Theme.dot(11)).foregroundStyle(.white)
+                        .padding(6).background(Color.black.opacity(0.6)).padding(8)
+                }
+            }
+        }
+    }
+}
