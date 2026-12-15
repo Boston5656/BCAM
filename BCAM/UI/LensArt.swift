@@ -158,12 +158,10 @@ struct LensCaseView: View {
 
     private func layout(_ cols: Int, _ rows: Int) -> [Row] {
         let names: [String?] = [nil] + LensProfile.all.map { Optional($0.name) }
-        let two = cols > rows, rh = two ? 13 : 11
-        let per = two ? Int((Double(names.count) / 2).rounded(.up)) : names.count
-        let cw = two ? cols / 2 : cols
+        let rh = 11, per = max(1, (rows - 19) / rh)                // as many rows as fit, then more columns
+        let ncol = Int((Double(names.count) / Double(per)).rounded(.up)), cw = cols / max(1, ncol)
         return names.enumerated().map { k, n in
-            let col = k / per
-            return Row(name: n, x0: 4 + col * cw, y0: 19 + (k % per) * rh, w: cw - 8, h: rh)
+            Row(name: n, x0: 4 + (k / per) * cw, y0: 19 + (k % per) * rh, w: cw - 8, h: rh)
         }
     }
 
@@ -205,7 +203,9 @@ struct LensCaseView: View {
             let mounted = r.name == cam.lensName
             px.text7(r.name ?? "FREE", r.x0 + 9, r.y0, mounted ? Theme.accent : (L != nil && !fav ? Theme.litMid : Theme.lit))
             let m = L?.mpText ?? "48-12MP"
-            px.text3x(m, r.x0 + r.w - 2 - Font3.w(m), r.y0 + 1, (L?.lowMP ?? false) ? LensInk.orange : Color(white: 0.42))
+            if r.w >= 9 + DotPix.w7(r.name ?? "FREE") + 4 + Font3.w(m) {           // MP only where it fits
+                px.text3x(m, r.x0 + r.w - 2 - Font3.w(m), r.y0 + 1, (L?.lowMP ?? false) ? LensInk.orange : Color(white: 0.42))
+            }
         }
         px.draw(ctx, size, shape: .rect, pad: 1)
     }
@@ -255,7 +255,7 @@ struct PhoneLensScreen: View {
         }
         px.text3x("LENS", 3, 2, Theme.accent)
         let cur = items.firstIndex(where: { $0 == cam.lensName }) ?? 0
-        for k in 0..<items.count { px.set(cols - 4 - (items.count - 1 - k) * 3, 4, k == cur ? Theme.accent : Color(white: 0.33)) }
+        let pg = "\(cur + 1)/\(items.count)"; px.text3x(pg, cols - 3 - Font3.w(pg), 2, Color(white: 0.4))
         px.draw(ctx, size, shape: .rect, pad: 1)
     }
 }

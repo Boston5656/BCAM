@@ -28,7 +28,7 @@ extension DotPix {
 struct PhoneScreen: View {
     @ObservedObject var cam: CameraModel
     /// TEMPORARY: red dot where the finger lands + red boxes round the landscape keys (to find the SETTING press offset).
-    static let touchDebug = true
+    static let touchDebug = false
     @State private var touch: CGPoint?
 
     var body: some View {
@@ -450,7 +450,7 @@ struct PhoneZoom: View {
                 px.lensCardWide(n, mounted: n == cam.lensName, fav: n.map { cam.favLenses.contains($0) } ?? false, off: off, big: rows >= 28)
             }
             let cur = items.firstIndex(where: { $0 == cam.lensName }) ?? 0
-            for k in 0..<items.count { px.set(cols - tagX - (items.count - 1 - k) * 3, 3, k == cur ? RED : Color(white: 0.33)) }
+            let pg = "\(cur + 1)/\(items.count)"; px.text3x(pg, cols - tagX - Font3.w(pg), 2, Color(white: 0.4))
             px.draw(ctx, size, shape: .capsule, pad: 0); return
         }
         let L = cam.mountedLens, prime = L?.prime ?? false

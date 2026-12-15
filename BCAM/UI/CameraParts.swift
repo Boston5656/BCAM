@@ -119,7 +119,7 @@ struct InfoPanel: View {
             }
             px.text3x("LENS", 0, 0, RED)
             let cur = items.firstIndex(where: { $0 == cam.lensName }) ?? 0
-            for k in 0..<items.count { px.set(cols - 1 - (items.count - 1 - k) * 3, 2, k == cur ? RED : Color(white: 0.33)) }
+            let pg = "\(cur + 1)/\(items.count)"; px.text3x(pg, cols - Font3.w(pg), 0, Color(white: 0.4))
             px.draw(ctx, size, shape: .rect, pad: 0)
             return
         }
