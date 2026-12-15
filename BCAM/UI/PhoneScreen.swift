@@ -83,13 +83,14 @@ struct PhoneScreen: View {
             VStack(spacing: gap) {
                 PhoneInfo(cam: cam).frame(width: rw, height: infoH)
                 HStack(spacing: rw * 0.035) {
-                    PhoneLensScreen(cam: cam)
-                    PhoneZoomScreen(cam: cam)
+                    PhoneLensScreen(cam: cam).clipped()
+                    PhoneZoomScreen(cam: cam).clipped()
                 }
                 .frame(width: rw, height: scrH)
-                keyRow(width: rw, height: keysH).padding(.top, gap)
+                keyRow(width: rw, height: keysH).padding(.top, gap).zIndex(2)
                 Spacer(minLength: 0)
                 LEDBar(hist: cam.hist, name: cam.ledName, info: cam.galleryInfo, short: true).frame(width: rw, height: barH)
+                    .allowsHitTesting(false)
             }
             .frame(width: rw, height: ph)
         }
@@ -114,6 +115,7 @@ struct PhoneScreen: View {
                 px.bitmap(PhoneIcons.gear, 5, 5, cam.settingsOpen ? Theme.accent : Theme.lit)
             }
             .frame(width: k, height: k)
+            .contentShape(Rectangle())
         }
         .frame(width: w, height: h)
     }

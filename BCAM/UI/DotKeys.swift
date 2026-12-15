@@ -150,7 +150,7 @@ struct ScreenKey: View {
             .frame(width: g.size.width, height: g.size.height)
         }
         .aspectRatio(aspect ?? (wide ? 1.7 : 1), contentMode: .fit)
-        .contentShape(Capsule())
+        .contentShape(Rectangle())          // whole key box counts as a press (round edges were easy to miss)
         .gesture(
             DragGesture(minimumDistance: 0)
                 .onChanged { _ in if !pressed { pressed = true; Haptics.tap(); onDown?() } }
