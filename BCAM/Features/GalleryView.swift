@@ -206,6 +206,12 @@ struct GalleryOverlay: View {
                     .background(Color.black.opacity(0.7))
                     .padding(4)
             }
+            .overlay(alignment: .topTrailing) {
+                if r.stereo != nil {
+                    Text("3D").font(Theme.dot(10)).foregroundStyle(Theme.accent)
+                        .padding(.horizontal, 4).padding(.vertical, 1).background(Color.black.opacity(0.7)).padding(4)
+                }
+            }
             .clipShape(RoundedRectangle(cornerRadius: 6))
             .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(idx == sel ? Theme.accent : Color(white: 0.18), lineWidth: idx == sel ? 2 : 1))
             .contentShape(Rectangle())
@@ -228,6 +234,7 @@ struct GalleryOverlay: View {
                     let i = items.firstIndex(of: r) ?? sel
                     let here = i == sel
                     AssetThumb(id: r.id, size: here ? 4000 : 1600, fill: false)
+                        .overlay { if here, let s = r.stereo { TiltPhoto(cam: cam, name: s) } }       // 3D: tilt the phone
                         .frame(width: w, height: h)
                         .scaleEffect(here ? z : 1)
                         .offset(x: here ? max(-maxX, min(maxX, pan.width)) : 0, y: here ? max(-maxY, min(maxY, pan.height)) : 0)

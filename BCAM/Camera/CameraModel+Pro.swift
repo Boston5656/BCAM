@@ -10,7 +10,7 @@ extension CameraModel {
     static let vresNames = ["4K", "1080P"]
     static let fpsValues = [24, 30, 60]
     static let onOff = ["OFF", "ON"]
-    static let actionTiles: Set<String> = ["GRIP", "LUT+", "GALLERY", "RESET", "ABOUT", "NAME"]
+    static let actionTiles: Set<String> = ["GRIP", "LUT+", "3DIMPORT", "GALLERY", "RESET", "ABOUT", "NAME"]
     static let pillNames = ["DASH", "TEXT", "CLOCK", "SHOTS"]
 
     // MARK: - option sub-menu (small ••• list and big grid both open this)
@@ -35,7 +35,12 @@ extension CameraModel {
 
     func optionList(_ m: String) -> [String] {
         switch m {
-        case "MODE": return ["PHOTO", "VIDEO"]
+        case "MODE": return Self.modeNames
+        case "3DDEPTH": return StereoPair.depthNames
+        case "3DSPEED": return Wiggle.speedNames
+        case "3DOUT": return Wiggle.outNames
+        case "3DSWAP": return ["L • R", "R • L"]
+        case "CIRCLEBG": return Self.circleNames
         case "PILL": return Self.pillNames
         case "QUICK": return Self.quickPool.map { Self.tileTitles[$0] ?? $0 }
         case "BODY": return Theme.bodyNames
@@ -51,7 +56,7 @@ extension CameraModel {
         case "LOOK": return lookOrder.map { (favLooks.contains(looks[$0].id) ? "★ " : "  ") + looks[$0].name }
         case "FX": return Self.fxNames
         case "FLASH": return Self.flashNames
-        case "RATIO": return Self.ratios.map { "\($0.0):\($0.1)" }
+        case "RATIO": return Self.ratioNames
         case "FILE": return Self.files
         case "MP":
             var l = mpValues.map { "\(Self.mpOf($0))MP" }
@@ -69,7 +74,12 @@ extension CameraModel {
 
     func currentOption(_ m: String) -> Int {
         switch m {
-        case "MODE": return videoMode ? 1 : 0
+        case "MODE": return captureMode
+        case "3DDEPTH": return stereoDepth
+        case "3DSPEED": return stereoSpeed
+        case "3DOUT": return stereoOut
+        case "3DSWAP": return stereoSwap ? 1 : 0
+        case "CIRCLEBG": return circleBG
         case "PILL": return pillStyle
         case "BODY": return Theme.bodyIdx
         case "DOTS": return Theme.dotIdx
@@ -106,7 +116,12 @@ extension CameraModel {
         let i = max(0, min(n - 1, i))
         let wasManual = manualActive
         switch m {
-        case "MODE": if videoMode != (i == 1) { setVideoMode(i == 1); animateModeKey() }
+        case "MODE": if captureMode != i { setCaptureMode(i); animateModeKey() }
+        case "3DDEPTH": stereoDepth = i
+        case "3DSPEED": stereoSpeed = i
+        case "3DOUT": stereoOut = i
+        case "3DSWAP": stereoSwap = i == 1
+        case "CIRCLEBG": circleBG = i
         case "BODY": Theme.bodyIdx = i; skinTick += 1
         case "DOTS": Theme.dotIdx = i; skinTick += 1
         case "SLIDER": stripTarget = Self.stripTargets[i]
@@ -298,6 +313,7 @@ extension CameraModel {
     func startRecording() {
         let angle = captureAngle
         let torch = flashIdx == 2 && !isFront
+        let r = Self.ratios[ratioIdx], shape = CGFloat(r.0) / CGFloat(r.1), round: Int? = isCircle ? circleBG : nil
         recStart = Date()
         isRecording = true
         Sounds.shared.playFocus()
@@ -309,6 +325,7 @@ extension CameraModel {
         }
         videoQ.async {
             self.recordAngle = angle - self.connAngle     // frames may already be upright in PHONE mode
+            self.recordRatio = shape; self.recordCircle = round
             self.writerState = 1          // start on next video frame
         }
     }
@@ -326,7 +343,14 @@ extension CameraModel {
     }
 
     /// videoQ
-    func appendVideo(_ img: CIImage, _ sb: CMSampleBuffer) {
+    func appendVideo(_ full: CIImage, _ sb: CMSampleBuffer) {
+        // same shape as the viewfinder shows (even pixel counts for the encoder)
+        let e = full.extent
+        var w = min(e.width, e.height * recordRatio), h = w / recordRatio
+        if e.width - w < 4 && e.height - h < 4 { w = e.width; h = e.height }
+        w = (w / 2).rounded(.down) * 2; h = (h / 2).rounded(.down) * 2
+        var img = full.cropped(to: CGRect(x: (e.midX - w / 2).rounded(), y: (e.midY - h / 2).rounded(), width: w, height: h))
+        if let c = recordCircle { img = CircleMask.apply(img, background: c == 1 ? 1 : 0) }
         let pts = CMSampleBufferGetPresentationTimeStamp(sb)
         if writerState == 1 {
             let w = Int(img.extent.width), h = Int(img.extent.height)
@@ -509,12 +533,12 @@ extension CameraModel {
         return program + " " + topText          // P / S / M first (swipe the display to change)
     }
 
-    /// ● key: PHOTO ⇄ VIDEO (in sub-menus / gallery / settings it still selects).
+    /// ● key: PHOTO → VIDEO → 3D (in sub-menus / gallery / settings it still selects).
     func modeKey() {
         if optionMode != nil || galleryOpen || settingsOpen { nextMode(); return }
         if menuOpen { activateQuick(quickSel); return }
         guard !isRecording else { Haptics.tick(); return }
-        setVideoMode(!videoMode)
+        setCaptureMode((captureMode + 1) % 3)
         animateModeKey()
     }
 

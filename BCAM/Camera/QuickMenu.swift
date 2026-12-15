@@ -12,9 +12,9 @@ struct QuickRow: Identifiable, Equatable {
 }
 
 extension CameraModel {
-    static let quickDefault = ["EV", "SHUTTER", "ISO", "WB", "LOOK", "FX", "FLASH", "RATIO", "TIMER"]
+    static let quickDefault = ["MODE", "EV", "SHUTTER", "ISO", "WB", "LOOK", "FX", "FLASH", "RATIO", "TIMER"]
     /// Everything that may be put in the quick menu.
-    static let quickPool = modes + ["TIMER", "SLIDER", "SHUTFX", "PILL", "BODY", "DOTS"]
+    static let quickPool = modes + ["TIMER", "3DDEPTH", "3DSPEED", "CIRCLEBG", "SLIDER", "SHUTFX", "PILL", "BODY", "DOTS"]
     static let quickPages = ["UI", "SETTINGS", "GALLERY", "GRIP SETUP"]
 
     /// The user's own rows first, then the four fixed ones.

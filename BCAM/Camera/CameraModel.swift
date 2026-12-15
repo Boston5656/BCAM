@@ -22,6 +22,11 @@ struct ShotJob {
     let fx: Int
     var lens: String? = nil
     var focal = 0
+    var circle: Int? = nil          // round picture: 0 black · 1 white · 2 transparent
+    var stereo = false
+    var angle: CGFloat = 0
+    var focus = CGPoint(x: 0.5, y: 0.5)
+    var swap = false
 }
 
 final class CameraModel: NSObject, ObservableObject {
@@ -30,14 +35,17 @@ final class CameraModel: NSObject, ObservableObject {
     static let settingsPages: [[String]] = [["MODE", "EV", "SHUTTER", "ISO", "WB", "LOOK", "FX", "FLASH", "LENS"],
                                             ["RATIO", "FILE", "MP", "ZOOM", "GRID", "WMARK", "KEEP", "FLIP", "SOUND"],
                                             ["GRIP", "LUT+", "GALLERY", "FAVONLY", "VRES", "FPS", "NAME", "PILL", "RESET"],
-                                            ["UI", "BODY", "DOTS", "SLIDER", "SHUTFX", "TIMER", "QUICK", "SOUND", "ABOUT"]]
+                                            ["UI", "BODY", "DOTS", "SLIDER", "SHUTFX", "TIMER", "QUICK", "SOUND", "ABOUT"],
+                                            ["MODE", "3DDEPTH", "3DSPEED", "3DOUT", "3DIMPORT", "3DSWAP", "RATIO", "CIRCLEBG", "GALLERY"]]
     static let tileTitles = ["EV": "EXPOSURE", "WB": "WHITE BAL", "LOOK": "LOOK / LUT", "WMARK": "WATERMARK", "KEEP": "KEEP ORIGINAL",
-                             "LUT+": "IMPORT LUT", "GRIP": "GRIP", "GALLERY": "GALLERY", "FAVONLY": "LUT LIST", "VRES": "VIDEO RES", "FPS": "VIDEO FPS", "FX": "EFFECT", "MODE": "MODE", "NAME": "LED NAME", "PILL": "— KEY", "BODY": "BODY", "DOTS": "DOT COLOUR", "SLIDER": "SCROLL STRIP", "UI": "UI MODE", "SHUTFX": "SHUTTER FX", "TIMER": "SELF-TIMER", "QUICK": "QUICK MENU"]
+                             "LUT+": "IMPORT LUT", "GRIP": "GRIP", "GALLERY": "GALLERY", "FAVONLY": "LUT LIST", "VRES": "VIDEO RES", "FPS": "VIDEO FPS", "FX": "EFFECT", "MODE": "MODE", "NAME": "LED NAME", "PILL": "— KEY", "BODY": "BODY", "DOTS": "DOT COLOUR", "SLIDER": "SCROLL STRIP", "UI": "UI MODE", "SHUTFX": "SHUTTER FX", "TIMER": "SELF-TIMER", "QUICK": "QUICK MENU", "3DDEPTH": "3D DEPTH", "3DSPEED": "3D SPEED", "3DOUT": "3D SHARE AS", "3DIMPORT": "IMPORT 3D", "3DSWAP": "3D EYES", "CIRCLEBG": "CIRCLE EDGE"]
     static let tileHints = ["EV": "RING", "SHUTTER": "LEFT KNOB", "ISO": "RIGHT KNOB", "LOOK": "ALL LUTS", "GRIP": "KNOB · SHORTCUT ›",
-                            "LUT+": ".CUBE · .PNG", "GALLERY": "PHOTOS ›", "WMARK": "WATERMARK", "KEEP": "SAVE CLEAN COPY", "FAVONLY": "★ ONLY", "FLASH": "LED / SCREEN", "RESET": "DEFAULTS", "MODE": "PHOTO / VIDEO", "NAME": "BOTTOM BAR", "PILL": "KEY FACE", "BODY": "SILVER / BLACK / WHITE", "DOTS": "ALL DISPLAYS", "SLIDER": "STRIP CONTROLS", "ABOUT": "VERSION", "UI": "CAMERA / PHONE", "SHUTFX": "PHONE KEY", "TIMER": "OFF · 3S · 10S", "FX": "VHS · COMPACT · 8BIT", "QUICK": "CHOOSE ITEMS"]
+                            "LUT+": ".CUBE · .PNG", "GALLERY": "PHOTOS ›", "WMARK": "WATERMARK", "KEEP": "SAVE CLEAN COPY", "FAVONLY": "★ ONLY", "FLASH": "LED / SCREEN", "RESET": "DEFAULTS", "MODE": "PHOTO / VIDEO / 3D", "NAME": "BOTTOM BAR", "PILL": "KEY FACE", "BODY": "SILVER / BLACK / WHITE", "DOTS": "ALL DISPLAYS", "SLIDER": "STRIP CONTROLS", "ABOUT": "VERSION", "UI": "CAMERA / PHONE", "SHUTFX": "PHONE KEY", "TIMER": "OFF · 3S · 10S", "FX": "VHS · COMPACT · 8BIT", "QUICK": "CHOOSE ITEMS", "3DDEPTH": "HOW FAR IT MOVES", "3DSPEED": "SHARED LOOP", "3DOUT": "VIDEO / GIF", "3DIMPORT": "IPHONE SPATIAL PHOTO", "3DSWAP": "IF DEPTH LOOKS INSIDE OUT", "CIRCLEBG": "RATIO › CIRCLE", "RATIO": "SHAPE"]
     static let evValues: [Float] = (-9...9).map { Float((Double($0) / 3.0 * 10).rounded() / 10) }
     static let wbValues = [0] + Array(stride(from: 2300, through: 10000, by: 100))
-    static let ratios: [(Int, Int)] = [(16, 9), (4, 3), (3, 2), (1, 1), (21, 9)]
+    static let ratios: [(Int, Int)] = [(16, 9), (4, 3), (3, 2), (1, 1), (21, 9), (5, 4), (16, 10), (185, 100), (239, 100), (143, 100), (3, 4), (9, 16), (1, 1)]
+    static let ratioNames = ["16:9", "4:3", "3:2", "1:1", "21:9", "5:4", "16:10", "1.85:1", "2.39:1", "1.43:1", "3:4", "9:16", "CIRCLE"]
+    var isCircle: Bool { ratioIdx == Self.ratios.count - 1 }
     static let files = ["HEIF", "JPEG"]
     static let grids = ["OFF", "3×3", "PHI", "SPIRAL", "SPIRAL R", "DIAG", "CROSS", "4×4"]
     static let isoStops = [25, 32, 40, 50, 64, 80, 100, 125, 160, 200, 250, 320, 400, 500, 640, 800,
@@ -114,6 +122,17 @@ final class CameraModel: NSObject, ObservableObject {
     @Published var fxIdx = 0
     @Published var flashIdx = 0
     @Published var videoMode = false
+    @Published var stereoMode = false
+    var stereoDevice: AVCaptureDevice?
+    var stereoZoomBack: CGFloat = 2
+    var stereoParts: [Int64: [(Data, Bool)]] = [:]      // sessionQ only: (photo, from the ultra wide?)
+    var exporting = false
+    let viewQ = DispatchQueue(label: "bcam.stereo", qos: .userInitiated)
+    @Published var stereoDepth = UserDefaults.standard.object(forKey: "bcam.3dDepth") as? Int ?? 1 { didSet { UserDefaults.standard.set(stereoDepth, forKey: "bcam.3dDepth") } }
+    @Published var stereoSpeed = UserDefaults.standard.object(forKey: "bcam.3dSpeed") as? Int ?? 1 { didSet { UserDefaults.standard.set(stereoSpeed, forKey: "bcam.3dSpeed") } }
+    @Published var stereoOut = UserDefaults.standard.integer(forKey: "bcam.3dOut") { didSet { UserDefaults.standard.set(stereoOut, forKey: "bcam.3dOut") } }
+    @Published var stereoSwap = UserDefaults.standard.bool(forKey: "bcam.3dSwap") { didSet { UserDefaults.standard.set(stereoSwap, forKey: "bcam.3dSwap") } }
+    @Published var circleBG = UserDefaults.standard.integer(forKey: "bcam.circleBG") { didSet { UserDefaults.standard.set(circleBG, forKey: "bcam.circleBG") } }
     @Published var vresIdx = 0
     @Published var fpsIdx = 1
     @Published var isRecording = false { didSet { restCheck() } }
@@ -155,6 +174,8 @@ final class CameraModel: NSObject, ObservableObject {
     var writerURL: URL?
     var writerState = 0           // videoQ: 0 idle, 1 start on next frame, 2 writing, 3 finishing
     var recordAngle: CGFloat = 0
+    var recordRatio: CGFloat = 16.0 / 9.0       // videoQ: shape of the recording (landscape frame)
+    var recordCircle: Int? = nil                // videoQ
     var fxLevel = 0               // videoQ
     @Published var wmStyle = 0           // WatermarkStyle raw
     @Published var keepOriginal = true
@@ -281,6 +302,7 @@ final class CameraModel: NSObject, ObservableObject {
     /// Switch preset. Same device → smooth ramp; other device (front/back) → reconfigure.
     func selectLens(_ i: Int) {
         guard lenses.indices.contains(i) else { return }
+        if stereoMode { say("3D • 24MM ONLY"); return }
         let o = lenses[i]
         lensIdx = i
         zoomBase = o.base
@@ -291,6 +313,9 @@ final class CameraModel: NSObject, ObservableObject {
 
     /// Which real device + zoom factor to use for the current lens/zoom and manual state.
     func resolveRoute() -> (AVCaptureDevice, CGFloat)? {
+        if stereoMode, let d = stereoDevice {
+            return (d, d.virtualDeviceSwitchOverVideoZoomFactors.first.map { CGFloat(truncating: $0) } ?? 2)     // where the main lens takes over
+        }
         guard lenses.indices.contains(lensIdx) else { return nil }
         let o = lenses[lensIdx]
         if o.device.position == .front || !routePhysical || backPhysical.isEmpty { return (o.device, zoom) }
@@ -359,6 +384,8 @@ final class CameraModel: NSObject, ObservableObject {
     /// sessionQ
     func configure(_ dev: AVCaptureDevice) {
         session.beginConfiguration()
+        let pairWanted = stereoMode && dev === stereoDevice
+        if photoOut.isVirtualDeviceConstituentPhotoDeliveryEnabled && !pairWanted { photoOut.isVirtualDeviceConstituentPhotoDeliveryEnabled = false }
         let preset = presetForMode(dev)
         session.sessionPreset = session.canSetSessionPreset(preset) ? preset : .high
         for i in session.inputs { session.removeInput(i) }
@@ -368,7 +395,8 @@ final class CameraModel: NSObject, ObservableObject {
         }
         session.addInput(input)
         if !session.outputs.contains(photoOut), session.canAddOutput(photoOut) { session.addOutput(photoOut) }
-        if !videoMode { pickHighResPhotoFormat(dev) }
+        if pairWanted { if session.canSetSessionPreset(.photo) { session.sessionPreset = .photo } }
+        else if !videoMode { pickHighResPhotoFormat(dev) }
         if !session.outputs.contains(videoOut) {
             videoOut.videoSettings = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA]
             videoOut.alwaysDiscardsLateVideoFrames = true
@@ -384,11 +412,12 @@ final class CameraModel: NSObject, ObservableObject {
         // commit (photo size, quality, mirroring) used to rebuild the pipeline again, so a lens switch took seconds.
         let fmt = dev.activeFormat
         let dims = Self.uniqueByMP(fmt.supportedMaxPhotoDimensions)
-        if let biggest = dims.last, photoOut.connection(with: .video) != nil,
+        if let biggest = pairWanted ? (dims.first(where: { Self.mpOf($0) >= 11 }) ?? dims.last) : dims.last, photoOut.connection(with: .video) != nil,
            photoOut.maxPhotoDimensions.width != biggest.width || photoOut.maxPhotoDimensions.height != biggest.height {
             photoOut.maxPhotoDimensions = biggest
         }
         if photoOut.maxPhotoQualityPrioritization != .quality { photoOut.maxPhotoQualityPrioritization = .quality }
+        if pairWanted, photoOut.isVirtualDeviceConstituentPhotoDeliverySupported { photoOut.isVirtualDeviceConstituentPhotoDeliveryEnabled = true }
         applyMirroringLocked(front: front, flip: flipFront)
         applyExposureLocked(dev)        // same exposure + colour on the new lens before its first frame
         applyWBLocked(dev)
@@ -418,7 +447,7 @@ final class CameraModel: NSObject, ObservableObject {
             self.mpValues = dims
             if let iso { self.isoIdx = 1 + near(Double(iso), isos.map { Double($0) }) } else { self.isoIdx = 0 }
             if let sh { self.shIdx = 1 + near(sh, shs) } else { self.shIdx = 0 }
-            if dev.isVirtualDevice && dev.position == .back {
+            if dev.isVirtualDevice && dev.position == .back && !pairWanted {
                 self.virtualMaxMP = dims.map { Self.mpOf($0) }.max() ?? 0
                 self.virtualWB = wbOK
             }
@@ -552,6 +581,7 @@ final class CameraModel: NSObject, ObservableObject {
         switch t {
         case "GRIP": settingsOpen = false; gripSetupOpen = true
         case "LUT+": importerOpen = true
+        case "3DIMPORT": openSpatialImport()
         case "GALLERY": settingsOpen = false; openGallery()
         case "RESET": resetAll()
         case "NAME": askText("NAME")
@@ -577,6 +607,7 @@ final class CameraModel: NSObject, ObservableObject {
         switch t {
         case "GRIP": return "SETUP"
         case "LUT+": return "IMPORT"
+        case "3DIMPORT": return "PICK"
         case "GALLERY": return "\(GalleryStore.shared.items.count)"
         case "RESET": return "ALL"
         case "ABOUT": return "B•CAM"
@@ -589,7 +620,6 @@ final class CameraModel: NSObject, ObservableObject {
         case "TIMER": return timerSecs == 0 ? "OFF" : "\(timerSecs)S"
         case "QUICK": return "\(quickItems.count) ITEMS"
         case "PILL": return Self.pillNames[max(0, min(3, pillStyle))]
-        case "MODE": return videoMode ? "VIDEO" : "PHOTO"
         case "EV": return label("EV")
         case "SHUTTER": return shIdx == 0 ? "AUTO" : label("SHUTTER")
         case "ISO": return isoIdx == 0 ? "AUTO" : label("ISO").replacingOccurrences(of: "ISO", with: "")
@@ -644,6 +674,7 @@ final class CameraModel: NSObject, ObservableObject {
     }
 
     func shareShot(_ r: ShotRecord) {
+        if let s = r.stereo { shareStereo(r, s); return }
         guard let a = GalleryStore.asset(r.id) else { toast = "ALLOW PHOTOS ACCESS"; return }
         if a.mediaType == .video {
             let vo = PHVideoRequestOptions(); vo.isNetworkAccessAllowed = true
@@ -656,7 +687,7 @@ final class CameraModel: NSObject, ObservableObject {
         let o = PHImageRequestOptions(); o.isNetworkAccessAllowed = true; o.version = .current
         PHImageManager.default().requestImageDataAndOrientation(for: a, options: o) { data, uti, _, _ in
             guard let data = data else { return }
-            let ext = (uti ?? "").contains("heic") ? "heic" : "jpg"
+            let ext = (uti ?? "").contains("heic") ? "heic" : ((uti ?? "").contains("png") ? "png" : "jpg")
             let url = FileManager.default.temporaryDirectory.appendingPathComponent(String(format: "BCAM_%04d.", r.number) + ext)
             try? data.write(to: url)
             DispatchQueue.main.async { ShareSheet.present([url]) }
@@ -664,6 +695,14 @@ final class CameraModel: NSObject, ObservableObject {
     }
 
     func deleteShot(_ r: ShotRecord) {
+        if r.imported {                                   // taken with Apple's camera: only leave B•CAM, never touch the original
+            GalleryStore.shared.remove(r.id)
+            let left = GalleryStore.shared.items.count
+            if left == 0 { galleryFull = false }
+            galleryZoom = 1; gallerySel = max(0, min(gallerySel, left - 1))
+            say("REMOVED • ORIGINAL KEPT")
+            return
+        }
         guard let a = GalleryStore.asset(r.id) else {
             GalleryStore.shared.remove(r.id)
             gallerySel = max(0, min(gallerySel, GalleryStore.shared.items.count - 1))
@@ -762,7 +801,7 @@ final class CameraModel: NSObject, ObservableObject {
         case "ISO": let w = manualActive; isoIdx = clampStep(isoIdx, isoValues.count + 1); manualChanged(from: w) { applyExposure() }
         case "WB": let w = manualActive; wbIdx = clampStep(wbIdx, Self.wbValues.count); manualChanged(from: w) { applyWB() }
         case "LOOK": stepLook(dir)
-        case "MODE", "FX", "FLASH", "VRES", "FPS", "FAVONLY":
+        case "MODE", "FX", "FLASH", "VRES", "FPS", "FAVONLY", "3DDEPTH", "3DSPEED", "3DOUT", "3DSWAP", "CIRCLEBG":
             let n = optionList(m).count
             pick(m, ((currentOption(m) + dir) % n + n) % n)
         case "RATIO": ratioIdx = cyc(ratioIdx, Self.ratios.count)
@@ -910,6 +949,7 @@ final class CameraModel: NSObject, ObservableObject {
     /// Swipe up/down on the viewfinder: front ↔ back camera.
     func toggleFront() {
         guard !lenses.isEmpty else { return }
+        if stereoMode { say("3D • BACK CAMERA ONLY"); return }
         let isFront = lenses.indices.contains(lensIdx) && lenses[lensIdx].device.position == .front
         let target: Int?
         if isFront {
@@ -943,7 +983,12 @@ final class CameraModel: NSObject, ObservableObject {
             return isoValues.indices.contains(isoIdx - 1) ? "ISO\(isoValues[isoIdx - 1])" : "ISO--"
         case "SOUND": return Sounds.shared.enabled ? "SOUND ON" : "SOUND OFF"
         case "WMARK": return (WatermarkStyle(rawValue: wmStyle) ?? .off).label
-        case "MODE": return videoMode ? "VIDEO" : "PHOTO"
+        case "MODE": return Self.modeNames[captureMode]
+        case "3DDEPTH": return StereoPair.depthNames[max(0, min(2, stereoDepth))]
+        case "3DSPEED": return Wiggle.speedNames[max(0, min(2, stereoSpeed))]
+        case "3DOUT": return Wiggle.outNames[max(0, min(1, stereoOut))]
+        case "3DSWAP": return stereoSwap ? "R • L" : "L • R"
+        case "CIRCLEBG": return Self.circleNames[max(0, min(2, circleBG))]
         case "FX": return "FX " + Self.fxNames[max(0, min(Self.fxNames.count - 1, fxIdx))]
         case "FLASH": return "FLASH " + Self.flashNames[max(0, min(2, flashIdx))]
         case "VRES": return Self.vresNames[max(0, min(1, vresIdx))]
@@ -954,7 +999,7 @@ final class CameraModel: NSObject, ObservableObject {
         case "FLIP": return flipFront ? "FLIP ON" : "FLIP OFF"
         case "WB": return "WB " + (wbIdx == 0 ? "AUTO" : "\(Self.wbValues[wbIdx])K")
         case "LOOK": return looks.indices.contains(lookIdx) ? looks[lookIdx].name : "STD"
-        case "RATIO": let r = Self.ratios[ratioIdx]; return "\(r.0):\(r.1)"
+        case "RATIO": return Self.ratioNames[max(0, min(Self.ratioNames.count - 1, ratioIdx))]
         case "FILE": return Self.files[fileIdx]
         case "MP": return mpValues.indices.contains(mpIdx) ? "\(Self.mpOf(mpValues[mpIdx]))MP" : "--MP"
         case "GRID": return Self.grids.indices.contains(gridIdx) ? Self.grids[gridIdx] : "OFF"
@@ -1110,8 +1155,7 @@ final class CameraModel: NSObject, ObservableObject {
     func updateRenderRatio() {
         let r = Self.ratios[ratioIdx]
         let base = CGFloat(r.0) / CGFloat(r.1)
-        let r0 = videoMode ? 16.0 / 9.0 : base   // camera mode: viewfinder never rotates; the saved photo does
-        renderer.ratio = renderer.turn ? 1 / r0 : r0
+        renderer.ratio = renderer.turn ? 1 / base : base   // camera mode: viewfinder never rotates; the saved photo does
     }
 
     // MARK: capture
@@ -1129,9 +1173,12 @@ final class CameraModel: NSObject, ObservableObject {
         let job = ShotJob(look: looks.indices.contains(lookIdx) ? looks[lookIdx] : Look.standard,
                           ratio: Self.ratios[ratioIdx], heif: fileIdx == 0,
                           wm: WatermarkStyle(rawValue: wmStyle) ?? .off, keepOriginal: keepOriginal, number: shots + 1, fx: fxIdx,
-                          lens: isFrontLens ? nil : lensName, focal: Int(focalNow.rounded()))
+                          lens: isFrontLens || stereoMode ? nil : lensName, focal: Int(focalNow.rounded()),
+                          circle: isCircle ? circleBG : nil, stereo: stereoMode, angle: captureAngle,
+                          focus: shotFocus(), swap: stereoSwap)
         let dims: CMVideoDimensions? = mpValues.indices.contains(mpIdx) ? mpValues[mpIdx] : nil
         let angle = captureAngle
+        if job.stereo { sessionQ.async { self.captureStereo(job, flash: flashMode) }; return }
         sessionQ.asyncAfter(deadline: .now() + (screenFlashNeeded ? 0.35 : 0)) {
             let codec: AVVideoCodecType = job.heif ? .hevc : .jpeg
             let s = self.photoOut.availablePhotoCodecTypes.contains(codec)
@@ -1150,6 +1197,19 @@ final class CameraModel: NSObject, ObservableObject {
             guard self.session.isRunning, self.photoOut.connection(with: .video)?.isActive == true else { return }
             self.jobs[s.uniqueID] = job
             self.photoOut.capturePhoto(with: s, delegate: self)
+        }
+    }
+
+    /// The "+" as a point in the saved (upright) picture.
+    func shotFocus() -> CGPoint {
+        guard let p = afTarget else { return CGPoint(x: 0.5, y: 0.5) }
+        // viewfinder is landscape while the phone may be held upright (CAMERA mode): turn the point along with the photo
+        let shown = renderer.turn ? 1 : 0, want = (((Int(captureAngle.isFinite ? captureAngle.rounded() : 0) / 90) % 4) + 4) % 4
+        switch ((want - shown) % 4 + 4) % 4 {
+        case 1: return CGPoint(x: 1 - p.y, y: p.x)
+        case 2: return CGPoint(x: 1 - p.x, y: 1 - p.y)
+        case 3: return CGPoint(x: p.y, y: 1 - p.x)
+        default: return p
         }
     }
 
@@ -1179,9 +1239,13 @@ final class CameraModel: NSObject, ObservableObject {
         }
         img = job.look.apply(img)
         img = Self.crop(img, ratio: job.ratio)
-        img = Self.applyFX(img, level: job.fx).settingProperties(props)
+        img = Self.applyFX(img, level: job.fx)
+        if let c = job.circle { img = CircleMask.apply(img, background: c) }
+        img = img.settingProperties(props)
+        let clear = job.circle == 2 && job.wm == .off
         let cs = CGColorSpace(name: CGColorSpace.displayP3) ?? CGColorSpaceCreateDeviceRGB()
         func encode(_ i: CIImage) -> Data? {
+            clear ? ciContext.pngRepresentation(of: i, format: .RGBA8, colorSpace: cs, options: [:]) :
             job.heif ? ciContext.heifRepresentation(of: i, format: .RGBA8, colorSpace: cs, options: [:])
                      : ciContext.jpegRepresentation(of: i, colorSpace: cs, options: [:])
         }
@@ -1244,6 +1308,7 @@ final class CameraModel: NSObject, ObservableObject {
         store.set(wmStyle, forKey: "bcam.wm")
         for (k, v) in [("fx", fxIdx), ("flash", flashIdx), ("vres", vresIdx), ("fps", fpsIdx)] { store.set(v, forKey: "bcam." + k) }
         store.set(videoMode, forKey: "bcam.video")
+        store.set(stereoMode, forKey: "bcam.was3D")
         store.set(favOnly, forKey: "bcam.favOnly")
         store.set(keepOriginal, forKey: "bcam.keep")
     }
@@ -1266,6 +1331,9 @@ final class CameraModel: NSObject, ObservableObject {
         fxIdx = max(0, min(Self.fxNames.count - 1, g("fx", 0))); flashIdx = max(0, min(2, g("flash", 0)))
         vresIdx = max(0, min(1, g("vres", 0))); fpsIdx = max(0, min(2, g("fps", 1)))
         videoMode = store.bool(forKey: "bcam.video")
+        if store.bool(forKey: "bcam.was3D"), let m = store.array(forKey: "bcam.ratioMem") as? [Int], let r = m.first {   // the app opens in PHOTO, not 3D
+            ratioIdx = max(0, min(Self.ratios.count - 1, r))
+        }
         favOnly = store.bool(forKey: "bcam.favOnly")
         favLooks = Set(store.stringArray(forKey: "bcam.favLooks") ?? [])
         if !store.bool(forKey: "bcam.v6") { shIdx = 0; isoIdx = 0; wbIdx = 0; store.set(true, forKey: "bcam.v6") }
@@ -1345,11 +1413,17 @@ extension CameraModel: AVCapturePhotoCaptureDelegate {
     func photoOutput(_ output: AVCapturePhotoOutput, didFinishProcessingPhoto photo: AVCapturePhoto, error: Error?) {
         let id = photo.resolvedSettings.uniqueID
         let job = sessionQ.sync { () -> ShotJob? in
-            let j = jobs[id]
+            guard let j = jobs[id] else { return nil }
+            if j.stereo { if error == nil { stereoPart(photo, j) }; return nil }      // comes twice: once per lens
             jobs[id] = nil
             return j
         }
         guard error == nil, let data = photo.fileDataRepresentation(), let job = job else { return }
         processQ.async { self.process(data, job: job) }
+    }
+
+    func photoOutput(_ output: AVCapturePhotoOutput, didFinishCaptureFor resolvedSettings: AVCaptureResolvedPhotoSettings, error: Error?) {
+        let id = resolvedSettings.uniqueID
+        sessionQ.async { if let j = self.jobs[id], j.stereo { self.finishStereo(id, j) } }        // only one lens (or none) delivered
     }
 }

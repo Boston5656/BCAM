@@ -9,6 +9,8 @@ struct ShotRecord: Codable, Identifiable, Equatable {
     let date: Date
     let meta: String        // 1/500 • ISO200 • F1.8
     let look: String
+    var stereo: String? = nil       // folder with both eyes + depth (3D pictures)
+    var imported: Bool { stereo != nil && look == "ORIGINAL" }
 }
 
 /// Index of B•CAM shots, newest first. Stored in the app's Documents folder.
@@ -36,6 +38,7 @@ final class GalleryStore: ObservableObject {
     }
 
     func remove(_ id: String) {
+        for r in items where r.id == id { if let s = r.stereo { StereoStore.delete(s) } }
         items.removeAll { $0.id == id }
         persist()
     }
@@ -55,6 +58,7 @@ final class GalleryStore: ObservableObject {
         let found = PHAsset.fetchAssets(withLocalIdentifiers: ids, options: nil)
         var alive = Set<String>()
         found.enumerateObjects { a, _, _ in alive.insert(a.localIdentifier) }
+        for r in items where !alive.contains(r.id) { if let s = r.stereo { StereoStore.delete(s) } }
         if alive.count != ids.count { items.removeAll { !alive.contains($0.id) }; persist() }
     }
 }
@@ -112,11 +116,15 @@ struct AssetThumb: View {
 }
 
 enum ShareSheet {
-    static func present(_ items: [Any]) {
+    static var top: UIViewController? {
         guard let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first,
-              let root = scene.keyWindow?.rootViewController else { return }
-        var top = root
+              var top = scene.keyWindow?.rootViewController else { return nil }
         while let p = top.presentedViewController { top = p }
+        return top
+    }
+
+    static func present(_ items: [Any]) {
+        guard let top = Self.top else { return }
         let vc = UIActivityViewController(activityItems: items, applicationActivities: nil)
         vc.popoverPresentationController?.sourceView = top.view
         vc.popoverPresentationController?.sourceRect = CGRect(x: top.view.bounds.midX, y: top.view.bounds.midY, width: 1, height: 1)

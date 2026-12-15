@@ -62,6 +62,7 @@ extension CameraModel {
 
     /// Zoom factor kept inside the camera's range and the mounted lens.
     func clampZoom(_ z: CGFloat) -> CGFloat {
+        if stereoMode { return zoomBase }                 // 3D needs both lenses: always 24 mm
         var v = max(1, min(zoomBase * 40, z))
         if !isFrontLens, let L = mountedLens {
             v = max(L.a / 24 * zoomBase, min(L.b / 24 * zoomBase, v))

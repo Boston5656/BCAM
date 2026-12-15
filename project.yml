@@ -6,6 +6,10 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.0"
+    SWIFT_OBJC_BRIDGING_HEADER: BCAM/Stereo/BCAM-Bridging-Header.h
+    CLANG_ENABLE_OBJC_ARC: "YES"
+    GCC_OPTIMIZATION_LEVEL: "3"
+    GCC_WARN_INHIBIT_ALL_WARNINGS: "YES"
     CODE_SIGNING_ALLOWED: "NO"
     CODE_SIGNING_REQUIRED: "NO"
     CODE_SIGN_IDENTITY: ""
@@ -25,8 +29,8 @@ targets:
       path: BCAM/Info.plist
       properties:
         CFBundleDisplayName: "B•CAM"
-        CFBundleShortVersionString: "1.2.0"
-        CFBundleVersion: "43"
+        CFBundleShortVersionString: "1.3.0"
+        CFBundleVersion: "45"
         UILaunchScreen:
           UIColorName: LaunchBlack
         UISupportedInterfaceOrientations: [UIInterfaceOrientationLandscapeRight, UIInterfaceOrientationPortrait]
@@ -37,6 +41,7 @@ targets:
         UIStatusBarHidden: true
         UIViewControllerBasedStatusBarAppearance: false
         NSCameraUsageDescription: "B•CAM ใช้กล้องเพื่อถ่ายภาพ"
+        NSMotionUsageDescription: "B•CAM ใช้การเอียงเครื่องเพื่อดูภาพ 3D"
         NSMicrophoneUsageDescription: "B•CAM ใช้ไมค์ตอนถ่ายวิดีโอ"
         NSPhotoLibraryAddUsageDescription: "B•CAM บันทึกรูปลงคลังภาพ"
         NSPhotoLibraryUsageDescription: "B•CAM แสดงรูปที่ถ่ายจากแอพใน Gallery และแชร์/ลบได้"
