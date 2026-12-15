@@ -374,19 +374,20 @@ final class CameraModel: NSObject, ObservableObject {
             let a: CGFloat = 0   // landscape-right UI: both cameras need 0° (front at 180° showed upside down)
             if c.isVideoRotationAngleSupported(a) { c.videoRotationAngle = a; connAngle = a }
         }
-        session.commitConfiguration()
-        device = dev
+        // Everything that changes the capture pipeline goes in this ONE configuration block — each change made after
+        // commit (photo size, quality, mirroring) used to rebuild the pipeline again, so a lens switch took seconds.
+        let fmt = dev.activeFormat
+        let dims = Self.uniqueByMP(fmt.supportedMaxPhotoDimensions)
+        if let biggest = dims.last, photoOut.connection(with: .video) != nil,
+           photoOut.maxPhotoDimensions.width != biggest.width || photoOut.maxPhotoDimensions.height != biggest.height {
+            photoOut.maxPhotoDimensions = biggest
+        }
+        if photoOut.maxPhotoQualityPrioritization != .quality { photoOut.maxPhotoQualityPrioritization = .quality }
         applyMirroringLocked(front: front, flip: flipFront)
         applyExposureLocked(dev)        // same exposure + colour on the new lens before its first frame
         applyWBLocked(dev)
-
-        // Only now (after commit) is activeFormat the one chosen by the .photo preset.
-        let fmt = dev.activeFormat
-        let dims = Self.uniqueByMP(fmt.supportedMaxPhotoDimensions)
-        if let biggest = dims.last, photoOut.connection(with: .video) != nil {
-            photoOut.maxPhotoDimensions = biggest
-        }
-        photoOut.maxPhotoQualityPrioritization = .quality
+        session.commitConfiguration()
+        device = dev
 
         let d = CMVideoFormatDescriptionGetDimensions(fmt.formatDescription)
         frameAspect = CGFloat(max(d.width, d.height)) / CGFloat(max(1, min(d.width, d.height)))
@@ -469,9 +470,9 @@ final class CameraModel: NSObject, ObservableObject {
             let vb = CMVideoFormatDescriptionGetDimensions(b.formatDescription).width
             return abs(Int(va) - 1920) > abs(Int(vb) - 1920)
         }
-        let current = dev.activeFormat.supportedMaxPhotoDimensions.map(px).max() ?? 0
-        guard let f = best, (f.supportedMaxPhotoDimensions.map(px).max() ?? 0) > current,
-              (try? dev.lockForConfiguration()) != nil else { return }
+        guard let f = best else { return }
+        if dev.activeFormat == f { return }
+        guard (try? dev.lockForConfiguration()) != nil else { return }
         dev.activeFormat = f
         dev.unlockForConfiguration()
     }

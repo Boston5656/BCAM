@@ -103,7 +103,7 @@ struct PhoneScreen: View {
                     PhoneZoomScreen(cam: cam).clipped()
                 }
                 .frame(width: rw, height: scrH)
-                keyCluster(width: rw, height: keysH * 1.35).zIndex(2)
+                keyCluster(width: rw, height: keysH * 1.9).zIndex(2)
                 Spacer(minLength: 0)
                 LEDBar(hist: cam.hist, name: cam.ledName, info: cam.galleryInfo, short: true).frame(width: rw, height: barH)
                     .allowsHitTesting(false)
@@ -136,24 +136,24 @@ struct PhoneScreen: View {
         .frame(width: w, height: h)
     }
 
-    /// Landscape: GALLERY · big SHOOTING in the middle · SETTING, with the focus key up between SHOOTING and SETTING
-    /// (a small triangle). Every key is placed by position so what you see is exactly where you press.
+    /// Landscape (the user's layout): big SHOOTING on the left with the focus key on its right,
+    /// GALLERY and SETTING underneath in the free space. Every key placed by position.
     private func keyCluster(width w: CGFloat, height H: CGFloat) -> some View {
-        let k = min(H * 0.66, w * 0.2), af = k * 0.52
-        let shootW = w * 0.44, shootH = shootW / 3.1
-        let rowY = H - k / 2
-        let shootR = w / 2 + shootW / 2, setL = w - k
-        let afX = (shootR + setL) / 2, afY = rowY - k * 0.62
+        let shootH = min(H * 0.44, w * 0.72 / 3.2), shootW = shootH * 3.2
+        let af = shootH * 0.82
+        let k = min(H * 0.42, w * 0.19)
+        let row1 = shootH / 2, row2 = H - k / 2
+        let afX = shootW + (w - shootW) / 2
         let dbg = Self.touchDebug ? Color.red : Color.clear
         return ZStack(alignment: .topLeading) {
-            galleryKey.frame(width: k, height: k).contentShape(Rectangle())
-                .overlay(Rectangle().stroke(dbg, lineWidth: 1).allowsHitTesting(false)).position(x: k / 2, y: rowY)
-            shootKey(aspect: 3.1).frame(width: shootW, height: shootH).contentShape(Rectangle())
-                .overlay(Rectangle().stroke(dbg, lineWidth: 1).allowsHitTesting(false)).position(x: w / 2, y: rowY)
+            shootKey(aspect: 3.2).frame(width: shootW, height: shootH).contentShape(Rectangle())
+                .overlay(Rectangle().stroke(dbg, lineWidth: 1).allowsHitTesting(false)).position(x: shootW / 2, y: row1)
             focusKey.frame(width: af, height: af).contentShape(Rectangle())
-                .overlay(Rectangle().stroke(dbg, lineWidth: 1).allowsHitTesting(false)).position(x: afX, y: afY)
+                .overlay(Rectangle().stroke(dbg, lineWidth: 1).allowsHitTesting(false)).position(x: afX, y: row1)
+            galleryKey.frame(width: k, height: k).contentShape(Rectangle())
+                .overlay(Rectangle().stroke(dbg, lineWidth: 1).allowsHitTesting(false)).position(x: shootW * 0.27, y: row2)
             settingKey.frame(width: k, height: k).contentShape(Rectangle())
-                .overlay(Rectangle().stroke(dbg, lineWidth: 1).allowsHitTesting(false)).position(x: w - k / 2, y: rowY)
+                .overlay(Rectangle().stroke(dbg, lineWidth: 1).allowsHitTesting(false)).position(x: shootW * 0.73, y: row2)
         }
         .frame(width: w, height: H)
         .overlay(Rectangle().stroke(dbg.opacity(0.5), style: StrokeStyle(lineWidth: 1, dash: [4, 4])).allowsHitTesting(false))
