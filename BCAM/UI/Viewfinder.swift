@@ -31,6 +31,10 @@ struct Viewfinder: View {
                 Group {
                     GridOverlay(kind: CameraModel.grids[cam.gridIdx])
                     AFOverlay(target: cam.afTarget, stamp: cam.afStamp)
+                    FocusMark(color: cam.afLocked ? Theme.accent : Theme.lit)
+                        .frame(width: 30, height: 30)
+                        .position(x: fit.width * (cam.afTarget?.x ?? 0.5), y: fit.height * (cam.afTarget?.y ?? 0.5))
+                        .animation(.easeOut(duration: 0.15), value: cam.afTarget)
                 }
                 .frame(width: fit.width, height: fit.height)
                 .offset(x: fit.minX, y: fit.minY)
@@ -92,6 +96,24 @@ struct Viewfinder: View {
             .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(Color.black, lineWidth: 2))
             .shadow(color: .white.opacity(0.35), radius: 0, x: 0, y: 1)
         }
+    }
+}
+
+/// Focus point: a dot-matrix "+" (7×7 dots). Sits where the camera focuses; red while focus is locked.
+struct FocusMark: View {
+    var color: Color
+    var body: some View {
+        Canvas { ctx, size in
+            let n = 7, pitch = min(size.width, size.height) / CGFloat(n), d = pitch * 0.76
+            var p = Path()
+            for i in 0..<n {
+                for (x, y) in [(i, n / 2), (n / 2, i)] {
+                    p.addEllipse(in: CGRect(x: (CGFloat(x) + 0.5) * pitch - d / 2, y: (CGFloat(y) + 0.5) * pitch - d / 2, width: d, height: d))
+                }
+            }
+            ctx.fill(p, with: .color(color))
+        }
+        .shadow(color: .black.opacity(0.6), radius: 1.5)
     }
 }
 

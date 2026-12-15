@@ -919,6 +919,7 @@ final class CameraModel: NSObject, ObservableObject {
             target = lenses.firstIndex { $0.device.position == .front }
         }
         guard let t = target, t != lensIdx else { return }
+        afTarget = nil
         selectLens(t)
         Haptics.tap()
     }
@@ -1088,6 +1089,7 @@ final class CameraModel: NSObject, ObservableObject {
     }
 
     @objc func subjectChanged() {
+        DispatchQueue.main.async { if !self.afLocked { self.afTarget = nil } }      // focus goes back to the middle, so does the "+"
         sessionQ.async { [weak self] in
             guard let d = self?.device, (try? d.lockForConfiguration()) != nil else { return }
             defer { d.unlockForConfiguration() }
