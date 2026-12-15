@@ -63,7 +63,7 @@ struct CameraScreen: View {
                 .frame(width: topH * 0.92, height: topH * 0.92)
                 Group {
                     if cam.isRecording {
-                        TimelineView(.periodic(from: .now, by: 0.1)) { _ in
+                        TimelineView(.animation(minimumInterval: 1.0 / 30)) { _ in
                             DotPanel(segments: [DotSegment(text: Meter.shared.dbText, accent: true)])
                         }
                     } else {

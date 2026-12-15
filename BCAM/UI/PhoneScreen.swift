@@ -26,6 +26,9 @@ extension DotPix {
 /// PHONE mode: the same dot-matrix camera, laid out for one hand without the grip. Portrait or landscape.
 struct PhoneScreen: View {
     @ObservedObject var cam: CameraModel
+    /// TEMPORARY: red dot where the finger lands + red boxes round the landscape keys (to find the SETTING press offset).
+    static let touchDebug = true
+    @State private var touch: CGPoint?
 
     var body: some View {
         GeometryReader { geo in
@@ -33,8 +36,20 @@ struct PhoneScreen: View {
             ZStack {
                 BodyBackground()
                 if H > W { portrait(W, H) } else { landscape(W, H) }
+                if Self.touchDebug, let t = touch {
+                    ZStack {
+                        Circle().fill(Color.red.opacity(0.85)).frame(width: 20, height: 20)
+                        Text("\(Int(t.x)),\(Int(t.y))").font(.system(size: 10, weight: .bold, design: .monospaced))
+                            .foregroundStyle(.red).offset(y: -20)
+                    }
+                    .position(t)
+                    .allowsHitTesting(false)
+                }
             }
             .frame(width: W, height: H)
+            .coordinateSpace(name: "phone")
+            .simultaneousGesture(DragGesture(minimumDistance: 0, coordinateSpace: .named("phone"))
+                .onChanged { v in if Self.touchDebug { touch = v.location } })
             .onAppear { cam.phonePortrait = H > W }
             .onChange(of: H > W) { _, v in cam.phonePortrait = v }
         }
@@ -128,13 +143,19 @@ struct PhoneScreen: View {
         let rowY = H - k / 2
         let shootR = w / 2 + shootW / 2, setL = w - k
         let afX = (shootR + setL) / 2, afY = rowY - k * 0.62
+        let dbg = Self.touchDebug ? Color.red : Color.clear
         return ZStack(alignment: .topLeading) {
-            galleryKey.frame(width: k, height: k).contentShape(Rectangle()).position(x: k / 2, y: rowY)
-            shootKey(aspect: 3.1).frame(width: shootW, height: shootH).contentShape(Rectangle()).position(x: w / 2, y: rowY)
-            focusKey.frame(width: af, height: af).contentShape(Rectangle()).position(x: afX, y: afY)
-            settingKey.frame(width: k, height: k).contentShape(Rectangle()).position(x: w - k / 2, y: rowY)
+            galleryKey.frame(width: k, height: k).contentShape(Rectangle())
+                .overlay(Rectangle().stroke(dbg, lineWidth: 1).allowsHitTesting(false)).position(x: k / 2, y: rowY)
+            shootKey(aspect: 3.1).frame(width: shootW, height: shootH).contentShape(Rectangle())
+                .overlay(Rectangle().stroke(dbg, lineWidth: 1).allowsHitTesting(false)).position(x: w / 2, y: rowY)
+            focusKey.frame(width: af, height: af).contentShape(Rectangle())
+                .overlay(Rectangle().stroke(dbg, lineWidth: 1).allowsHitTesting(false)).position(x: afX, y: afY)
+            settingKey.frame(width: k, height: k).contentShape(Rectangle())
+                .overlay(Rectangle().stroke(dbg, lineWidth: 1).allowsHitTesting(false)).position(x: w - k / 2, y: rowY)
         }
         .frame(width: w, height: H)
+        .overlay(Rectangle().stroke(dbg.opacity(0.5), style: StrokeStyle(lineWidth: 1, dash: [4, 4])).allowsHitTesting(false))
     }
 
     private var settingKey: some View {
@@ -144,7 +165,7 @@ struct PhoneScreen: View {
     }
 
     private var galleryKey: some View {
-        ScreenKey(cols: 19, rows: 19, live: cam.countdownEnd != nil, fps: 20,
+        ScreenKey(cols: 19, rows: 19, live: cam.countdownEnd != nil, fps: 60,
                   action: { if cam.countdownEnd == nil { if cam.galleryOpen { cam.galleryOpen = false } else { cam.openGallery() } } }) { px, d in
             if let end = cam.countdownEnd, end > d {
                 let left = end.timeIntervalSince(d)
@@ -171,7 +192,7 @@ struct PhoneScreen: View {
     private func shootKey(aspect: CGFloat) -> some View {
         // fewer columns on a taller key → bigger letters
         let C = aspect < 3.6 ? 52 : 60, R = aspect < 3.6 ? 14 : 11
-        return ScreenKey(wide: true, aspect: aspect, shape: .capsule, cols: C, rows: R, live: true, fps: 30,
+        return ScreenKey(wide: true, aspect: aspect, shape: .capsule, cols: C, rows: R, live: true, fps: 120,
                   action: { cam.phoneShoot() }) { px, d in
             let y = (R - 7) / 2
             if cam.countdownEnd != nil {
@@ -233,7 +254,7 @@ struct PhoneInfo: View {
                 Capsule().fill(Color(white: 0.012))
                     .overlay(Capsule().strokeBorder(Color.black.opacity(0.7), lineWidth: 1))
                     .shadow(color: .white.opacity(0.5), radius: 0, x: 0, y: 1.5)
-                TimelineView(.periodic(from: .now, by: 1.0 / 20)) { tl in
+                TimelineView(.animation(minimumInterval: 1.0 / 60)) { tl in
                     Canvas { ctx, size in draw(ctx, size, tl.date) }
                 }
                 .frame(height: ch)
@@ -327,6 +348,7 @@ struct PhoneZoom: View {
     @State private var moved = false
     @State private var onPage = false
     @State private var car = LensCarousel()
+    @State private var ease = Ease(rate: 20)
     private let rows = 30
     private let span = 1.2   // stops visible to each side
     private let tagW = 26
@@ -339,7 +361,7 @@ struct PhoneZoom: View {
                 Capsule().fill(Color(white: 0.012))
                     .overlay(Capsule().strokeBorder(Color.black.opacity(0.7), lineWidth: 1))
                     .shadow(color: .white.opacity(0.5), radius: 0, x: 0, y: 1.5)
-                TimelineView(.animation(minimumInterval: 1.0 / 30)) { tl in
+                TimelineView(.animation) { tl in
                     Canvas { ctx, size in draw(ctx, size, tl.date) }
                 }
                 .padding(.vertical, g.size.height * 0.06)
@@ -402,7 +424,8 @@ struct PhoneZoom: View {
     }
 
     private func fx(_ f: CGFloat, _ cols: Int) -> CGFloat {
-        CGFloat(cols) / 2 + (log2(f) - log2(max(1, cam.focalNow))) / span * CGFloat(cols) / 2
+        let shown = CGFloat(ease.last ?? Double(cam.focalNow))
+        return CGFloat(cols) / 2 + (log2(f) - log2(max(1, shown))) / span * CGFloat(cols) / 2
     }
 
     private func draw(_ ctx: GraphicsContext, _ size: CGSize, _ now: Date) {
@@ -429,6 +452,7 @@ struct PhoneZoom: View {
             px.draw(ctx, size, shape: .capsule, pad: 0); return
         }
         let L = cam.mountedLens, prime = L?.prime ?? false
+        let shownF = CGFloat(ease.value(Double(cam.focalNow)))     // the ruler glides to the new focal, one dot at a time
         let lo = L?.a ?? 13, hi = L?.b ?? 200
         // ticks every 1/8 stop; bright only inside the mounted lens
         var k = 0
@@ -449,7 +473,7 @@ struct PhoneZoom: View {
         for f in stops().sorted() {
             let s = String(Int(f)), w = DotPix.w7(s) * sc, x0 = Int(fx(f, cols).rounded()) - w / 2
             guard x0 > tagEnd + 3, x0 + w < cols - tagX else { continue }
-            let act = abs(log(cam.focalNow / f)) < 0.02
+            let act = abs(log(shownF / f)) < 0.02
             if x0 < lastR + 8 && !act { continue }
             lastR = x0 + w
             if sc == 2 { px.text7x2(s, x0, yl, act ? RED : (prime ? Color(white: 0.4) : W)) } else { px.text7(s, x0, yl, act ? RED : (prime ? Color(white: 0.4) : W)) }

@@ -25,12 +25,13 @@ targets:
       path: BCAM/Info.plist
       properties:
         CFBundleDisplayName: "B•CAM"
-        CFBundleShortVersionString: "0.9.7"
-        CFBundleVersion: "35"
+        CFBundleShortVersionString: "0.9.8"
+        CFBundleVersion: "36"
         UILaunchScreen:
           UIColorName: LaunchBlack
         UISupportedInterfaceOrientations: [UIInterfaceOrientationLandscapeRight, UIInterfaceOrientationPortrait]
         UIRequiresFullScreen: true
+        CADisableMinimumFrameDurationOnPhone: true
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false
         UIStatusBarHidden: true

@@ -76,7 +76,7 @@ struct LEDBar: View {
                 Capsule().fill(Color(white: 0.012))
                     .overlay(Capsule().strokeBorder(Color.black.opacity(0.7), lineWidth: 1))
                     .shadow(color: .white.opacity(0.7), radius: 0, x: 0, y: 1.5)
-                TimelineView(.periodic(from: .now, by: 1.0 / 20)) { tl in
+                TimelineView(.animation(minimumInterval: 1.0 / 60)) { tl in
                     Canvas { ctx, size in draw(ctx, size, tl.date) }
                 }
                 .padding(.vertical, g.size.height * 0.12)
@@ -131,6 +131,7 @@ struct LEDBar: View {
 
         let h0 = d2 + 3, hw = max(8, cols - 2 - h0)
         let top = 2, bot = rows - 3, hh = bot - top + 1
+        let hist = LiveData.shared.hist
         if !hist.isEmpty {
             for i in 0..<hw {
                 let src = min(hist.count - 1, Int(Double(i) / Double(hw) * Double(hist.count)))

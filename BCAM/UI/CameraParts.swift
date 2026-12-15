@@ -32,7 +32,7 @@ struct GlitchPanel: View {
     var accent: () -> Bool = { false }
     var text: () -> String
     var body: some View {
-        TimelineView(.periodic(from: .now, by: 1.0 / 24)) { tl in
+        TimelineView(.animation(minimumInterval: 1.0 / 60)) { tl in
             DotPanel(segments: [DotSegment(text: Glitch.shared.render(key, text(), tl.date), accent: accent())])
         }
     }
@@ -70,7 +70,7 @@ struct InfoPanel: View {
                     .fill(Color(white: 0.012))
                     .overlay(RoundedRectangle(cornerRadius: g.size.height * 0.2, style: .continuous).strokeBorder(Color.black.opacity(0.7), lineWidth: 1))
                     .shadow(color: .white.opacity(0.5), radius: 0, x: 0, y: 1.5)
-                TimelineView(.periodic(from: .now, by: 1.0 / 20)) { tl in
+                TimelineView(.animation) { tl in
                     Canvas { ctx, size in draw(ctx, size, tl.date) }
                 }
                 .padding(.vertical, g.size.height * 0.09)
@@ -206,7 +206,7 @@ struct ScrollStrip: View {
                 Capsule().fill(Color(white: 0.012))
                     .overlay(Capsule().strokeBorder(Color.black.opacity(0.7), lineWidth: 1))
                     .shadow(color: .white.opacity(0.5), radius: 0, x: 0, y: 1.5)
-                TimelineView(.animation(minimumInterval: 1.0 / 60)) { tl in
+                TimelineView(.animation) { tl in
                     Canvas { ctx, size in draw(ctx, size) }
                 }
                 .padding(.vertical, g.size.width * 0.32)

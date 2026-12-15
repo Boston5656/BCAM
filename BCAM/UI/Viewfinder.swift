@@ -109,7 +109,7 @@ struct Viewfinder: View {
             VStack(spacing: 0) {
                 Text(String(format: "%04d", cam.shots)).padding(.top, pad)
                 Spacer()
-                EVScale(value: meter).frame(width: size.width * 0.32, height: fs * 2.2).padding(.bottom, pad)
+                TimelineView(.animation(minimumInterval: 1.0 / 30)) { _ in EVScale(value: cam.isoIdx > 0 && cam.shIdx > 0 ? cam.meterOffset : ev) }.frame(width: size.width * 0.32, height: fs * 2.2).padding(.bottom, pad)
             }
         }
         .font(font)
@@ -230,7 +230,7 @@ struct AFOverlay: View {
     var target: CGPoint?
     var stamp: Date
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: Date().timeIntervalSince(stamp) > 1.6)) { tl in
+        TimelineView(.animation(minimumInterval: 1.0 / 60, paused: Date().timeIntervalSince(stamp) > 1.6)) { tl in
             Canvas { ctx, s in
                 guard let t = target else { return }
                 let e = tl.date.timeIntervalSince(stamp)

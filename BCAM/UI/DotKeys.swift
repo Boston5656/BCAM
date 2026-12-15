@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import CoreMotion
 
 // MARK: - sensors shared by the donut dial (not @Published: the dial reads them every frame)
@@ -79,29 +80,60 @@ struct DotPix {
         let p = min(size.width / (CGFloat(cols) + pad * 2), size.height / (CGFloat(rows) + pad * 2))
         guard p > 0.3 else { return }
         let ox = (size.width - p * CGFloat(cols)) / 2, oy = (size.height - p * CGFloat(rows)) / 2
-        let R = Double(rows) / 2
-        var dim = Path()
+        // the unlit grid never changes → drawn once per size and reused; each frame only draws the lit dots
+        if let grid = DotGridCache.image(cols: cols, rows: rows, shape: shape, size: size, p: p, ox: ox, oy: oy) {
+            ctx.draw(grid, in: CGRect(origin: .zero, size: size))
+        }
         var groups = [Color: Path]()
-        for y in 0..<rows {
-            for x in 0..<cols {
-                let fx = Double(x) + 0.5, fy = Double(y) + 0.5
-                switch shape {
-                case .circle:
-                    let dx = fx - Double(cols) / 2, dy = fy - Double(rows) / 2
-                    if dx * dx + dy * dy > pow(Double(cols) / 2 - 0.25, 2) { continue }
-                case .capsule:
-                    let xc = min(max(fx, R), Double(cols) - R)
-                    if hypot(fx - xc, fy - R) > R - 0.1 { continue }
-                case .rect: break
+        let r = p * 0.38
+        for (i, c) in lit {
+            let x = i % cols, y = i / cols
+            guard DotGridCache.inside(x, y, cols, rows, shape) else { continue }
+            let fx = CGFloat(x) + 0.5, fy = CGFloat(y) + 0.5
+            groups[c, default: Path()].addEllipse(in: CGRect(x: ox + fx * p - r, y: oy + fy * p - r, width: 2 * r, height: 2 * r))
+        }
+        for (c, path) in groups { ctx.fill(path, with: .color(c)) }
+    }
+}
+
+enum DotGridCache {
+    private static var cache: [String: Image] = [:]
+    private static let lock = NSLock()
+
+    static func inside(_ x: Int, _ y: Int, _ cols: Int, _ rows: Int, _ shape: DotShape) -> Bool {
+        let fx = Double(x) + 0.5, fy = Double(y) + 0.5
+        switch shape {
+        case .circle:
+            let dx = fx - Double(cols) / 2, dy = fy - Double(rows) / 2
+            return dx * dx + dy * dy <= pow(Double(cols) / 2 - 0.25, 2)
+        case .capsule:
+            let R = Double(rows) / 2, xc = min(max(fx, R), Double(cols) - R)
+            return hypot(fx - xc, fy - R) <= R - 0.1
+        case .rect: return true
+        }
+    }
+
+    static func image(cols: Int, rows: Int, shape: DotShape, size: CGSize, p: CGFloat, ox: CGFloat, oy: CGFloat) -> Image? {
+        guard size.width >= 1, size.height >= 1 else { return nil }
+        let key = "\(cols)x\(rows)|\(shape)|\(Int(size.width * 4))x\(Int(size.height * 4))|\(Int(p * 1000))"
+        lock.lock(); defer { lock.unlock() }
+        if let img = cache[key] { return img }
+        if cache.count > 80 { cache.removeAll() }
+        let fmt = UIGraphicsImageRendererFormat.preferred()
+        fmt.opaque = false
+        let ui = UIGraphicsImageRenderer(size: size, format: fmt).image { g in
+            let cg = g.cgContext
+            cg.setFillColor(UIColor(Theme.dimDot).cgColor)
+            let r = p * 0.21
+            for y in 0..<rows {
+                for x in 0..<cols where inside(x, y, cols, rows, shape) {
+                    cg.fillEllipse(in: CGRect(x: ox + (CGFloat(x) + 0.5) * p - r, y: oy + (CGFloat(y) + 0.5) * p - r, width: 2 * r, height: 2 * r))
                 }
-                let c = lit[y * cols + x]
-                let r = p * (c == nil ? 0.21 : 0.38)
-                let rect = CGRect(x: ox + CGFloat(fx) * p - r, y: oy + CGFloat(fy) * p - r, width: 2 * r, height: 2 * r)
-                if let c { groups[c, default: Path()].addEllipse(in: rect) } else { dim.addEllipse(in: rect) }
             }
         }
-        ctx.fill(dim, with: .color(Theme.dimDot))
-        for (c, path) in groups { ctx.fill(path, with: .color(c)) }
+        let img = Image(uiImage: ui)
+        cache[key] = img
+        return img
     }
 }
 
@@ -205,7 +237,7 @@ struct Dial: View {
                     .fill(Color(white: 0.015))
                     .overlay(Circle().strokeBorder(Color.black, lineWidth: 1.2))
                     .padding(s * 0.045)
-                TimelineView(.animation(minimumInterval: 1.0 / 30)) { tl in
+                TimelineView(.animation) { tl in
                     Canvas { ctx, size in draw(ctx, size, tl.date) }
                 }
                 .padding(s * 0.045)

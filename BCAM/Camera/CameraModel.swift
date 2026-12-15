@@ -74,7 +74,9 @@ final class CameraModel: NSObject, ObservableObject {
     @Published var shots = 0
     @Published var menuOpen = false
     @Published var showPlayback = false
-    @Published var hist: [Float] = Array(repeating: 0, count: 64)
+    /// Fast-changing readouts live outside @Published so they don't rebuild the whole screen 10× a second;
+    /// the panels that show them redraw on their own timeline.
+    var hist: [Float] { get { LiveData.shared.hist } set { LiveData.shared.hist = newValue } }
     @Published var lastPhoto: UIImage?
     @Published var captureAngle: CGFloat = 0 { didSet { updateRenderRatio() } }
     @Published var looks: [Look] = [Look.standard]
@@ -82,10 +84,10 @@ final class CameraModel: NSObject, ObservableObject {
     @Published var shValues: [Double] = []
     @Published var mpValues: [CMVideoDimensions] = []
     @Published var lenses: [LensOption] = []
-    @Published var liveISO: Float = 0
-    @Published var liveShutter: Double = 0
+    var liveISO: Float { get { LiveData.shared.iso } set { LiveData.shared.iso = newValue } }
+    var liveShutter: Double { get { LiveData.shared.shutter } set { LiveData.shared.shutter = newValue } }
     @Published var aperture: Float = 0
-    @Published var meterOffset: Float = 0
+    var meterOffset: Float { get { LiveData.shared.meter } set { LiveData.shared.meter = newValue } }
     @Published var flashTick = 0
     @Published var afTarget: CGPoint?     // normalised in the visible picture
     @Published var afStamp = Date.distantPast

@@ -1,4 +1,5 @@
 import SwiftUI
+import QuartzCore
 
 // Lens case drawing: flat side view in dots (front element to the LEFT, mount to the right), cards, the case list,
 // and the two landscape PHONE screens (LENS | ZOOM).
@@ -124,11 +125,13 @@ final class LensCarousel {
     var drag: Double = 0          // in dots
     var dragging = false
     var until = Date.distantPast  // page shown until (screens that flip back to their status page)
+    private var t = CACurrentMediaTime()
 
     /// Ease toward the mounted lens; returns the offset of card k in dots.
     func step(_ items: [String?], mounted: String?, width: Int) {
         let i = Double(items.firstIndex(where: { $0 == mounted }) ?? 0)
-        if !dragging { pos += (i - pos) * 0.22; if abs(i - pos) < 0.002 { pos = i } }
+        let now = CACurrentMediaTime(), dt = min(0.1, max(0, now - t)); t = now
+        if !dragging { pos += (i - pos) * (1 - exp(-dt * 14)); if abs(i - pos) < 0.002 { pos = i } }   // time-based ease, same feel at 60 / 120 Hz
     }
     func off(_ k: Int, _ width: Int) -> Int { Int(((Double(k) - pos) * Double(width) + drag).rounded()) }
 
@@ -222,7 +225,7 @@ struct PhoneLensScreen: View {
                 RoundedRectangle(cornerRadius: g.size.height * 0.2, style: .continuous).fill(Color(white: 0.012))
                     .overlay(RoundedRectangle(cornerRadius: g.size.height * 0.2, style: .continuous).strokeBorder(Color.black.opacity(0.7), lineWidth: 1))
                     .shadow(color: .white.opacity(0.5), radius: 0, x: 0, y: 1.5)
-                TimelineView(.animation(minimumInterval: 1.0 / 30)) { _ in
+                TimelineView(.animation) { _ in
                     Canvas { ctx, size in draw(ctx, size) }
                 }
             }
@@ -262,6 +265,7 @@ struct PhoneZoomScreen: View {
     @ObservedObject var cam: CameraModel
     @State private var startX: CGFloat?
     @State private var startZoom: CGFloat = 1
+    @State private var ease = Ease(rate: 20)
     private let cols = 76, rows = 44
     private let span = 1.2
 
@@ -272,7 +276,9 @@ struct PhoneZoomScreen: View {
                 RoundedRectangle(cornerRadius: g.size.height * 0.2, style: .continuous).fill(Color(white: 0.012))
                     .overlay(RoundedRectangle(cornerRadius: g.size.height * 0.2, style: .continuous).strokeBorder(Color.black.opacity(0.7), lineWidth: 1))
                     .shadow(color: .white.opacity(0.5), radius: 0, x: 0, y: 1.5)
-                Canvas { ctx, size in draw(ctx, size) }
+                TimelineView(.animation) { _ in
+                    Canvas { ctx, size in draw(ctx, size) }
+                }
             }
             .contentShape(Rectangle())
             .gesture(DragGesture(minimumDistance: 2)
@@ -293,7 +299,10 @@ struct PhoneZoomScreen: View {
         }
     }
 
-    private func fx(_ f: CGFloat) -> CGFloat { CGFloat(cols) / 2 + (log2(f) - log2(max(1, cam.focalNow))) / span * CGFloat(cols) / 2 }
+    private func fx(_ f: CGFloat) -> CGFloat {
+        let shown = CGFloat(ease.last ?? Double(cam.focalNow))
+        return CGFloat(cols) / 2 + (log2(f) - log2(max(1, shown))) / span * CGFloat(cols) / 2
+    }
 
     private func draw(_ ctx: GraphicsContext, _ size: CGSize) {
         var px = DotPix(cols, rows)
@@ -303,9 +312,10 @@ struct PhoneZoomScreen: View {
             px.center7("FRONT", 18, W); px.draw(ctx, size, shape: .rect, pad: 1); return
         }
         let L = cam.mountedLens, prime = L?.prime ?? false
+        let shownF = ease.value(Double(cam.focalNow))           // ruler + number glide to the new focal
         let tg = prime ? "PRIME" : (L?.name ?? "FREE")
         px.text3x(tg, cols - 3 - Font3.w(tg), 2, Color(white: 0.4))
-        let fs = String(Int(cam.focalNow.rounded())), wb = fs.count * 12 - 2 + 4 + Font3.w("MM"), x0 = (cols - wb) / 2
+        let fs = String(Int(shownF.rounded())), wb = fs.count * 12 - 2 + 4 + Font3.w("MM"), x0 = (cols - wb) / 2
         px.text7x2(fs, x0, 10, W)
         px.text3x("MM", x0 + fs.count * 12 + 2, 19, MID)
         let m = cam.mpNow, mt = "\(m)MP"
