@@ -56,6 +56,7 @@ final class CameraModel: NSObject, ObservableObject {
     @Published var fileIdx = 0
     @Published var mpIdx = 0
     var zoomingUntil = Date.distantPast
+    var virtualMaxMP = 0
     var virtual48 = false           // smooth-zoom (virtual) camera already offers 48MP → no need to hop lenses
     var mpWant = 24                 // wanted MP (12/24/48); 48 needs the physical lens
     @Published var galleryZoom: CGFloat = 1
@@ -392,7 +393,10 @@ final class CameraModel: NSObject, ObservableObject {
             self.mpValues = dims
             if self.isoIdx > isos.count { self.isoIdx = 0 }
             if self.shIdx > shs.count { self.shIdx = 0 }
-            if dev.isVirtualDevice && dev.position == .back { self.virtual48 = dims.contains { Self.mpOf($0) >= 40 } }
+            if dev.isVirtualDevice && dev.position == .back {
+                self.virtual48 = dims.contains { Self.mpOf($0) >= 40 }
+                self.virtualMaxMP = dims.map { Self.mpOf($0) }.max() ?? 0
+            }
             let want = self.mpWant
             self.mpIdx = dims.lastIndex(where: { Self.mpOf($0) <= want + 1 }) ?? 0
             self.aperture = ap
@@ -433,15 +437,17 @@ final class CameraModel: NSObject, ObservableObject {
     /// the biggest still (48MP) while keeping a light 4:3 preview stream.
     func pickHighResPhotoFormat(_ dev: AVCaptureDevice) {
         func px(_ d: CMVideoDimensions) -> Int { Int(d.width) * Int(d.height) }
-        let candidates = dev.formats.filter { f in
+        // any format may carry the 48MP still (not only 4:3 video ones); prefer 4:3, then a light preview
+        func four3(_ f: AVCaptureDevice.Format) -> Bool {
             let v = CMVideoFormatDescriptionGetDimensions(f.formatDescription)
-            let ratio = Double(v.width) / Double(max(1, v.height))
-            return abs(ratio - 4.0 / 3.0) < 0.02 && !f.supportedMaxPhotoDimensions.isEmpty
+            return abs(Double(v.width) / Double(max(1, v.height)) - 4.0 / 3.0) < 0.02
         }
+        let candidates = dev.formats.filter { !$0.supportedMaxPhotoDimensions.isEmpty }
         let best = candidates.max { a, b in
             let pa = a.supportedMaxPhotoDimensions.map(px).max() ?? 0
             let pb = b.supportedMaxPhotoDimensions.map(px).max() ?? 0
             if pa != pb { return pa < pb }
+            if four3(a) != four3(b) { return !four3(a) }
             // same still size: prefer the preview stream closest to 1920 wide (cheaper to filter live)
             let va = CMVideoFormatDescriptionGetDimensions(a.formatDescription).width
             let vb = CMVideoFormatDescriptionGetDimensions(b.formatDescription).width
@@ -525,8 +531,10 @@ final class CameraModel: NSObject, ObservableObject {
         case "RESET": resetAll()
         case "NAME": askText("NAME")
         case "ABOUT":
-            toast = "B•CAM " + ((Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "") + " · ボストン"
-            DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { self.toast = "" }
+            let v = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? ""
+            let route = device?.isVirtualDevice == true ? "AUTO" : "LENS"
+            toast = "B•CAM \(v) · MULTI \(virtualMaxMP)MP · \(route)"
+            DispatchQueue.main.asyncAfter(deadline: .now() + 5) { self.toast = "" }
         default: openOptions(t)
         }
         Haptics.tap()
