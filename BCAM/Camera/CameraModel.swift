@@ -188,6 +188,9 @@ final class CameraModel: NSObject, ObservableObject {
     let photoOut = AVCapturePhotoOutput()
     let videoOut = AVCaptureVideoDataOutput()
     var device: AVCaptureDevice?
+    /// main: the camera we've already asked the session to switch to (the switch itself runs later on sessionQ).
+    var routeDevice: AVCaptureDevice?
+    var activeDevice: AVCaptureDevice? { routeDevice ?? device }
     var coordinator: AVCaptureDevice.RotationCoordinator?
     var angleObs: NSKeyValueObservation?
     var previewAngleObs: NSKeyValueObservation?
@@ -287,7 +290,7 @@ final class CameraModel: NSObject, ObservableObject {
         if o.device.position == .front || !routePhysical || backPhysical.isEmpty { return (o.device, zoom) }
         var i = backPhysical.lastIndex(where: { zoom >= $0.start - 0.001 }) ?? 0
         // hysteresis: going up, stay on the lens in use until 8 % past the hand-over (no flicker at the edge)
-        if let cur = backPhysical.firstIndex(where: { $0.dev === device }), cur < i, zoom < backPhysical[i].start * 1.08 { i = cur }
+        if let cur = backPhysical.firstIndex(where: { $0.dev === activeDevice }), cur < i, zoom < backPhysical[i].start * 1.08 { i = cur }
         let p = backPhysical[i]
         return (p.dev, zoom / p.start)
     }
@@ -295,10 +298,12 @@ final class CameraModel: NSObject, ObservableObject {
     func applyRoute(animated: Bool, rate: Float = 7) {
         guard let route = resolveRoute() else { return }
         let d = route.0, z = route.1
-        let same = device === d
-        if !same { renderer.beginHop() }
+        // Compare with the camera already requested, not the one still running: while a switch is queued every
+        // finger move used to queue another full switch (dozens in a row → long stutter).
+        let same = activeDevice === d
+        if !same { routeDevice = d; renderer.beginHop() }
         sessionQ.async {
-            if !same { self.configure(d) }
+            if self.device !== d { self.configure(d) }
             guard let cur = self.device, (try? cur.lockForConfiguration()) != nil else { return }
             defer { cur.unlockForConfiguration() }
             let v = max(cur.minAvailableVideoZoomFactor, min(cur.maxAvailableVideoZoomFactor, z))
@@ -309,7 +314,7 @@ final class CameraModel: NSObject, ObservableObject {
     /// Call after changing shutter / ISO / WB: hops between virtual and physical camera when needed.
     func manualChanged(from wasManual: Bool, apply: () -> Void) {
         snapExposure()
-        if wasManual != manualActive, let route = resolveRoute(), route.0 !== device {
+        if wasManual != manualActive, let route = resolveRoute(), route.0 !== activeDevice {
             applyRoute(animated: false)      // configure() re-applies exposure + WB on the new device
         } else {
             apply()

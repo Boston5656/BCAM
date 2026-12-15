@@ -125,7 +125,7 @@ extension CameraModel {
             let label = optionList("MP")[i]
             mpWant = Int(label.dropLast(2)) ?? 24
             if mpValues.indices.contains(i) { mpIdx = i }
-            if let r = resolveRoute(), r.0 !== device { applyRoute(animated: false) }
+            if let r = resolveRoute(), r.0 !== activeDevice { applyRoute(animated: false) }
         case "GRID": gridIdx = i
         case "LENS", "ZOOM": selectLens(i)
         case "WMARK": wmStyle = i
@@ -417,10 +417,10 @@ extension CameraModel {
     func slideZoom(_ z: CGFloat) {
         zoom = clampZoom(z)
         guard let route = resolveRoute() else { return }
-        if route.0 !== device { applyRoute(animated: false); return }
-        let target = route.1
+        if route.0 !== activeDevice { applyRoute(animated: false); return }
+        let target = route.1, want = route.0
         sessionQ.async {
-            guard let d = self.device, (try? d.lockForConfiguration()) != nil else { return }
+            guard let d = self.device, d === want, (try? d.lockForConfiguration()) != nil else { return }   // factor belongs to this lens only
             defer { d.unlockForConfiguration() }
             d.ramp(toVideoZoomFactor: max(d.minAvailableVideoZoomFactor, min(d.maxAvailableVideoZoomFactor, target)), withRate: 24)
         }
