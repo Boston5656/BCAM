@@ -1,0 +1,90 @@
+import SwiftUI
+
+/// A "lens" from the case: a focal range the zoom is held to (prime = one focal), plus the shape drawn for it.
+struct LensProfile: Equatable {
+    let name: String
+    let a: CGFloat, b: CGFloat          // focal range, 35 mm equivalent
+    let tag: String
+    let r: Double, h: Double            // drawing: radius, length
+    var white = false, foot = false, hood = false, bulb = false
+    var prime: Bool { a == b }
+
+    static let all: [LensProfile] = [
+        LensProfile(name: "14", a: 14, b: 14, tag: "ULTRA WIDE", r: 2.7, h: 3.4, bulb: true),
+        LensProfile(name: "16-35", a: 16, b: 35, tag: "WIDE ZOOM", r: 2.5, h: 4.6),
+        LensProfile(name: "24", a: 24, b: 24, tag: "WIDE", r: 2.4, h: 3.0),
+        LensProfile(name: "24-70", a: 24, b: 70, tag: "STANDARD ZOOM", r: 2.6, h: 5.4),
+        LensProfile(name: "24-105", a: 24, b: 105, tag: "TRAVEL ZOOM", r: 2.4, h: 5.0),
+        LensProfile(name: "28", a: 28, b: 28, tag: "STREET", r: 2.2, h: 1.5),
+        LensProfile(name: "35", a: 35, b: 35, tag: "STREET", r: 2.3, h: 2.9),
+        LensProfile(name: "50", a: 50, b: 50, tag: "NORMAL", r: 2.5, h: 3.4),
+        LensProfile(name: "85", a: 85, b: 85, tag: "PORTRAIT", r: 2.9, h: 4.0),
+        LensProfile(name: "35-150", a: 35, b: 150, tag: "PORTRAIT ZOOM", r: 2.7, h: 6.4),
+        LensProfile(name: "70-200", a: 70, b: 200, tag: "TELE ZOOM", r: 2.5, h: 9.2, white: true, foot: true),
+        LensProfile(name: "100", a: 100, b: 100, tag: "MACRO", r: 2.3, h: 4.8),
+        LensProfile(name: "135", a: 135, b: 135, tag: "TELE", r: 2.7, h: 5.2),
+        LensProfile(name: "200", a: 200, b: 200, tag: "SUPER TELE", r: 2.7, h: 6.6, hood: true)]
+
+    static func named(_ n: String?) -> LensProfile? { n.flatMap { n in all.first { $0.name == n } } }
+
+    /// Real detail left after cropping from the nearest real camera (13 / 24 / 100 mm, 48MP each).
+    static func mp(_ f: CGFloat) -> Int {
+        let src: CGFloat = f < 24 ? 13 : (f < 100 ? 24 : 100)
+        return max(1, Int((48 / pow(max(f, src) / src, 2)).rounded()))
+    }
+    var mpRange: (lo: Int, hi: Int) {
+        var lo = 99, hi = 0
+        for f in stride(from: a, through: b, by: 1) { let m = Self.mp(f); lo = min(lo, m); hi = max(hi, m) }
+        return (lo, hi)
+    }
+    var mpText: String { prime ? "\(Self.mp(a))MP" : "\(mpRange.lo)-\(mpRange.hi)MP" }
+    var lowMP: Bool { mpRange.lo < 5 }
+}
+
+extension CameraModel {
+    var mountedLens: LensProfile? { LensProfile.named(lensName) }
+
+    /// nil = FREE, then the ★ lenses in case order.
+    var lensItems: [String?] { [nil] + LensProfile.all.filter { favLenses.contains($0.name) }.map { Optional($0.name) } }
+
+    /// Zoom factor kept inside the camera's range and the mounted lens.
+    func clampZoom(_ z: CGFloat) -> CGFloat {
+        var v = max(1, min(zoomBase * 20, z))
+        if !isFrontLens, let L = mountedLens {
+            v = max(L.a / 24 * zoomBase, min(L.b / 24 * zoomBase, v))
+        }
+        return max(1, v)
+    }
+
+    func mountLens(_ name: String?) {
+        guard name != lensName else { return }
+        lensName = name
+        Haptics.tap()
+        if let L = mountedLens, !isFrontLens {
+            let f = max(L.a, min(L.b, focalNow))
+            setZoom(f / 24 * zoomBase)
+        }
+    }
+
+    /// Slide on a prime: swap to the next ★ prime.
+    func swapPrime(_ dir: Int) {
+        let primes = LensProfile.all.filter { $0.prime && favLenses.contains($0.name) }.map { $0.name }
+        guard let cur = lensName, let k = primes.firstIndex(of: cur) else { return }
+        let n = k + dir
+        guard primes.indices.contains(n) else { return }
+        mountLens(primes[n])
+    }
+
+    func toggleFavLens(_ name: String) {
+        if favLenses.contains(name) { favLenses.remove(name) } else { favLenses.insert(name) }
+        Haptics.tick()
+    }
+
+    var mpNow: Int { LensProfile.mp(focalNow) }
+    /// "70-200 · 85MM 4MP" / "35MM 23MP"
+    var lensHeader: String {
+        if isFrontLens { return "FRONT" }
+        let f = "\(Int(focalNow.rounded()))MM \(mpNow)MP"
+        return lensName.map { "\($0) · " + f } ?? f
+    }
+}

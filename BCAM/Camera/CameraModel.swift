@@ -20,6 +20,8 @@ struct ShotJob {
     let keepOriginal: Bool
     let number: Int
     let fx: Int
+    var lens: String? = nil
+    var focal = 0
 }
 
 final class CameraModel: NSObject, ObservableObject {
@@ -55,10 +57,17 @@ final class CameraModel: NSObject, ObservableObject {
     @Published var ratioIdx = 0 { didSet { updateRenderRatio() } }
     @Published var fileIdx = 0
     @Published var mpIdx = 0
-    var zoomingUntil = Date.distantPast
     var virtualMaxMP = 0
-    var virtual48 = false           // smooth-zoom (virtual) camera already offers 48MP → no need to hop lenses
-    var mpWant = 24                 // wanted MP (12/24/48); 48 needs the physical lens
+    var virtualWB = false           // the multi-lens camera accepts manual white balance (checked when it opens)
+    var mpWant = 24                 // wanted MP (12/24/48)
+    /// Lens case: a mounted "lens" limits the zoom to its range (nil = free zoom). Favourites (★) are swiped through.
+    @Published var lensName: String? = UserDefaults.standard.string(forKey: "bcam.lensCase") {
+        didSet { UserDefaults.standard.set(lensName, forKey: "bcam.lensCase") } }
+    @Published var favLenses: Set<String> = Set(UserDefaults.standard.stringArray(forKey: "bcam.favLenses") ?? ["28", "35", "70-200"]) {
+        didSet { UserDefaults.standard.set(Array(favLenses), forKey: "bcam.favLenses") } }
+    @Published var lensCaseOpen = false
+    /// Manual exposure values as real numbers (not list positions), so a lens with a different list keeps the same value.
+    var expSnap: (sh: Double?, iso: Float?, ev: Float, wb: Int) = (nil, nil, 0, 0)
     @Published var galleryZoom: CGFloat = 1
     @Published var gridIdx = 1
     @Published var lensIdx = 0
@@ -184,16 +193,9 @@ final class CameraModel: NSObject, ObservableObject {
     var backPhysical: [(dev: AVCaptureDevice, start: CGFloat)] = []
     /// Apple's virtual (multi-lens) camera can't do manual shutter/ISO/WB, so manual settings run on the physical lens.
     var manualActive: Bool { shIdx > 0 || isoIdx > 0 || wbIdx > 0 }
-    var routePhysical: Bool { manualActive || (mpWant >= 40 && !videoMode && !virtual48 && Date() > zoomingUntil) }
-    /// While zooming, a 48MP-only reason to sit on one physical lens is dropped so the virtual camera can switch lenses smoothly.
-    func noteZooming() {
-        zoomingUntil = Date().addingTimeInterval(0.7)
-        let mark = zoomingUntil
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.75) {
-            guard self.zoomingUntil == mark, let r = self.resolveRoute(), r.0 !== self.device else { return }
-            self.applyRoute(animated: true)      // back to the 48MP lens once the zoom has settled
-        }
-    }
+    /// AUTO always stays on the multi-lens camera (smooth zoom, iOS picks the lens).
+    /// Only manual SPEED / ISO (and WB when the multi-lens camera can't take it) lock a physical lens.
+    var routePhysical: Bool { shIdx > 0 || isoIdx > 0 || (wbIdx > 0 && !virtualWB) }
     var previewFilter: CIFilter?        // videoQ only
     var frameCount = 0                  // videoQ only
     var lastShot: CFTimeInterval = 0
@@ -270,7 +272,6 @@ final class CameraModel: NSObject, ObservableObject {
         guard lenses.indices.contains(i) else { return }
         let o = lenses[i]
         lensIdx = i
-        if o.device.position == .back { noteZooming() }
         zoomBase = o.base
         zoom = o.zoom ?? zoom
         applyRoute(animated: true)
@@ -282,7 +283,10 @@ final class CameraModel: NSObject, ObservableObject {
         guard lenses.indices.contains(lensIdx) else { return nil }
         let o = lenses[lensIdx]
         if o.device.position == .front || !routePhysical || backPhysical.isEmpty { return (o.device, zoom) }
-        let p = backPhysical.last(where: { zoom >= $0.start - 0.001 }) ?? backPhysical[0]
+        var i = backPhysical.lastIndex(where: { zoom >= $0.start - 0.001 }) ?? 0
+        // hysteresis: going up, stay on the lens in use until 8 % past the hand-over (no flicker at the edge)
+        if let cur = backPhysical.firstIndex(where: { $0.dev === device }), cur < i, zoom < backPhysical[i].start * 1.08 { i = cur }
+        let p = backPhysical[i]
         return (p.dev, zoom / p.start)
     }
 
@@ -302,6 +306,7 @@ final class CameraModel: NSObject, ObservableObject {
 
     /// Call after changing shutter / ISO / WB: hops between virtual and physical camera when needed.
     func manualChanged(from wasManual: Bool, apply: () -> Void) {
+        snapExposure()
         if wasManual != manualActive, let route = resolveRoute(), route.0 !== device {
             applyRoute(animated: false)      // configure() re-applies exposure + WB on the new device
         } else {
@@ -365,6 +370,8 @@ final class CameraModel: NSObject, ObservableObject {
         session.commitConfiguration()
         device = dev
         applyMirroringLocked(front: front, flip: flipFront)
+        applyExposureLocked(dev)        // same exposure + colour on the new lens before its first frame
+        applyWBLocked(dev)
 
         // Only now (after commit) is activeFormat the one chosen by the .photo preset.
         let fmt = dev.activeFormat
@@ -387,21 +394,23 @@ final class CameraModel: NSObject, ObservableObject {
         let shs = Self.shutterStops.filter { $0 >= minD * 0.99 && $0 <= maxD * 1.01 }
         let ap = dev.lensAperture
 
+        let wbOK = dev.isLockingWhiteBalanceWithCustomDeviceGainsSupported
         DispatchQueue.main.async {
+            // keep the chosen VALUE: find it again in this lens's list (lists differ per lens)
+            func near<T: BinaryFloatingPoint>(_ v: T, _ l: [T]) -> Int { l.indices.min { abs(log(Double(l[$0]) / Double(v))) < abs(log(Double(l[$1]) / Double(v))) } ?? 0 }
+            let sh = self.expSnap.sh, iso = self.expSnap.iso
             self.isoValues = isos
             self.shValues = shs
             self.mpValues = dims
-            if self.isoIdx > isos.count { self.isoIdx = 0 }
-            if self.shIdx > shs.count { self.shIdx = 0 }
+            if let iso { self.isoIdx = 1 + near(Double(iso), isos.map { Double($0) }) } else { self.isoIdx = 0 }
+            if let sh { self.shIdx = 1 + near(sh, shs) } else { self.shIdx = 0 }
             if dev.isVirtualDevice && dev.position == .back {
-                self.virtual48 = dims.contains { Self.mpOf($0) >= 40 }
                 self.virtualMaxMP = dims.map { Self.mpOf($0) }.max() ?? 0
+                self.virtualWB = wbOK
             }
             let want = self.mpWant
             self.mpIdx = dims.lastIndex(where: { Self.mpOf($0) <= want + 1 }) ?? 0
             self.aperture = ap
-            self.applyExposure()
-            self.applyWB()
             self.updatePreviewLook()
             self.updateRenderRatio()
             if self.videoMode { self.reconfigureForMode() }
@@ -532,8 +541,8 @@ final class CameraModel: NSObject, ObservableObject {
         case "NAME": askText("NAME")
         case "ABOUT":
             let v = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? ""
-            let route = device?.isVirtualDevice == true ? "AUTO" : "LENS"
-            toast = "B•CAM \(v) · MULTI \(virtualMaxMP)MP · \(route)"
+            let route = device?.isVirtualDevice == true ? "MULTI" : "LOCKED"
+            toast = "B•CAM \(v) · \(route) · \(Self.mpOf(photoOut.maxPhotoDimensions))MP"
             DispatchQueue.main.asyncAfter(deadline: .now() + 5) { self.toast = "" }
         default: openOptions(t)
         }
@@ -868,8 +877,7 @@ final class CameraModel: NSObject, ObservableObject {
     }
 
     func setZoom(_ z: CGFloat) {
-        noteZooming()
-        zoom = max(1, min(zoomBase * 20, z))
+        zoom = clampZoom(z)
         applyRoute(animated: true, rate: 2.5)   // slow ramp = smooth glide between knob clicks
     }
 
@@ -947,30 +955,48 @@ final class CameraModel: NSObject, ObservableObject {
 
     // MARK: device settings
     func applyExposure() {
-        let ev = Self.evValues[evIdx]
-        let sh: Double? = (shIdx > 0 && shIdx <= shValues.count) ? shValues[shIdx - 1] : nil
-        let iso: Float? = (isoIdx > 0 && isoIdx <= isoValues.count) ? Float(isoValues[isoIdx - 1]) : nil
-        sessionQ.async { [weak self] in
-            guard let d = self?.device, (try? d.lockForConfiguration()) != nil else { return }
-            defer { d.unlockForConfiguration() }
-            if sh == nil && iso == nil {
-                if d.isExposureModeSupported(.continuousAutoExposure) { d.exposureMode = .continuousAutoExposure }
-                d.setExposureTargetBias(max(d.minExposureTargetBias, min(d.maxExposureTargetBias, ev)), completionHandler: nil)
-            } else if d.isExposureModeSupported(.custom) {
-                let f = d.activeFormat
-                var dur = sh.map { CMTime(seconds: $0, preferredTimescale: 1_000_000_000) } ?? d.exposureDuration
-                dur = CMTimeMaximum(f.minExposureDuration, CMTimeMinimum(dur, f.maxExposureDuration))
-                let i = max(f.minISO, min(f.maxISO, iso ?? d.iso))
-                d.setExposureTargetBias(0, completionHandler: nil)
-                d.setExposureModeCustom(duration: dur, iso: i, completionHandler: nil)
-            }
+        snapExposure()
+        sessionQ.async { [weak self] in if let d = self?.device { self?.applyExposureLocked(d) } }
+    }
+
+    /// main: remember the wanted exposure as numbers
+    func snapExposure() {
+        expSnap.ev = Self.evValues[evIdx]
+        expSnap.sh = (shIdx > 0 && shIdx <= shValues.count) ? shValues[shIdx - 1] : nil
+        expSnap.iso = (isoIdx > 0 && isoIdx <= isoValues.count) ? Float(isoValues[isoIdx - 1]) : nil
+        expSnap.wb = Self.wbValues[max(0, min(Self.wbValues.count - 1, wbIdx))]
+    }
+
+    /// sessionQ. Manual ISO is matched for brightness across lenses: a slower lens gets proportionally more gain.
+    func applyExposureLocked(_ d: AVCaptureDevice) {
+        let sh = expSnap.sh, iso = expSnap.iso, ev = expSnap.ev
+        guard (try? d.lockForConfiguration()) != nil else { return }
+        defer { d.unlockForConfiguration() }
+        if sh == nil && iso == nil {
+            if d.isExposureModeSupported(.continuousAutoExposure) { d.exposureMode = .continuousAutoExposure }
+            d.setExposureTargetBias(max(d.minExposureTargetBias, min(d.maxExposureTargetBias, ev)), completionHandler: nil)
+        } else if d.isExposureModeSupported(.custom) {
+            let f = d.activeFormat
+            var dur = sh.map { CMTime(seconds: $0, preferredTimescale: 1_000_000_000) } ?? d.exposureDuration
+            dur = CMTimeMaximum(f.minExposureDuration, CMTimeMinimum(dur, f.maxExposureDuration))
+            let mainAp = backPhysical.first(where: { $0.dev.deviceType == .builtInWideAngleCamera })?.dev.lensAperture ?? d.lensAperture
+            let k = mainAp > 0 && d.lensAperture > 0 ? pow(d.lensAperture / mainAp, 2) : 1
+            let i = max(f.minISO, min(f.maxISO, iso.map { $0 * k } ?? d.iso))
+            d.setExposureTargetBias(0, completionHandler: nil)
+            d.setExposureModeCustom(duration: dur, iso: i, completionHandler: nil)
         }
     }
 
     func applyWB() {
-        let k = Self.wbValues[wbIdx]
-        sessionQ.async { [weak self] in
-            guard let d = self?.device, (try? d.lockForConfiguration()) != nil else { return }
+        snapExposure()
+        sessionQ.async { [weak self] in if let d = self?.device { self?.applyWBLocked(d) } }
+    }
+
+    /// sessionQ
+    func applyWBLocked(_ d: AVCaptureDevice) {
+        let k = expSnap.wb
+        do {
+            guard (try? d.lockForConfiguration()) != nil else { return }
             defer { d.unlockForConfiguration() }
             if k == 0 {
                 if d.isWhiteBalanceModeSupported(.continuousAutoWhiteBalance) { d.whiteBalanceMode = .continuousAutoWhiteBalance }
@@ -1083,7 +1109,8 @@ final class CameraModel: NSObject, ObservableObject {
         Sounds.shared.playShutter()
         let job = ShotJob(look: looks.indices.contains(lookIdx) ? looks[lookIdx] : Look.standard,
                           ratio: Self.ratios[ratioIdx], heif: fileIdx == 0,
-                          wm: WatermarkStyle(rawValue: wmStyle) ?? .off, keepOriginal: keepOriginal, number: shots + 1, fx: fxIdx)
+                          wm: WatermarkStyle(rawValue: wmStyle) ?? .off, keepOriginal: keepOriginal, number: shots + 1, fx: fxIdx,
+                          lens: isFrontLens ? nil : lensName, focal: Int(focalNow.rounded()))
         let dims: CMVideoDimensions? = mpValues.indices.contains(mpIdx) ? mpValues[mpIdx] : nil
         let angle = captureAngle
         sessionQ.asyncAfter(deadline: .now() + (screenFlashNeeded ? 0.35 : 0)) {
@@ -1124,6 +1151,12 @@ final class CameraModel: NSObject, ObservableObject {
             tiff[kCGImagePropertyTIFFOrientation as String] = 1
             props[kCGImagePropertyTIFFDictionary as String] = tiff
         }
+        // lens from the case → EXIF lens model + focal length in 35 mm
+        if var ex = props[kCGImagePropertyExifDictionary as String] as? [String: Any] {
+            if let l = job.lens { ex[kCGImagePropertyExifLensModel as String] = "B•CAM \(l)" }
+            if job.focal > 0 { ex[kCGImagePropertyExifFocalLenIn35mmFilm as String] = job.focal }
+            props[kCGImagePropertyExifDictionary as String] = ex
+        }
         img = job.look.apply(img)
         img = Self.crop(img, ratio: job.ratio)
         img = Self.applyFX(img, level: job.fx).settingProperties(props)
@@ -1139,7 +1172,8 @@ final class CameraModel: NSObject, ObservableObject {
         let iso = (exif[kCGImagePropertyExifISOSpeedRatings as String] as? [Int])?.first ?? 0
         let fnum = exif[kCGImagePropertyExifFNumber as String] as? Double ?? 0
         let mp = Int((Double(img.extent.width) * Double(img.extent.height) / 1_000_000).rounded())
-        let meta = "\(Self.shutterLabel(t)) • ISO\(iso) • F" + String(format: "%.1f", fnum)
+        let lensTxt = job.focal > 0 ? (job.lens.map { "\($0) \(job.focal)MM • " } ?? "\(job.focal)MM • ") : ""
+        let meta = lensTxt + "\(Self.shutterLabel(t)) • ISO\(iso) • F" + String(format: "%.1f", fnum)
         let df = DateFormatter(); df.locale = Locale(identifier: "en_US_POSIX"); df.dateFormat = "yyyy.MM.dd HH:mm"
         let lookName = job.look.name
 
@@ -1182,6 +1216,7 @@ final class CameraModel: NSObject, ObservableObject {
 
     func save() {
         UserDefaults.standard.set(mpWant, forKey: "bcam.mpWant")
+        store.set(expSnap.sh ?? 0, forKey: "bcam.shVal"); store.set(expSnap.iso ?? 0, forKey: "bcam.isoVal")
         let v = [mode, evIdx, shIdx, isoIdx, wbIdx, lookIdx, ratioIdx, fileIdx, mpIdx, gridIdx, lensIdx, shots]
         for (k, x) in zip(keys, v) { store.set(x, forKey: "bcam." + k) }
         store.set(flipFront, forKey: "bcam.flip")
@@ -1215,6 +1250,8 @@ final class CameraModel: NSObject, ObservableObject {
         favLooks = Set(store.stringArray(forKey: "bcam.favLooks") ?? [])
         if !store.bool(forKey: "bcam.v6") { shIdx = 0; isoIdx = 0; wbIdx = 0; store.set(true, forKey: "bcam.v6") }
         wbIdx = max(0, min(wbIdx, Self.wbValues.count - 1))
+        let sv = store.double(forKey: "bcam.shVal"), iv = store.float(forKey: "bcam.isoVal")
+        expSnap = (shIdx > 0 && sv > 0 ? sv : nil, isoIdx > 0 && iv > 0 ? iv : nil, Self.evValues[evIdx], Self.wbValues[wbIdx])
         if store.object(forKey: "bcam.keep") != nil { keepOriginal = store.bool(forKey: "bcam.keep") }
         let nt = Self.gripTargets.count
         for l in 1...2 {

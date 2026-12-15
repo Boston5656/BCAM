@@ -53,6 +53,15 @@ struct LEDBar: View {
     var name = "ホ゛ストン"
     /// When set (gallery), replaces the clock and histogram.
     var info: String? = nil
+    /// Narrow strip: no year in the date.
+    var short = false
+    private static let fmtShort: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.timeZone = TimeZone(identifier: "Asia/Bangkok")
+        f.dateFormat = "HH:mm 'BKK' dd-MM"
+        return f
+    }()
     private static let fmt: DateFormatter = {
         let f = DateFormatter()
         f.locale = Locale(identifier: "en_US_POSIX")
@@ -104,7 +113,7 @@ struct LEDBar: View {
             drawDots(ctx, rows: rows, cols: cols, p: p, ox: ox, lit: lit)
             return
         }
-        let str = Self.fmt.string(from: date)
+        let str = (short ? Self.fmtShort : Self.fmt).string(from: date)
         let tw = str.count * 6 - 1
         let lo = d1 + 3, hi = lo + tw + 2, d2 = hi + 2
         let e = (date.timeIntervalSinceReferenceDate * 1000).truncatingRemainder(dividingBy: 5000)

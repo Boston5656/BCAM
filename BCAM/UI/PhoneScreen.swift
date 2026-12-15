@@ -53,11 +53,12 @@ struct PhoneScreen: View {
     private func portrait(_ W: CGFloat, _ H: CGFloat) -> some View {
         let pad = W * 0.05, w = W - pad * 2
         let gap = H * 0.013
-        let led = H * 0.042, info = H * 0.088, keys = H * 0.078, zoom = H * 0.062
+        let led = H * 0.042, info = H * 0.088, keys = H * 0.078, zoom = H * 0.068
         let top = H * 0.065, bottom = H * 0.035
         let vf = H - top - bottom - led - info - keys - zoom - gap * 5
         return VStack(spacing: gap) {
             Viewfinder(cam: cam).frame(width: w, height: vf)
+                .overlay { if cam.lensCaseOpen { LensCaseView(cam: cam) } }
             LEDBar(hist: cam.hist, name: cam.ledName, info: cam.galleryInfo).frame(width: w, height: led)
             PhoneInfo(cam: cam).frame(width: w, height: info)
             keyRow(width: w, height: keys)
@@ -67,24 +68,28 @@ struct PhoneScreen: View {
         .frame(width: W, height: H, alignment: .top)
     }
 
+    /// Landscape: viewfinder full height on the left. Right column, top → bottom:
+    /// exposure pill · LENS | ZOOM screens · GALLERY · SHOOTING · SETTING · long name / clock / histogram strip.
     private func landscape(_ W: CGFloat, _ H: CGFloat) -> some View {
-        let padV = H * 0.05, leftPad = W * 0.07, gapH = W * 0.025
-        let barH = H * 0.095, gapV = H * 0.025
+        let padV = H * 0.047, leftPad = W * 0.07, gapH = W * 0.023
         let ph = H - padV * 2
-        let rw = W * 0.33
-        let vfW = W - leftPad - rw - gapH - W * 0.025
-        let vfH = ph - barH - gapV
+        let rw = W * 0.326
+        let vfW = W - leftPad - rw - gapH - W * 0.022
+        let gap = ph * 0.028
+        let infoH = min(ph * 0.2, rw / 3.9), scrH = ph * 0.22, keysH = ph * 0.18, barH = ph * 0.11
         return HStack(alignment: .top, spacing: gapH) {
-            VStack(spacing: gapV) {
-                Viewfinder(cam: cam).frame(width: vfW, height: vfH)
-                LEDBar(hist: cam.hist, name: cam.ledName, info: cam.galleryInfo).frame(width: vfW, height: barH)
-            }
-            VStack(spacing: 0) {
-                PhoneInfo(cam: cam).frame(width: rw, height: min(ph * 0.32, rw / 2.5))
+            Viewfinder(cam: cam).frame(width: vfW, height: ph)
+                .overlay { if cam.lensCaseOpen { LensCaseView(cam: cam) } }
+            VStack(spacing: gap) {
+                PhoneInfo(cam: cam).frame(width: rw, height: infoH)
+                HStack(spacing: rw * 0.035) {
+                    PhoneLensScreen(cam: cam)
+                    PhoneZoomScreen(cam: cam)
+                }
+                .frame(width: rw, height: scrH)
+                keyRow(width: rw, height: keysH).padding(.top, gap)
                 Spacer(minLength: 0)
-                keyRow(width: rw, height: min(ph * 0.2, rw * 0.22))
-                Spacer(minLength: 0)
-                PhoneZoom(cam: cam).frame(width: rw, height: barH)
+                LEDBar(hist: cam.hist, name: cam.ledName, info: cam.galleryInfo, short: true).frame(width: rw, height: barH)
             }
             .frame(width: rw, height: ph)
         }
@@ -233,11 +238,10 @@ struct PhoneInfo: View {
     }
 
     private func pad(_ cols: Int) -> Int { Int(Double(rows) * 0.26) }
+    /// Four equal cells, text centred in each → SPEED and ISO never collide.
     private func tabX(_ i: Int, _ w: Int, _ cols: Int) -> Int {
-        let p = pad(cols), span = cols - p * 2
-        if i == 0 { return p }
-        if i == 3 { return cols - p - w }
-        return p + span * i / 3 - w / 2
+        let p = pad(cols), cell = Double(cols - p * 2) / 4
+        return p + Int(cell * (Double(i) + 0.5)) - w / 2
     }
 
     private func draw(_ ctx: GraphicsContext, _ size: CGSize, _ now: Date) {
@@ -250,10 +254,9 @@ struct PhoneInfo: View {
         // header (3×5): B•CAM ……… focal + MP ……… count
         px.text3b("B•CAM", pd + 2, 3, W)
         px.set(pd, 5, RED)
-        let mp = cam.label("MP")
-        let head = cam.isFrontLens ? "FRONT" : "\(Int(cam.focalNow.rounded()))MM \(mp)"
+        let head = cam.lensHeader
         let hz = Glitch.shared.render("ph.head", head, now)
-        px.text3b(hz, (cols - Font3.w(hz)) / 2, 3, MID)
+        px.text3x(hz, (cols - Font3.w(hz)) / 2, 3, !cam.isFrontLens && cam.mpNow < 8 ? LensInk.orange : MID)
         let cnt = String(format: "%05d", cam.shots)
         px.text3b(cnt, cols - pd - Font3.w(cnt), 3, MID)
         // tabs + values
@@ -286,16 +289,18 @@ struct PhoneInfo: View {
     }
 }
 
-// MARK: - bottom pill: zoom ruler in focal lengths (tap a number = lens, slide = smooth zoom)
+// MARK: - bottom pill (portrait): zoom ruler held to the mounted lens · tap LENS = lens page (swipe ★) · long-press = case
 
 struct PhoneZoom: View {
     @ObservedObject var cam: CameraModel
     @State private var startX: CGFloat?
     @State private var startZoom: CGFloat = 1
     @State private var moved = false
-    @State private var slide = false
-    private let rows = 18
+    @State private var onPage = false
+    @State private var car = LensCarousel()
+    private let rows = 30
     private let span = 1.2   // stops visible to each side
+    private let tagW = 26
 
     var body: some View {
         GeometryReader { g in
@@ -305,72 +310,127 @@ struct PhoneZoom: View {
                 Capsule().fill(Color(white: 0.012))
                     .overlay(Capsule().strokeBorder(Color.black.opacity(0.7), lineWidth: 1))
                     .shadow(color: .white.opacity(0.5), radius: 0, x: 0, y: 1.5)
-                Canvas { ctx, size in draw(ctx, size) }
-                    .padding(.vertical, g.size.height * 0.06)
+                TimelineView(.animation(minimumInterval: 1.0 / 30)) { tl in
+                    Canvas { ctx, size in draw(ctx, size, tl.date) }
+                }
+                .padding(.vertical, g.size.height * 0.06)
             }
             .contentShape(Capsule())
             .gesture(DragGesture(minimumDistance: 0)
                 .onChanged { v in
                     guard !cam.isFrontLens else { return }
                     let x = v.location.x / p
-                    if startX == nil { startX = x; startZoom = cam.zoom; moved = false; return }
-                    let dx = x - (startX ?? x)
-                    if abs(dx) > 1.5 { moved = true; slide = true }
-                    if moved {
-                        let old = cam.focalNow
-                        cam.slideZoom(startZoom * pow(2, -dx / (CGFloat(cols) / 2) * span))
-                        for f in CameraModel.focalStops where (old - f) * (cam.focalNow - f) < 0 { Haptics.tick() }
+                    if startX == nil {
+                        startX = x; startZoom = cam.zoom; moved = false
+                        onPage = Date() < car.until
+                        if onPage { car.dragging = true; car.until = .distantFuture }
+                        return
                     }
+                    let dx = x - (startX ?? x)
+                    if abs(dx) > 1.5 { moved = true }
+                    guard moved else { return }
+                    if onPage { car.drag = Double(dx); return }
+                    if let L = cam.mountedLens, L.prime {
+                        if abs(dx) > 14 { cam.swapPrime(dx < 0 ? 1 : -1); startX = x }
+                        return
+                    }
+                    let old = cam.focalNow
+                    cam.slideZoom(startZoom * pow(2, -dx / (CGFloat(cols) / 2) * span))
+                    for f in CameraModel.focalStops where (old - f) * (cam.focalNow - f) < 0 { Haptics.tick() }
                 }
                 .onEnded { v in
                     defer { startX = nil }
-                    guard !cam.isFrontLens, !moved else { return }
+                    guard !cam.isFrontLens else { return }
                     let x = v.location.x / p
+                    let tagEnd = CGFloat(rows / 2 + 1 + tagW)
+                    if onPage {
+                        if moved, case .some(let n) = car.release(cam.lensItems, mounted: cam.lensName, width: cols) { cam.mountLens(n) }
+                        car.dragging = false; car.drag = 0
+                        car.until = (!moved && x < tagEnd) ? .distantPast : Date().addingTimeInterval(1.5)   // flips back 1.5 s after letting go
+                        return
+                    }
+                    guard !moved else { return }
+                    if x < tagEnd { car.until = Date().addingTimeInterval(2.6); car.pos = Double(cam.lensItems.firstIndex(where: { $0 == cam.lensName }) ?? 0); Haptics.tap(); return }
+                    if cam.mountedLens?.prime == true { return }
                     var best: CGFloat?, bd: CGFloat = 7
-                    for f in CameraModel.focalStops {
+                    for f in stops() {
                         let d = abs(fx(f, cols) - x)
                         if d < bd { bd = d; best = f }
                     }
-                    if let f = best { slide = false; cam.setFocal(f); Haptics.tap() }
+                    if let f = best { cam.setFocal(f); Haptics.tap() }
                 })
+            .simultaneousGesture(LongPressGesture(minimumDuration: 0.55).onEnded { _ in
+                guard !cam.isFrontLens else { return }
+                car.until = .distantPast; cam.lensCaseOpen = true; Haptics.tap()
+            })
         }
+    }
+
+    private func stops() -> [CGFloat] {
+        guard let L = cam.mountedLens else { return CameraModel.focalStops }
+        if L.prime { return LensProfile.all.filter { $0.prime && cam.favLenses.contains($0.name) }.map { $0.a } }
+        return [L.a] + CameraModel.focalStops.filter { $0 > L.a && $0 < L.b } + [L.b]
     }
 
     private func fx(_ f: CGFloat, _ cols: Int) -> CGFloat {
         CGFloat(cols) / 2 + (log2(f) - log2(max(1, cam.focalNow))) / span * CGFloat(cols) / 2
     }
 
-    private func draw(_ ctx: GraphicsContext, _ size: CGSize) {
+    private func draw(_ ctx: GraphicsContext, _ size: CGSize, _ now: Date) {
         let p = size.height / CGFloat(rows)
         guard p > 0.4 else { return }
         let cols = Int(size.width / p)
         var px = DotPix(cols, rows)
         let W = Theme.lit, MID = Theme.litMid, RED = Theme.accent
-        let base = rows - 4, mc = cols / 2, tagX = rows / 2 + 1, tagEnd = tagX + 16
+        let base = rows - 5, mc = cols / 2, tagX = rows / 2 + 1, tagEnd = tagX + tagW
         if cam.isFrontLens {
             px.center7("FRONT", (rows - 7) / 2, W)
             px.draw(ctx, size, shape: .capsule, pad: 0); return
         }
-        // ticks every 1/8 stop from 12 mm to 200 mm
+        if now < car.until {                                       // lens page
+            let items = cam.lensItems
+            car.step(items, mounted: cam.lensName, width: cols)
+            for (k, n) in items.enumerated() {
+                let off = car.off(k, cols)
+                guard abs(off) < cols else { continue }
+                px.lensCardWide(n, mounted: n == cam.lensName, fav: n.map { cam.favLenses.contains($0) } ?? false, off: off, big: rows >= 28)
+            }
+            let cur = items.firstIndex(where: { $0 == cam.lensName }) ?? 0
+            for k in 0..<items.count { px.set(cols - tagX - (items.count - 1 - k) * 3, 3, k == cur ? RED : Color(white: 0.33)) }
+            px.draw(ctx, size, shape: .capsule, pad: 0); return
+        }
+        let L = cam.mountedLens, prime = L?.prime ?? false
+        let lo = L?.a ?? 13, hi = L?.b ?? 200
+        // ticks every 1/8 stop; bright only inside the mounted lens
         var k = 0
         while true {
             let f = 12 * pow(2, CGFloat(k) / 8)
-            if f > 201 { break }
+            if f > 230 { break }
             let x = Int(fx(f, cols).rounded())
-            if x > 2 && x < cols - 3 {
-                let major = k % 8 == 0
-                for y in 0..<(major ? 3 : 2) { px.set(x, base - y, major ? MID : Color(white: 0.3)) }
+            if x > tagEnd + 2 && x < cols - tagX {
+                let inR = !prime && f >= lo * 0.98 && f <= hi * 1.02, major = k % 8 == 0
+                for y in 0..<(major ? 4 : 2) { px.set(x, base - y, inR ? (major ? MID : Color(white: 0.3)) : Color(white: 0.15)) }
             }
             k += 1
         }
-        for f in CameraModel.focalStops {
-            let s = String(Int(f)), w = DotPix.w7(s), x = Int(fx(f, cols).rounded())
-            guard x - w / 2 > tagEnd + 2, x + w / 2 < cols - tagX else { continue }
+        if let L, !prime { for f in [L.a, L.b] { let x = Int(fx(f, cols).rounded()); if x > tagEnd + 2 && x < cols - tagX { for y in 0..<6 { px.set(x, base - y, W) } } } }
+        // numbers (2× on the tall pill), skipping any that would touch a neighbour
+        let sc = rows >= 28 ? 2 : 1, yl = base - 6 - sc * 7
+        var lastR = Int.min / 2
+        for f in stops().sorted() {
+            let s = String(Int(f)), w = DotPix.w7(s) * sc, x0 = Int(fx(f, cols).rounded()) - w / 2
+            guard x0 > tagEnd + 3, x0 + w < cols - tagX else { continue }
             let act = abs(log(cam.focalNow / f)) < 0.02
-            px.text7(s, x - w / 2, base - 11, act ? RED : W)
+            if x0 < lastR + 8 && !act { continue }
+            lastR = x0 + w
+            if sc == 2 { px.text7x2(s, x0, yl, act ? RED : (prime ? Color(white: 0.4) : W)) } else { px.text7(s, x0, yl, act ? RED : (prime ? Color(white: 0.4) : W)) }
         }
-        px.text3b(slide ? "ZOOM" : "LENS", tagX, 2, slide ? RED : Color(white: 0.4))
-        for y in (base - 3)...(base + 1) { px.set(mc, y, RED) }
+        let ty = yl + sc * 7 / 2 - 6
+        px.text3x("LENS", tagX, ty, RED)
+        px.text3x(L?.name ?? "FREE", tagX, ty + 6, L == nil ? MID : W)
+        for y in (ty - 1)..<(ty + 12) { px.set(tagEnd, y, Color(white: 0.2)) }
+        for y in (base - 4)...(base + 1) { px.set(mc, y, RED) }
+        px.set(mc - 1, base + 1, RED); px.set(mc + 1, base + 1, RED)
         px.draw(ctx, size, shape: .capsule, pad: 0)
     }
 }

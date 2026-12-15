@@ -21,6 +21,7 @@ struct CameraScreen: View {
                 HStack(alignment: .top, spacing: gapH) {
                     VStack(spacing: gapV) {
                         Viewfinder(cam: cam).frame(width: vfW, height: vfH)
+                            .overlay { if cam.lensCaseOpen { LensCaseView(cam: cam) } }
                         LEDBar(hist: cam.hist, name: cam.ledName, info: cam.galleryInfo).frame(width: vfW, height: barH)
                     }
                     rightPanel(width: rw, height: vfH + barH + gapV)

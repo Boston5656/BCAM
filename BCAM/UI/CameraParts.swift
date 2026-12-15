@@ -59,9 +59,12 @@ extension DotPix {
 
 struct InfoPanel: View {
     @ObservedObject var cam: CameraModel
+    @State private var car = LensCarousel()
+    @State private var startX: CGFloat?
 
     var body: some View {
         GeometryReader { g in
+            let p = g.size.height * 0.82 / 53
             ZStack {
                 RoundedRectangle(cornerRadius: g.size.height * 0.2, style: .continuous)
                     .fill(Color(white: 0.012))
@@ -73,6 +76,28 @@ struct InfoPanel: View {
                 .padding(.vertical, g.size.height * 0.09)
                 .padding(.horizontal, g.size.height * 0.13)
             }
+            .contentShape(Rectangle())
+            // swipe sideways = lens page (★ lenses); flips back to the status page 1.5 s after letting go
+            .gesture(DragGesture(minimumDistance: 8)
+                .onChanged { v in
+                    guard !cam.isFrontLens else { return }
+                    if startX == nil {
+                        startX = v.startLocation.x; car.dragging = true; car.until = .distantFuture
+                        if car.pos.isNaN { car.pos = 0 }
+                    }
+                    car.drag = Double((v.location.x - (startX ?? 0)) / p)
+                }
+                .onEnded { _ in
+                    guard startX != nil else { return }
+                    startX = nil
+                    let cols = max(60, Int((g.size.width - g.size.height * 0.26) / p))
+                    if case .some(let n) = car.release(cam.lensItems, mounted: cam.lensName, width: cols) { cam.mountLens(n) }
+                    car.until = Date().addingTimeInterval(1.5)
+                })
+            .simultaneousGesture(LongPressGesture(minimumDuration: 0.6).onEnded { _ in
+                guard !cam.isFrontLens else { return }
+                cam.lensCaseOpen = true; Haptics.tap()
+            })
         }
     }
 
@@ -84,6 +109,20 @@ struct InfoPanel: View {
         var px = DotPix(cols, rows)
         let W = Theme.lit, MID = Theme.litMid, RED = Theme.accent, SEP = Color(white: 0.22)
         let m = cam.currentMode
+        if now < car.until {                                   // lens page
+            let items = cam.lensItems
+            car.step(items, mounted: cam.lensName, width: cols)
+            for (k, n) in items.enumerated() {
+                let off = car.off(k, cols)
+                guard abs(off) < cols else { continue }
+                px.lensCardWide(n, mounted: n == cam.lensName, fav: n.map { cam.favLenses.contains($0) } ?? false, off: off, big: true)
+            }
+            px.text3x("LENS", 0, 0, RED)
+            let cur = items.firstIndex(where: { $0 == cam.lensName }) ?? 0
+            for k in 0..<items.count { px.set(cols - 1 - (items.count - 1 - k) * 3, 2, k == cur ? RED : Color(white: 0.33)) }
+            px.draw(ctx, size, shape: .rect, pad: 0)
+            return
+        }
 
         // row 1: ■ LOOK NAME (scrolls when long)
         let look = cam.label("LOOK").uppercased()
@@ -98,11 +137,14 @@ struct InfoPanel: View {
         for x in stride(from: 0, to: cols, by: 2) { px.set(x, 10, SEP) }
 
         // left: small details
+        let lensRow = cam.isFrontLens ? ("FILE", cam.label("FILE")) : ("LENS", cam.lensName ?? "FREE")
+        let mpRow = cam.isFrontLens ? cam.label("MP") : "\(cam.mpNow)MP"
         let left = [("WB", cam.label("WB")), ("ZOOM", Glitch.shared.render("ip.fl", cam.focalText, now)),
-                    ("RATIO", cam.label("RATIO")), ("FILE", cam.label("FILE")), ("MP", cam.label("MP"))]
+                    ("RATIO", cam.label("RATIO")), lensRow, ("MP", mpRow)]
         let leftW = 41
         for (i, row) in left.enumerated() {
-            let c: Color = row.0 == m ? RED : (row.0 == "ZOOM" ? W : MID)
+            var c: Color = row.0 == m ? RED : (row.0 == "ZOOM" || row.0 == "LENS" ? W : MID)
+            if row.0 == "MP" && !cam.isFrontLens && cam.mpNow < 8 { c = LensInk.orange }
             px.text7(String(row.1.prefix(7)), 0, 13 + i * 8, c)
         }
         for y in stride(from: 13, to: rows, by: 2) { px.set(leftW + 2, y, SEP) }

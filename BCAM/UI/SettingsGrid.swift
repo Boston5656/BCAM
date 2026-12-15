@@ -35,6 +35,14 @@ struct SettingsGridOverlay: View {
             }
             .padding(12)
         }
+        // swipe left / right = next / previous page
+        .simultaneousGesture(DragGesture(minimumDistance: 30).onEnded { v in
+            guard abs(v.translation.width) > abs(v.translation.height) * 1.5 else { return }
+            let n = CameraModel.settingsPages.count
+            cam.settingsPage = (cam.settingsPage + (v.translation.width < 0 ? 1 : n - 1)) % n
+            cam.settingsEditing = false
+            Haptics.tick()
+        })
     }
 
     private func tile(_ t: String, index: Int) -> some View {

@@ -218,8 +218,7 @@ extension CameraModel {
 
     /// Pinch on the viewfinder: continuous, no ramp lag.
     func pinchZoom(base: CGFloat, scale: CGFloat) {
-        noteZooming()
-        zoom = max(1, min(zoomBase * 20, base * scale))
+        zoom = clampZoom(base * scale)
         applyRoute(animated: false)
     }
 
@@ -416,8 +415,7 @@ extension CameraModel {
 
     /// Smooth zoom for touch sliders: short ramps instead of jumping the factor on every finger move.
     func slideZoom(_ z: CGFloat) {
-        noteZooming()
-        zoom = max(1, min(zoomBase * 20, z))
+        zoom = clampZoom(z)
         guard let route = resolveRoute() else { return }
         if route.0 !== device { applyRoute(animated: false); return }
         let target = route.1
