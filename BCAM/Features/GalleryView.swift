@@ -6,7 +6,7 @@ struct BottomStrip: View {
     var short = false
     var body: some View {
         if cam.galleryOpen && cam.galleryFull { GalleryBar(cam: cam) }
-        else { LEDBar(hist: cam.hist, name: cam.ledName, info: cam.galleryInfo, short: short) }
+        else { LEDBar(hist: cam.hist, name: cam.ledName, info: cam.galleryInfo, note: cam.toast, short: short) }
     }
 }
 
@@ -78,7 +78,7 @@ struct GalleryBar: View {
         let lo = Self.backW + 3, hi = shareX - 2
         // details first, so the keys paint over whatever runs past the edges
         if let r = shot, hi - lo > 20 {
-            let s = String(format: "%04d • ", r.number) + r.meta + " • " + r.look
+            let s = cam.toast.isEmpty ? String(format: "%04d • ", r.number) + r.meta + " • " + r.look : LEDBar.plain(cam.toast)
             let w = DotPix.w7(s)
             if w <= hi - lo { px.text7(s, lo + (hi - lo - w) / 2, 4, Theme.litMid) }
             else {
@@ -95,7 +95,7 @@ struct GalleryBar: View {
     }
 }
 
-/// Dot-matrix gallery inside the viewfinder: 4×2 pages, or one photo full size. Both follow the finger sideways.
+/// Dot-matrix gallery inside the viewfinder: 3×3 pages, or one photo full size. Both follow the finger sideways.
 struct GalleryOverlay: View {
     @ObservedObject var cam: CameraModel
     @ObservedObject var store = GalleryStore.shared
@@ -104,7 +104,7 @@ struct GalleryOverlay: View {
     @State private var panStart: CGSize = .zero
     @State private var dragX: CGFloat = 0
     @GestureState private var touching = false
-    private let per = 8
+    private let per = 9
 
     var body: some View {
         let items = store.items
@@ -127,7 +127,7 @@ struct GalleryOverlay: View {
         return d < 0 ? 1 : -1
     }
 
-    // MARK: 4×2 pages
+    // MARK: 3×3 pages
 
     private func grid(_ items: [ShotRecord], _ sel: Int) -> some View {
         VStack(spacing: 8) {
@@ -144,9 +144,6 @@ struct GalleryOverlay: View {
             } else {
                 GeometryReader { g in pager(items, sel, g.size) }
             }
-            Text("SWIPE  PAGE   ·   TAP AGAIN  VIEW")
-                .font(Theme.dot(9)).foregroundStyle(Color(white: 0.45))
-                .frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(12)
     }
@@ -181,16 +178,16 @@ struct GalleryOverlay: View {
     }
 
     private func pageView(_ items: [ShotRecord], _ page: Int, _ sel: Int, _ size: CGSize) -> some View {
-        let gap: CGFloat = 8
-        let cw = max(1, (size.width - gap * 3) / 4)
-        let ch = max(1, min(cw * 3 / 4, (size.height - gap) / 2))
+        let gap: CGFloat = 6
+        let cw = max(1, (size.width - gap * 2) / 3), ch = max(1, (size.height - gap * 2) / 3)      // nine cells fill the page exactly
         return VStack(alignment: .leading, spacing: gap) {
-            ForEach(0..<2, id: \.self) { row in
+            ForEach(0..<3, id: \.self) { row in
                 HStack(spacing: gap) {
-                    ForEach(0..<4, id: \.self) { col in
-                        let i = page * per + row * 4 + col
+                    ForEach(0..<3, id: \.self) { col in
+                        let i = page * per + row * 3 + col
                         Group {
-                            if items.indices.contains(i) { cell(items[i], idx: i, sel: sel) } else { Color.clear }
+                            if items.indices.contains(i) { cell(items[i], idx: i, sel: sel) }
+                            else { RoundedRectangle(cornerRadius: 6).strokeBorder(Color(white: 0.1), lineWidth: 1) }
                         }
                         .frame(width: cw, height: ch)
                     }
@@ -209,15 +206,11 @@ struct GalleryOverlay: View {
                     .background(Color.black.opacity(0.7))
                     .padding(4)
             }
-            .overlay(alignment: .topTrailing) {
-                Text(r.look).font(Theme.dot(8))
-                    .foregroundStyle(.white).padding(.horizontal, 3).background(Color.black.opacity(0.6)).padding(4)
-            }
-            .clipShape(RoundedRectangle(cornerRadius: 4))
-            .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(idx == sel ? Theme.accent : Color(white: 0.18), lineWidth: idx == sel ? 2 : 1))
+            .clipShape(RoundedRectangle(cornerRadius: 6))
+            .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(idx == sel ? Theme.accent : Color(white: 0.18), lineWidth: idx == sel ? 2 : 1))
             .contentShape(Rectangle())
             .onTapGesture {
-                if idx == sel { cam.galleryFull = true } else { cam.gallerySel = idx }
+                cam.gallerySel = idx; cam.galleryFull = true          // one tap opens the photo
                 Haptics.tick()
             }
     }

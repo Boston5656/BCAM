@@ -32,9 +32,9 @@ final class CameraModel: NSObject, ObservableObject {
                                             ["GRIP", "LUT+", "GALLERY", "FAVONLY", "VRES", "FPS", "NAME", "PILL", "RESET"],
                                             ["UI", "BODY", "DOTS", "SLIDER", "SHUTFX", "TIMER", "QUICK", "SOUND", "ABOUT"]]
     static let tileTitles = ["EV": "EXPOSURE", "WB": "WHITE BAL", "LOOK": "LOOK / LUT", "WMARK": "WATERMARK", "KEEP": "KEEP ORIGINAL",
-                             "LUT+": "IMPORT LUT", "GRIP": "GRIP", "GALLERY": "GALLERY", "FAVONLY": "LUT LIST", "VRES": "VIDEO RES", "FPS": "VIDEO FPS", "FX": "8/16 BIT", "MODE": "MODE", "NAME": "LED NAME", "PILL": "— KEY", "BODY": "BODY", "DOTS": "DOT COLOUR", "SLIDER": "SCROLL STRIP", "UI": "UI MODE", "SHUTFX": "SHUTTER FX", "TIMER": "SELF-TIMER", "QUICK": "QUICK MENU"]
+                             "LUT+": "IMPORT LUT", "GRIP": "GRIP", "GALLERY": "GALLERY", "FAVONLY": "LUT LIST", "VRES": "VIDEO RES", "FPS": "VIDEO FPS", "FX": "EFFECT", "MODE": "MODE", "NAME": "LED NAME", "PILL": "— KEY", "BODY": "BODY", "DOTS": "DOT COLOUR", "SLIDER": "SCROLL STRIP", "UI": "UI MODE", "SHUTFX": "SHUTTER FX", "TIMER": "SELF-TIMER", "QUICK": "QUICK MENU"]
     static let tileHints = ["EV": "RING", "SHUTTER": "LEFT KNOB", "ISO": "RIGHT KNOB", "LOOK": "ALL LUTS", "GRIP": "KNOB · SHORTCUT ›",
-                            "LUT+": ".CUBE · .PNG", "GALLERY": "PHOTOS ›", "WMARK": "WATERMARK", "KEEP": "SAVE CLEAN COPY", "FAVONLY": "★ ONLY", "FLASH": "LED / SCREEN", "RESET": "DEFAULTS", "MODE": "PHOTO / VIDEO", "NAME": "BOTTOM BAR", "PILL": "KEY FACE", "BODY": "SILVER / BLACK / WHITE", "DOTS": "ALL DISPLAYS", "SLIDER": "STRIP CONTROLS", "ABOUT": "VERSION", "UI": "CAMERA / PHONE", "SHUTFX": "PHONE KEY", "TIMER": "OFF · 3S · 10S", "QUICK": "CHOOSE ITEMS"]
+                            "LUT+": ".CUBE · .PNG", "GALLERY": "PHOTOS ›", "WMARK": "WATERMARK", "KEEP": "SAVE CLEAN COPY", "FAVONLY": "★ ONLY", "FLASH": "LED / SCREEN", "RESET": "DEFAULTS", "MODE": "PHOTO / VIDEO", "NAME": "BOTTOM BAR", "PILL": "KEY FACE", "BODY": "SILVER / BLACK / WHITE", "DOTS": "ALL DISPLAYS", "SLIDER": "STRIP CONTROLS", "ABOUT": "VERSION", "UI": "CAMERA / PHONE", "SHUTFX": "PHONE KEY", "TIMER": "OFF · 3S · 10S", "FX": "VHS · COMPACT · 8BIT", "QUICK": "CHOOSE ITEMS"]
     static let evValues: [Float] = (-9...9).map { Float((Double($0) / 3.0 * 10).rounded() / 10) }
     static let wbValues = [0] + Array(stride(from: 2300, through: 10000, by: 100))
     static let ratios: [(Int, Int)] = [(16, 9), (4, 3), (3, 2), (1, 1), (21, 9)]
@@ -558,7 +558,7 @@ final class CameraModel: NSObject, ObservableObject {
         case "ABOUT":
             let v = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? ""
             let route = device?.isVirtualDevice == true ? "MULTI" : "LOCKED"
-            toast = "B•CAM \(v) · \(route) · \(Self.mpOf(photoOut.maxPhotoDimensions))MP"
+            toast = "V\(v) • \(route) • \(Self.mpOf(photoOut.maxPhotoDimensions))MP"
             DispatchQueue.main.asyncAfter(deadline: .now() + 5) { self.toast = "" }
         default: openOptions(t)
         }
@@ -944,7 +944,7 @@ final class CameraModel: NSObject, ObservableObject {
         case "SOUND": return Sounds.shared.enabled ? "SOUND ON" : "SOUND OFF"
         case "WMARK": return (WatermarkStyle(rawValue: wmStyle) ?? .off).label
         case "MODE": return videoMode ? "VIDEO" : "PHOTO"
-        case "FX": return "FX " + Self.fxNames[max(0, min(2, fxIdx))]
+        case "FX": return "FX " + Self.fxNames[max(0, min(Self.fxNames.count - 1, fxIdx))]
         case "FLASH": return "FLASH " + Self.flashNames[max(0, min(2, flashIdx))]
         case "VRES": return Self.vresNames[max(0, min(1, vresIdx))]
         case "FPS": return "\(Self.fpsValues[max(0, min(2, fpsIdx))]) FPS"
@@ -1263,7 +1263,7 @@ final class CameraModel: NSObject, ObservableObject {
         if let r = store.array(forKey: "bcam.gripRev") as? [Bool], r.count == 3 { gripRev = r }
         if store.object(forKey: "bcam.flip") != nil { flipFront = store.bool(forKey: "bcam.flip") }
         wmStyle = max(0, min(WatermarkStyle.allCases.count - 1, g("wm", 0)))
-        fxIdx = max(0, min(2, g("fx", 0))); flashIdx = max(0, min(2, g("flash", 0)))
+        fxIdx = max(0, min(Self.fxNames.count - 1, g("fx", 0))); flashIdx = max(0, min(2, g("flash", 0)))
         vresIdx = max(0, min(1, g("vres", 0))); fpsIdx = max(0, min(2, g("fps", 1)))
         videoMode = store.bool(forKey: "bcam.video")
         favOnly = store.bool(forKey: "bcam.favOnly")
@@ -1298,11 +1298,15 @@ extension CameraModel: AVCaptureVideoDataOutputSampleBufferDelegate, AVCaptureAu
             f.setValue(img, forKey: kCIInputImageKey)
             img = f.outputImage ?? img
         }
-        if fxLevel > 0 { img = Self.applyFX(img, level: fxLevel) }
+        if fxLevel > 0 {
+            let rec = writerState == 1 || writerState == 2
+            let a = rec ? (recordAngle.isFinite ? Int(recordAngle.rounded()) : 0) : (renderer.turn ? 90 : 0)
+            img = Self.applyFX(img, level: fxLevel, angle: a)
+        }
         renderer.image = img
         if writerState == 1 || writerState == 2 { appendVideo(img, sampleBuffer) }
         frameCount += 1
-        if frameCount % 6 == 0 { computeHistogram(img) }
+        if frameCount % 3 == 0 { computeHistogram(img) }
     }
 
     func computeHistogram(_ img: CIImage) {

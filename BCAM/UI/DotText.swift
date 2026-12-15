@@ -1,4 +1,5 @@
 import SwiftUI
+import QuartzCore
 
 struct DotSegment {
     var text: String
@@ -53,6 +54,9 @@ struct LEDBar: View {
     var name = "ホ゛ストン"
     /// When set (gallery), replaces the clock and histogram.
     var info: String? = nil
+    /// Short message (FN ON, ABOUT, RESET…): takes the place of the clock while it lasts.
+    var note = ""
+    @State private var ease = HistEase()
     /// Narrow strip: no year in the date.
     var short = false
     private static let fmtShort: DateFormatter = {
@@ -76,7 +80,7 @@ struct LEDBar: View {
                 Capsule().fill(Color(white: 0.012))
                     .overlay(Capsule().strokeBorder(Color.black.opacity(0.7), lineWidth: 1))
                     .shadow(color: .white.opacity(0.7), radius: 0, x: 0, y: 1.5)
-                TimelineView(.animation(minimumInterval: 1.0 / 60)) { tl in
+                TimelineView(.animation) { tl in
                     Canvas { ctx, size in draw(ctx, size, tl.date) }
                 }
                 .padding(.vertical, g.size.height * 0.12)
@@ -85,12 +89,16 @@ struct LEDBar: View {
         }
     }
 
+    /// Only what the 5×7 font can show.
+    static func plain(_ s: String) -> String {
+        String(s.replacingOccurrences(of: "·", with: "•").map { Font7.has($0) ? $0 : " " })
+    }
+
     private func draw(_ ctx: GraphicsContext, _ size: CGSize, _ date: Date) {
         let rows = 15
         let p = size.height / CGFloat(rows)
         guard p > 0.5 else { return }
         let cols = Int(size.width / p)
-        let ox = (size.width - CGFloat(cols) * p) / 2
         var lit = [Int: Color]()
         func put(_ i: Int, _ j: Int, _ c: Color) { if i >= 0 && i < cols && j >= 0 && j < rows { lit[j * cols + i] = c } }
         let gy = 4
@@ -108,9 +116,21 @@ struct LEDBar: View {
         let d1 = 2 + name.count * 6 + 2
         for y in 2..<(rows - 2) { put(d1, y, sep) }
 
+        let msg = Self.plain(note)
+        let msgNow = Glitch.shared.render("strip.note", msg, date)      // also called while empty, so the next message scrambles in
+        if !msg.isEmpty {
+            let a = d1 + 3, b = cols - 2, w = msg.count * 6 - 1
+            if w <= b - a { text(msgNow, a, Theme.accent, a, b) }
+            else {
+                let L = w + 18, off = Int(date.timeIntervalSinceReferenceDate * 1000 / 45) % L
+                text(msg, a - off, Theme.accent, a, b); text(msg, a - off + L, Theme.accent, a, b)
+            }
+            drawDots(ctx, size, rows: rows, cols: cols, lit: lit)
+            return
+        }
         if let info = info {
             text(info, d1 + 3, Theme.lit, d1 + 3, cols - 2)
-            drawDots(ctx, rows: rows, cols: cols, p: p, ox: ox, lit: lit)
+            drawDots(ctx, size, rows: rows, cols: cols, lit: lit)
             return
         }
         let str = (short ? Self.fmtShort : Self.fmt).string(from: date)
@@ -131,33 +151,41 @@ struct LEDBar: View {
 
         let h0 = d2 + 3, hw = max(8, cols - 2 - h0)
         let top = 2, bot = rows - 3, hh = bot - top + 1
-        let hist = LiveData.shared.hist
-        if !hist.isEmpty {
+        let hist = ease.step(LiveData.shared.hist)
+        if hist.count > 1 {
             for i in 0..<hw {
-                let src = min(hist.count - 1, Int(Double(i) / Double(hw) * Double(hist.count)))
-                let v = hist[src].isFinite ? max(0, min(1, hist[src])) : 0
-                let n = Int((Double(v) * Double(hh)).rounded())
+                let f = Double(i) / Double(max(1, hw - 1)) * Double(hist.count - 1)
+                let s0 = min(hist.count - 2, Int(f)), fr = Float(f - Double(s0))
+                let v = hist[s0] * (1 - fr) + hist[s0 + 1] * fr
+                let tall = Double(v) * Double(hh), n = Int(tall)
                 let clip = (i < 2 || i > hw - 3) && v > 0.35
                 for k in 0..<n { put(h0 + i, bot - k, clip ? Theme.accent : (k == n - 1 ? Theme.lit : Color(white: 0.72))) }
+                let part = Int((tall - Double(n)) * 5)                  // the next dot fades in (5 steps) before it counts as lit
+                if part > 0 && n < hh { put(h0 + i, bot - n, (clip ? Theme.accent : Theme.lit).opacity(Double(part) * 0.2)) }
             }
         }
         for f in [0.0, 0.25, 0.5, 0.75, 1.0] { put(h0 + Int((f * Double(hw - 1)).rounded()), rows - 2, Color(white: 0.33)) }
 
-        drawDots(ctx, rows: rows, cols: cols, p: p, ox: ox, lit: lit)
+        drawDots(ctx, size, rows: rows, cols: cols, lit: lit)
     }
 
-    private func drawDots(_ ctx: GraphicsContext, rows: Int, cols: Int, p: CGFloat, ox: CGFloat, lit: [Int: Color]) {
-        var dim = Path()
-        var groups = [Color: Path]()
-        for j in 0..<rows {
-            for i in 0..<cols {
-                let c = lit[j * cols + i]
-                let r = p * (c == nil ? 0.2 : 0.38)
-                let rect = CGRect(x: ox + (CGFloat(i) + 0.5) * p - r, y: (CGFloat(j) + 0.5) * p - r, width: 2 * r, height: 2 * r)
-                if let c = c { groups[c, default: Path()].addEllipse(in: rect) } else { dim.addEllipse(in: rect) }
-            }
-        }
-        ctx.fill(dim, with: .color(Color(white: 0.08)))
-        for (c, path) in groups { ctx.fill(path, with: .color(c)) }
+    private func drawDots(_ ctx: GraphicsContext, _ size: CGSize, rows: Int, cols: Int, lit: [Int: Color]) {
+        var px = DotPix(cols, rows)
+        px.lit = lit
+        px.draw(ctx, size, shape: .rect, pad: 0)          // unlit dots come from the cached grid → cheap enough for every frame
+    }
+}
+
+/// Histogram that glides between measurements instead of jumping.
+final class HistEase {
+    private var v = [Float](repeating: 0, count: 64)
+    private var t = CACurrentMediaTime()
+
+    func step(_ target: [Float]) -> [Float] {
+        let now = CACurrentMediaTime(), dt = min(0.1, max(0, now - t)); t = now
+        guard target.count == v.count else { return target }
+        let k = Float(1 - exp(-dt * 11))
+        for i in v.indices where target[i].isFinite { v[i] += (max(0, min(1, target[i])) - v[i]) * k }
+        return v
     }
 }

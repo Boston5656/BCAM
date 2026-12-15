@@ -61,17 +61,6 @@ struct Viewfinder: View {
                     .padding(.top, 10)
                     .allowsHitTesting(false)
                 }
-                if !cam.toast.isEmpty {
-                    Text(cam.toast)
-                        .font(Theme.dot(12))
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 12).padding(.vertical, 6)
-                        .background(Color.black.opacity(0.8)).clipShape(Capsule())
-                        .frame(width: g.size.width, height: g.size.height, alignment: .bottom)
-                        .padding(.bottom, 14)
-                        .allowsHitTesting(false)
-                }
-
                 if cam.showPlayback {
                     ZStack {
                         Color.black

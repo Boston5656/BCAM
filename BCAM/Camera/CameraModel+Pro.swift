@@ -5,7 +5,7 @@ import UIKit
 
 // Video, option sub-menus, LUT favourites, 8/16-bit FX, flash and smooth zoom.
 extension CameraModel {
-    static let fxNames = ["OFF", "8BIT", "16BIT"]
+    static let fxNames = ["OFF", "8BIT", "16BIT", "VHS", "COMPACT"]
     static let flashNames = ["OFF", "AUTO", "ON"]
     static let vresNames = ["4K", "1080P"]
     static let fpsValues = [24, 30, 60]
@@ -177,8 +177,11 @@ extension CameraModel {
     // MARK: - 8 / 16-bit FX
 
     /// Pixel blocks + reduced palette. Block size is relative to the frame width, so preview, photo and video match.
-    static func applyFX(_ img: CIImage, level: Int) -> CIImage {
+    /// `angle`: how far the frame is turned for viewing (VHS lines must run across the upright picture).
+    static func applyFX(_ img: CIImage, level: Int, angle: Int = 0) -> CIImage {
         guard level > 0 else { return img }
+        if level == 3 { return TapeFX.vhs(img, angle: angle) }
+        if level == 4 { return TapeFX.compact(img, angle: angle) }
         let e = img.extent
         let blocks: CGFloat = level == 1 ? 120 : 240
         let px = CIFilter(name: "CIPixellate")
