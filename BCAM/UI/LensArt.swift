@@ -1,4 +1,5 @@
 import SwiftUI
+import Foundation
 import QuartzCore
 
 // Lens case drawing: flat side view in dots (front element to the LEFT, mount to the right), cards, the case list,
@@ -301,7 +302,8 @@ struct PhoneZoomScreen: View {
 
     private func fx(_ f: CGFloat) -> CGFloat {
         let shown = CGFloat(ease.last ?? Double(cam.focalNow))
-        return CGFloat(cols) / 2 + (log2(f) - log2(max(1, shown))) / span * CGFloat(cols) / 2
+        let d: Double = (Foundation.log2(Double(f)) - Foundation.log2(Double(max(1, shown)))) / Double(span)
+        return CGFloat(cols) / 2 + CGFloat(d) * CGFloat(cols) / 2
     }
 
     private func draw(_ ctx: GraphicsContext, _ size: CGSize) {

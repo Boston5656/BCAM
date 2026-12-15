@@ -1,4 +1,5 @@
 import SwiftUI
+import Foundation
 import UniformTypeIdentifiers
 
 /// 3×5 mini font for the PHONE info header.
@@ -425,7 +426,8 @@ struct PhoneZoom: View {
 
     private func fx(_ f: CGFloat, _ cols: Int) -> CGFloat {
         let shown = CGFloat(ease.last ?? Double(cam.focalNow))
-        return CGFloat(cols) / 2 + (log2(f) - log2(max(1, shown))) / span * CGFloat(cols) / 2
+        let d: Double = (Foundation.log2(Double(f)) - Foundation.log2(Double(max(1, shown)))) / Double(span)
+        return CGFloat(cols) / 2 + CGFloat(d) * CGFloat(cols) / 2
     }
 
     private func draw(_ ctx: GraphicsContext, _ size: CGSize, _ now: Date) {
