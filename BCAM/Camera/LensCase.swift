@@ -88,3 +88,41 @@ extension CameraModel {
         return lensName.map { "\($0) · " + f } ?? f
     }
 }
+
+// MARK: - shooting program (swipe the top display in CAMERA mode): P all auto · S shutter set · M shutter + ISO set
+extension CameraModel {
+    var program: String { shIdx == 0 && isoIdx == 0 ? "P" : (isoIdx == 0 ? "S" : (shIdx == 0 ? "I" : "M")) }
+
+    func cycleProgram(_ dir: Int) {
+        let order = ["P", "S", "M"]
+        let i = order.firstIndex(of: program) ?? 2
+        setProgram(order[(i + dir + order.count) % order.count])
+    }
+
+    /// Entering S / M starts from what the camera is doing now, so the picture doesn't jump.
+    func setProgram(_ p: String) {
+        let w = manualActive
+        func nearSh() -> Int {
+            let t = max(liveShutter, 1e-5)
+            return 1 + (shValues.indices.min { abs(log(shValues[$0] / t)) < abs(log(shValues[$1] / t)) } ?? 0)
+        }
+        func nearISO() -> Int {
+            let t = Double(max(liveISO, 1))
+            return 1 + (isoValues.indices.min { abs(log(Double(isoValues[$0]) / t)) < abs(log(Double(isoValues[$1]) / t)) } ?? 0)
+        }
+        switch p {
+        case "P": shIdx = 0; isoIdx = 0; if let m = Self.modes.firstIndex(of: "EV") { mode = m }
+        case "S":
+            if shIdx == 0, !shValues.isEmpty { shIdx = nearSh() }
+            isoIdx = 0; if let m = Self.modes.firstIndex(of: "SHUTTER") { mode = m }
+        default:
+            if shIdx == 0, !shValues.isEmpty { shIdx = nearSh() }
+            if isoIdx == 0, !isoValues.isEmpty { isoIdx = nearISO() }
+            if let m = Self.modes.firstIndex(of: "SHUTTER") { mode = m }
+        }
+        menuOpen = false
+        manualChanged(from: w) { applyExposure() }
+        save()
+        Haptics.tap()
+    }
+}

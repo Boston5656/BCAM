@@ -494,7 +494,8 @@ extension CameraModel {
     /// Top display: what the strip is changing (for a moment), otherwise the usual readout.
     var topDisplay: String {
         if Date() < stripUntil { return stripTarget == "ZOOM" ? focalText : label(stripTarget) }
-        return topText
+        if galleryOpen || settingsOpen { return topText }
+        return program + " " + topText          // P / S / M first (swipe the display to change)
     }
 
     /// ● key: PHOTO ⇄ VIDEO (in sub-menus / gallery / settings it still selects).

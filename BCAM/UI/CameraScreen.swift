@@ -68,6 +68,12 @@ struct CameraScreen: View {
                         }
                     } else {
                         GlitchPanel(key: "top", accent: { true }, text: { cam.topDisplay })
+                            .contentShape(Rectangle())
+                            // swipe sideways = shooting program P · S · M
+                            .gesture(DragGesture(minimumDistance: 14).onEnded { v in
+                                guard abs(v.translation.width) > abs(v.translation.height) else { return }
+                                cam.cycleProgram(v.translation.width < 0 ? 1 : -1)
+                            })
                     }
                 }
                 .frame(height: topH)

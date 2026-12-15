@@ -87,7 +87,7 @@ struct PhoneScreen: View {
                     PhoneZoomScreen(cam: cam).clipped()
                 }
                 .frame(width: rw, height: scrH)
-                keyRow(width: rw, height: keysH).padding(.top, gap).zIndex(2)
+                keyCluster(width: rw, height: keysH * 1.35).zIndex(2)
                 Spacer(minLength: 0)
                 LEDBar(hist: cam.hist, name: cam.ledName, info: cam.galleryInfo, short: true).frame(width: rw, height: barH)
                     .allowsHitTesting(false)
@@ -120,6 +120,29 @@ struct PhoneScreen: View {
         .frame(width: w, height: h)
     }
 
+    /// Landscape: GALLERY · big SHOOTING in the middle · SETTING, with the focus key up between SHOOTING and SETTING
+    /// (a small triangle). Every key is placed by position so what you see is exactly where you press.
+    private func keyCluster(width w: CGFloat, height H: CGFloat) -> some View {
+        let k = min(H * 0.66, w * 0.2), af = k * 0.52
+        let shootW = w * 0.44, shootH = shootW / 3.1
+        let rowY = H - k / 2
+        let shootR = w / 2 + shootW / 2, setL = w - k
+        let afX = (shootR + setL) / 2, afY = rowY - k * 0.62
+        return ZStack(alignment: .topLeading) {
+            galleryKey.frame(width: k, height: k).contentShape(Rectangle()).position(x: k / 2, y: rowY)
+            shootKey(aspect: 3.1).frame(width: shootW, height: shootH).contentShape(Rectangle()).position(x: w / 2, y: rowY)
+            focusKey.frame(width: af, height: af).contentShape(Rectangle()).position(x: afX, y: afY)
+            settingKey.frame(width: k, height: k).contentShape(Rectangle()).position(x: w - k / 2, y: rowY)
+        }
+        .frame(width: w, height: H)
+    }
+
+    private var settingKey: some View {
+        ScreenKey(cols: 19, rows: 19, action: { if cam.settingsOpen { cam.settingsOpen = false } else { cam.openSettings() } }) { px, _ in
+            px.bitmap(PhoneIcons.gear, 5, 5, cam.settingsOpen ? Theme.accent : Theme.lit)
+        }
+    }
+
     private var galleryKey: some View {
         ScreenKey(cols: 19, rows: 19, live: cam.countdownEnd != nil, fps: 20,
                   action: { if cam.countdownEnd == nil { if cam.galleryOpen { cam.galleryOpen = false } else { cam.openGallery() } } }) { px, d in
@@ -143,10 +166,14 @@ struct PhoneScreen: View {
         }
     }
 
-    private var shootKey: some View {
-        ScreenKey(wide: true, aspect: 4.2, shape: .capsule, cols: 60, rows: 11, live: true, fps: 30,
+    private var shootKey: some View { shootKey(aspect: 4.2) }
+
+    private func shootKey(aspect: CGFloat) -> some View {
+        // fewer columns on a taller key → bigger letters
+        let C = aspect < 3.6 ? 52 : 60, R = aspect < 3.6 ? 14 : 11
+        return ScreenKey(wide: true, aspect: aspect, shape: .capsule, cols: C, rows: R, live: true, fps: 30,
                   action: { cam.phoneShoot() }) { px, d in
-            let y = 2
+            let y = (R - 7) / 2
             if cam.countdownEnd != nil {
                 px.center7("TIMER", y, Int(d.timeIntervalSinceReferenceDate * 4) % 2 == 0 ? Theme.accent : Theme.lit)
                 return
@@ -156,17 +183,17 @@ struct PhoneScreen: View {
                 return
             }
             let txt = cam.videoMode ? "RECORD" : "SHOOTING"
-            let w = DotPix.w7(txt), cx = (60 - w) / 2
+            let w = DotPix.w7(txt), cx = (C - w) / 2
             let e = d.timeIntervalSince(cam.shotAt)
             if cam.shutFx == 1 && e < 1.0 {
                 let tick = Int(d.timeIntervalSinceReferenceDate * 1000 / 40)
                 let pool = Glitch.pool
                 if e < 0.13 {                                    // flash: whole key lit
-                    for yy in 0..<11 { for xx in 0..<60 { px.set(xx, yy, Theme.lit) } }
+                    for yy in 0..<R { for xx in 0..<C { px.set(xx, yy, Theme.lit) } }
                 } else if e < 0.62 {                             // katakana + letters jitter
                     var s = ""
                     for i in 0..<9 { s.append(pool[abs(tick &* 11 &+ i &* 17 &+ i * i * 7) % pool.count]) }
-                    px.text7(s, (60 - DotPix.w7(s)) / 2 + (tick % 3) - 1, y, Theme.lit)
+                    px.text7(s, (C - DotPix.w7(s)) / 2 + (tick % 3) - 1, y, Theme.lit)
                 } else {                                         // lock back in, left → right
                     let k = Int((e - 0.62) * 1000 / 45)
                     var s = ""
@@ -177,7 +204,7 @@ struct PhoneScreen: View {
             }
             let c = (cam.shutFx == 0 && e < 0.3) ? Theme.accent : Theme.lit
             let m = d.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 5)
-            if m < 1.1 { px.text7(txt, Int(-Double(w) + Double(60 + w) * m / 1.1), y, c) }   // runs left → right every 5 s
+            if m < 1.1 { px.text7(txt, Int(-Double(w) + Double(C + w) * m / 1.1), y, c) }   // runs left → right every 5 s
             else { px.text7(txt, cx, y, c) }
         }
     }
