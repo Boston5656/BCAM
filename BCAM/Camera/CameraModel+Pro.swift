@@ -409,15 +409,9 @@ extension CameraModel {
     // MARK: PHONE mode
     /// Upright PHONE layout → frames rotated 90° (portrait) for both cameras; otherwise back camera 0°, front follows its observer.
     func applyPhoneAngle() {
-        let front = isFrontLens
-        guard phonePortrait || !front else { return }
-        let a: CGFloat = phonePortrait ? 90 : 0
-        sessionQ.async {
-            guard let conn = self.videoOut.connection(with: .video), conn.isVideoRotationAngleSupported(a) else { return }
-            conn.videoRotationAngle = a
-            self.connAngle = a
-            DispatchQueue.main.async { self.updateRenderRatio() }
-        }
+        // The capture stays landscape on every lens (lens hops can't reset it); the renderer turns the picture instead.
+        renderer.turn = uiMode == "PHONE" && phonePortrait
+        updateRenderRatio()
     }
 
     /// Smooth zoom for touch sliders: short ramps instead of jumping the factor on every finger move.

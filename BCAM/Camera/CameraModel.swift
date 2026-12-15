@@ -1026,7 +1026,7 @@ final class CameraModel: NSObject, ObservableObject {
         afTarget = point
         afStamp = Date()
         focusBeepAt = Date()
-        let upright = Int(connAngle.rounded()) % 180 == 90
+        let upright = renderer.turn
         let cs = PreviewRenderer.cropSize(frameAspect: upright ? 1 / frameAspect : frameAspect, ratio: renderer.ratio)
         var p = CGPoint(x: (1 - cs.width) / 2 + point.x * cs.width, y: (1 - cs.height) / 2 + point.y * cs.height)
         if upright { p = CGPoint(x: p.y, y: 1 - p.x) }          // back to sensor (landscape) coordinates
@@ -1067,8 +1067,7 @@ final class CameraModel: NSObject, ObservableObject {
         let r = Self.ratios[ratioIdx]
         let base = CGFloat(r.0) / CGFloat(r.1)
         let r0 = videoMode ? 16.0 / 9.0 : base   // camera mode: viewfinder never rotates; the saved photo does
-        let upright = Int(connAngle.rounded()) % 180 == 90
-        renderer.ratio = upright ? 1 / r0 : r0
+        renderer.ratio = renderer.turn ? 1 / r0 : r0
     }
 
     // MARK: capture

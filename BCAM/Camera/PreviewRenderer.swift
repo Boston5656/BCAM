@@ -18,6 +18,8 @@ final class PreviewRenderer: NSObject, MTKViewDelegate {
 
     /// width / height of the visible crop (already swapped when the camera is held upright)
     var ratio: CGFloat = 16.0 / 9.0
+    /// PHONE mode held upright: turn the (always landscape) frames a quarter turn for display.
+    var turn = false
 
     var image: CIImage? {
         get { lock.lock(); defer { lock.unlock() }; return _image }
@@ -73,7 +75,8 @@ final class PreviewRenderer: NSObject, MTKViewDelegate {
         let live = _image
         lock.unlock()
         for (img0, isLive) in [(hold, false), (live, true)] {
-            guard let img = img0, img.extent.width > 0 else { continue }
+            guard let img1 = img0, img1.extent.width > 0 else { continue }
+            let img = turn ? img1.oriented(.right) : img1
             if hold != nil && isLive && mix <= 0 { continue }
             let e = img.extent
             let cs = Self.cropSize(frameAspect: e.width / e.height, ratio: ratio)
