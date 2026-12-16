@@ -6,10 +6,10 @@ import UIKit
 
 // 3D mode: main lens + ultra wide in one press → both eyes, depth, a spatial photo for Photos and a loop to share.
 extension CameraModel {
-    static let modeNames = ["PHOTO", "VIDEO", "3D"]
+    static let modeNames = ["PHOTO", "VIDEO", "3D", "3DCAM"]
     static let circleNames = ["BLACK", "WHITE", "CLEAR PNG"]
 
-    var captureMode: Int { stereoMode ? 2 : (videoMode ? 1 : 0) }
+    var captureMode: Int { stereoMode ? (stereoCam ? 3 : 2) : (videoMode ? 1 : 0) }
 
     func say(_ s: String, _ t: Double = 2.5) {
         toast = s
@@ -19,28 +19,29 @@ extension CameraModel {
     /// Each mode keeps its own picture shape (3D starts with 3:4, like the Reto).
     func setCaptureMode(_ m: Int) {
         let old = captureMode
-        guard m != old, (0...2).contains(m), !isRecording else { return }
-        if m == 2 {
+        guard m != old, (0...3).contains(m), !isRecording else { return }
+        if m >= 2 {
             guard let d = AVCaptureDevice.default(.builtInDualWideCamera, for: .video, position: .back) else { say("3D NOT SUPPORTED"); return }
             stereoDevice = d
             if isFrontLens { afTarget = nil; selectLens(lenses.indices.contains(lastBackIdx) ? lastBackIdx : 0) }
         }
-        var mem = (store.array(forKey: "bcam.ratioMem") as? [Int]).flatMap { $0.count == 3 ? $0 : nil } ?? [ratioIdx, 0, 10]
+        var mem = (store.array(forKey: "bcam.ratioMem") as? [Int]).flatMap { $0.count == 4 ? $0 : ($0.count == 3 ? $0 + [10] : nil) } ?? [ratioIdx, 0, 10, 10]
         mem[old] = ratioIdx
         store.set(mem, forKey: "bcam.ratioMem")
-        if old == 2 {
+        if old >= 2 && m < 2 {
             stereoMode = false
             zoom = clampZoom(stereoZoomBack)
         }
         if (m == 1) != videoMode { setVideoMode(m == 1) }
-        if m == 2 {
+        stereoCam = m == 3
+        if m >= 2 && old < 2 {
             stereoZoomBack = zoom
             stereoMode = true
             zoom = zoomBase
             if manualActive { say("3D • AUTO EXPOSURE") }
         }
         ratioIdx = max(0, min(Self.ratios.count - 1, mem[m]))
-        if old == 2 || m == 2 { applyRoute(animated: false) }
+        if (old >= 2) != (m >= 2) { applyRoute(animated: false) } else { updateRenderRatio() }
         save()
     }
 
@@ -120,16 +121,17 @@ extension CameraModel {
         let q = (((Int(job.angle.isFinite ? job.angle.rounded() : 0) / 90) % 4) + 4) % 4
         // seen from behind the screen held sideways (island on the left) the ultra wide is the left lens
         guard let raw = StereoPair.build(a: a, b: b, hint: 0.54, bIsLeft: !job.swap, quarter: q, ratio: Self.upright(job.ratio, q % 2 == 1),
-                                         focus: job.focus, swapped: job.swap, circle: job.circle.map { $0 == 1 ? 2 : 1 } ?? 0, ctx: ciContext) else { return false }
+                                         focus: job.focus, swapped: job.swap, circle: job.circle.map { $0 == 1 ? 2 : 1 } ?? 0, cam: job.cam, ctx: ciContext) else { return false }
         let pair = styled(raw, job)
         let exif = a.properties[kCGImagePropertyExifDictionary as String] as? [String: Any] ?? [:]
         let t = exif[kCGImagePropertyExifExposureTime as String] as? Double ?? 0
         let iso = (exif[kCGImagePropertyExifISOSpeedRatings as String] as? [Int])?.first ?? 0
-        let meta = "3D • 24MM • \(Self.shutterLabel(t)) • ISO\(iso)"
+        let meta = (job.cam ? "3DCAM" : "3D") + " • 24MM • \(Self.shutterLabel(t)) • ISO\(iso)"
         var keep: [CFString: Any] = [:]
         for k in [kCGImagePropertyExifExposureTime, kCGImagePropertyExifISOSpeedRatings, kCGImagePropertyExifFNumber, kCGImagePropertyExifDateTimeOriginal] {
             if let v = exif[k as String] { keep[k] = v }
         }
+        if job.cam { return storeLoop(pair, number: job.number, meta: meta, look: job.look.name) }
         return storeStereo(pair, exif: keep, number: job.number, meta: meta, look: job.look.name)
     }
 
@@ -141,14 +143,40 @@ extension CameraModel {
 
     /// LUT + effect on both eyes.
     private func styled(_ p: StereoPair, _ job: ShotJob) -> StereoPair {
-        guard job.look.data != nil || job.fx > 0 else { return p }
+        guard job.look.data != nil || job.fx > 0 || job.mist > 0 else { return p }
         var o = p
         func go(_ x: Pixels) -> Pixels {
             guard let cg = x.cgImage else { return x }
-            return Pixels(Self.applyFX(job.look.apply(CIImage(cgImage: cg)), level: job.fx), w: x.w, h: x.h, ctx: ciContext)
+            return Pixels(Self.applyFX(job.look.apply(Mist.apply(CIImage(cgImage: cg), level: job.mist)), level: job.fx, angle: 90 * (p.info.turn ?? 0)), w: x.w, h: x.h, ctx: ciContext)
         }
         o.left = go(p.left); o.right = go(p.right)
         return o
+    }
+
+    /// processQ: 3DCAM → the finished loop (video or GIF) goes to Photos, both pictures stay in the app.
+    private func storeLoop(_ pair: StereoPair, number: Int, meta: String, look: String) -> Bool {
+        guard let name = StereoStore.save(pair) else { return false }
+        let views = stereoViews + 2, speed = stereoSpeed, gif = stereoOut == 1
+        guard let url = gif ? Wiggle.gif(pair, views: views, speed: speed, ctx: ciContext) : Wiggle.video(pair, views: views, speed: speed, ctx: ciContext) else {
+            StereoStore.delete(name); return false
+        }
+        let thumb = pair.mainPicture.turned(pair.info.turn ?? 0).cgImage.map { UIImage(cgImage: $0) }
+        var newID: String?
+        PHPhotoLibrary.shared().performChanges({
+            let req = PHAssetCreationRequest.forAsset()
+            req.addResource(with: gif ? .photo : .video, fileURL: url, options: nil)
+            newID = req.placeholderForCreatedAsset?.localIdentifier
+        }, completionHandler: { ok, _ in
+            try? FileManager.default.removeItem(at: url)
+            if ok, let id = newID {
+                GalleryStore.shared.add(ShotRecord(id: id, number: number, date: Date(), meta: meta, look: look, stereo: name, cam: true))
+            } else { StereoStore.delete(name) }
+            DispatchQueue.main.async {
+                if ok { self.lastPhoto = thumb; self.shots += 1; self.save() }
+                self.say(ok ? "3DCAM READY" : "3DCAM NOT SAVED", 2)
+            }
+        })
+        return true
     }
 
     /// processQ: spatial photo → Photos, eyes + depth → app.
@@ -188,10 +216,10 @@ extension CameraModel {
         guard !exporting else { return }
         exporting = true
         toast = "MAKING 3D"
-        let strength = stereoDepth, speed = stereoSpeed, gif = stereoOut == 1, swap = stereoSwap
+        let views = stereoViews + 2, speed = stereoSpeed, gif = stereoOut == 1, swap = stereoSwap
         viewQ.async {
             let url = StereoStore.load(name, swap: swap, ctx: self.ciContext).flatMap {
-                gif ? Wiggle.gif($0, strength: strength, speed: speed, ctx: self.ciContext) : Wiggle.video($0, strength: strength, speed: speed, ctx: self.ciContext)
+                gif ? Wiggle.gif($0, views: views, speed: speed, ctx: self.ciContext) : Wiggle.video($0, views: views, speed: speed, ctx: self.ciContext)
             }
             DispatchQueue.main.async {
                 self.exporting = false

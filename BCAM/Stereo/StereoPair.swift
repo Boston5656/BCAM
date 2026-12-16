@@ -68,11 +68,27 @@ struct StereoPair {
         var swapped: Bool             // value of the L ⇄ R setting when it was made
         var circle: Int               // 0 none · 1 black · 2 white
         var real: Bool                // both eyes come from a lens (false: second eye worked out from depth)
+        var main: Int? = nil          // 1 left / 2 right eye is the sharp main lens
+        var turn: Int? = nil          // clockwise quarter turns still to do (3DCAM keeps both lenses side by side)
         var fixed: Bool? = nil        // the file itself says which eye is which → the L ⇄ R setting doesn't apply
     }
     var left: Pixels, right: Pixels
     var dl: [Float], dr: [Float]
     var info: Info
+
+    static let width = 2176           // about what the ultra wide really has left at 24 mm
+
+    var mainEye: Int { info.main ?? (info.real && !info.swapped ? 2 : 1) }
+    var mainPicture: Pixels { mainEye == 1 ? left : right }
+    /// Depth of the main picture, smoothed for drawing it as one sheet.
+    func mainSheet() -> [Float] { Self.sheet(mainEye == 1 ? dl : dr, info.dw, info.dh) }
+
+    static func sheet(_ d: [Float], _ w: Int, _ h: Int) -> [Float] {
+        var o = d
+        let n = Double(max(w, h)) / 640
+        bc_sheet_depth(d, Int32(w), Int32(h), Int32(max(2, (7 * n).rounded())), Int32(max(2, (8 * n).rounded())), &o)
+        return o
+    }
 
     static func turn<T>(_ s: UnsafePointer<T>, _ w: Int, _ h: Int, _ q: Int, _ d: UnsafeMutablePointer<T>) {
         switch q {
@@ -93,16 +109,24 @@ struct StereoPair {
     /// `quarter`: clockwise quarter turns that make the picture upright. `ratio`: wanted width : height of the upright picture.
     /// `focus`: point (0…1, in the cropped picture) that should stand still.
     static func build(a: CIImage, b: CIImage, hint: Float, bIsLeft: Bool, quarter: Int, ratio: CGFloat?, focus: CGPoint,
-                      swapped: Bool, circle: Int, ctx: CIContext) -> StereoPair? {
+                      swapped: Bool, circle: Int, cam: Bool = false, ctx: CIContext) -> StereoPair? {
+        // 3DCAM: two untouched pictures, so stay in sensor orientation and turn at the very end
+        if cam, quarter != 0 {
+            let f = quarter == 1 ? CGPoint(x: focus.y, y: 1 - focus.x) : (quarter == 2 ? CGPoint(x: 1 - focus.x, y: 1 - focus.y) : CGPoint(x: 1 - focus.y, y: focus.x))
+            var p = build(a: a, b: b, hint: hint, bIsLeft: bIsLeft, quarter: 0, ratio: ratio.map { quarter % 2 == 1 ? 1 / $0 : $0 }, focus: f,
+                          swapped: swapped, circle: circle, ctx: ctx)
+            p?.info.turn = quarter
+            return p
+        }
         let asp = a.extent.height / a.extent.width
-        let W = 1600, H = Int((1600 * asp / 2).rounded()) * 2
+        let W = min(Self.width, Int(a.extent.width / 2) * 2), H = Int((CGFloat(W) * asp / 2).rounded()) * 2
         let pa = Pixels(a, w: W, h: H, ctx: ctx)
         // same shape as A, as many pixels as the other lens has to offer
         var bb = b
         let e = b.extent, bh = e.width * asp
         if bh <= e.height + 1 { bb = b.cropped(to: CGRect(x: e.minX, y: e.midY - min(bh, e.height) / 2, width: e.width, height: min(bh, e.height))) }
         else { let bw = e.height / asp; bb = b.cropped(to: CGRect(x: e.midX - bw / 2, y: e.minY, width: bw, height: e.height)) }
-        let BW = min(3200, Int(bb.extent.width)), BH = Int((CGFloat(BW) * asp).rounded())
+        let BW = min(4032, Int(bb.extent.width)), BH = Int((CGFloat(BW) * asp).rounded())
         let pb = Pixels(bb, w: BW, h: BH, ctx: ctx)
 
         let dw = 640, dh = Int((640 * asp).rounded())
@@ -142,22 +166,22 @@ struct StereoPair {
 
         var L = bIsLeft ? other : pa, R = bIsLeft ? pa : other
         var dl = bIsLeft ? db : da, dr = bIsLeft ? da : db
-        var real = true
+        var real = true, main = bIsLeft ? 2 : 1
         var mw = dw, mh = dh
         switch quarter {
         case 2:                                   // upside down: the eyes trade places
             let t = L.turned(2); L = R.turned(2); R = t
             let td = turned(dl, dw, dh, 2); dl = turned(dr, dw, dh, 2); dr = td
+            main = 3 - main
         case 1, 3:                                // upright phone: lenses sit above each other → keep the depth, work out a sideways eye
-            real = false
+            real = false; main = 1
             let k = Float(W) / Float(H)
             L = pa.turned(quarter)
             dl = turned(da, dw, dh, quarter).map { $0 * k }
             mw = dh; mh = dw
             R = Pixels(w: L.w, h: L.h)
-            dr = [Float](repeating: 0, count: mw * mh)
-            let lo = bc_percentile(dl, Int32(dl.count), 0.005), hi = bc_percentile(dl, Int32(dl.count), 0.995)
-            bc_second_eye(L.data, Int32(L.w), Int32(L.h), dl, Int32(mw), Int32(mh), lo, hi, &R.data, &dr)
+            dr = dl
+            bc_sheet(L.data, Int32(L.w), Int32(L.h), sheet(dl, mw, mh), Int32(mw), Int32(mh), 1, 0, 0, 1, &R.data)
         default: break
         }
 
@@ -172,7 +196,7 @@ struct StereoPair {
         let cl = cut(dl), cr = cut(dr)
         let lo = bc_percentile(cl, Int32(cl.count), 0.005), hi = bc_percentile(cl, Int32(cl.count), 0.995)
         return StereoPair(left: L.cropped(x: cx, y: cy, w: cw, h: ch), right: R.cropped(x: cx, y: cy, w: cw, h: ch), dl: cl, dr: cr,
-                          info: Info(dw: sw, dh: sh, lo: lo, hi: max(hi, lo + 0.002), d0: 0, swapped: swapped, circle: circle, real: real))
+                          info: Info(dw: sw, dh: sh, lo: lo, hi: max(hi, lo + 0.002), d0: 0, swapped: swapped, circle: circle, real: real, main: main))
     }
 
     /// Eyes exchanged (near becomes far).
@@ -182,6 +206,7 @@ struct StereoPair {
         p.dl = dr.map { -$0 }; p.dr = dl.map { -$0 }
         p.info.lo = -info.hi; p.info.hi = -info.lo; p.info.d0 = -info.d0
         p.info.swapped.toggle()
+        p.info.main = 3 - mainEye
         return p
     }
 
@@ -189,26 +214,19 @@ struct StereoPair {
 
     static let depthNames = ["SOFT", "NORMAL", "STRONG"]
 
-    /// How far the viewpoint travels (1 = exactly from one lens to the other). Scenes with little depth get a longer way.
+    /// How far the viewpoint travels when tilting (1 = from one lens to the other), around the main lens: at rest it is the untouched photo.
     static func span(_ i: Info, strength: Int) -> Float {
         let k = max(0, min(2, strength))
-        let wanted: [Float] = [0.025, 0.045, 0.07], longest: [Float] = [1.2, 1.7, 2.4]
+        let wanted: [Float] = [0.02, 0.035, 0.055], longest: [Float] = [1.0, 1.5, 2.2]
         let reach: Float = wanted[k] / max(0.002, i.hi - i.lo)
-        return max(0.5, min(longest[k], reach))
+        return max(0.4, min(longest[k], reach))
     }
 
     /// Enlarged just enough that no empty edge ever shows.
     static func zoom(_ i: Info, span: Float) -> Float {
         let far: Float = max(abs(i.lo - i.d0), abs(i.hi - i.d0))
-        let m: Float = min(0.08, 0.5 * span * far + 0.5 * abs(i.d0))
+        let m: Float = min(0.06, 0.5 * span * far)
         return 1 / (1 - 2 * m)
-    }
-
-    func view(_ t: Float, zoom: Float) -> Pixels {
-        var o = Pixels(w: left.w, h: left.h)
-        bc_view(left.data, right.data, Int32(left.w), Int32(left.h), dl, dr, Int32(info.dw), Int32(info.dh),
-                t, info.d0, zoom, info.lo, info.hi, &o.data)
-        return o
     }
 
     // MARK: spatial photo (opens as a spatial photo in Apple Photos)
@@ -219,7 +237,7 @@ struct StereoPair {
         guard let dst = CGImageDestinationCreateWithData(out, UTType.heic.identifier as CFString, 2,
                                                          [kCGImagePropertyPrimaryImage: 0] as CFDictionary) else { return nil }
         let w = Double(left.w), h = Double(left.h)
-        let focal = 1600.0 * 0.676                     // 24 mm lens on the 1600-wide 4:3 picture
+        let focal = Double(Self.width) * 0.676         // 24 mm lens on the full 4:3 picture
         let shift = Int(max(-0.1, min(0.1, Double(info.hi))) * 1e4)
         func props(_ isLeft: Bool) -> CFDictionary {
             var p: [CFString: Any] = [

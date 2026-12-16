@@ -392,71 +392,11 @@ int bc_disparity(const float *L, const float *R, int w, int h, float *dl, float 
 
 // MARK: - a new point of view
 
-static inline float nearest(const float *d, int w, int h, float x, float y) {
-    int X = imax(0, imin(w - 1, (int)(x * w))), Y = imax(0, imin(h - 1, (int)(y * h)));
-    return d[Y * w + X];
-}
-
-/// Walk from near to far until the line of sight meets the surface seen by one eye. side: +1 left eye, −1 right eye.
-static inline float meet(const float *d, int w, int h, float x, float y, float off, float lo, float hi, float *miss) {
-    const int N = 24; float prev = hi;
-    for (int i = 0; i <= N; i++) {
-        float c = hi + (lo - hi) * i / N, s = nearest(d, w, h, x + off * c, y);
-        if (s >= c) {
-            float a = c, b = prev;
-            for (int k = 0; k < 4; k++) { float m = (a + b) * 0.5f; if (nearest(d, w, h, x + off * m, y) >= m) a = m; else b = m; }
-            *miss = fabsf(nearest(d, w, h, x + off * a, y) - a);
-            return a;
-        }
-        prev = c;
-    }
-    *miss = 1; return lo;
-}
-
 static inline void pix(const uint8_t *im, int w, int h, float x, float y, float *o) {
     float X = fmx(0, fmn(w - 1.001f, x * w - 0.5f)), Y = fmx(0, fmn(h - 1.001f, y * h - 0.5f));
     int xi = (int)X, yi = (int)Y; float fx = X - xi, fy = Y - yi;
     const uint8_t *p = im + ((size_t)yi * w + xi) * 4, *q = p + (size_t)w * 4;
     for (int c = 0; c < 3; c++) o[c] = (p[c] * (1 - fx) + p[c + 4] * fx) * (1 - fy) + (q[c] * (1 - fx) + q[c + 4] * fx) * fy;
-}
-
-void bc_view(const uint8_t *l, const uint8_t *r, int w, int h, const float *dl, const float *dr, int dw, int dh,
-             float t, float d0, float zoom, float lo, float hi, uint8_t *out) {
-    const float tol = fmx(0.0035f, (hi - lo) * 0.09f);
-    ROWS(h, y, {
-        for (int x = 0; x < w; x++) {
-            float u = ((x + 0.5f) / w - 0.5f) / zoom + 0.5f, v = ((y + 0.5f) / h - 0.5f) / zoom + 0.5f;
-            u -= (t - 0.5f) * d0;                                             // keep the chosen depth still
-            float ml, mr, a = meet(dl, dw, dh, u, v, t, lo, hi, &ml), b = meet(dr, dw, dh, u, v, t - 1, lo, hi, &mr);
-            float wl = fmx(0.02f, fmn(1, 1 - t)), wr = fmx(0.02f, fmn(1, t));
-            int okL = ml < tol, okR = mr < tol;
-            if (okL && okR) { if (fabsf(a - b) > tol) { if (a > b) b = a; else a = b; } }       // both hit: the nearer surface hides the other
-            else if (okL) { b = a; if (t < 0.98f) wr *= 0.0f; }
-            else if (okR) { a = b; if (t > 0.02f) wl *= 0.0f; }
-            float cl[3], cr[3]; pix(l, w, h, u + t * a, v, cl); pix(r, w, h, u + (t - 1) * b, v, cr);
-            float s = wl + wr; uint8_t *o = out + ((size_t)y * w + x) * 4;
-            for (int c = 0; c < 3; c++) o[c] = (uint8_t)((cl[c] * wl + cr[c] * wr) / s + 0.5f);
-            o[3] = 255;
-        }
-    });
-}
-
-void bc_second_eye(const uint8_t *l, int w, int h, const float *dl, int dw, int dh, float lo, float hi, uint8_t *r, float *dr) {
-    const float tol = fmx(0.0035f, (hi - lo) * 0.09f), e = 1.5f / dw;
-    #define EYE(U, V, A) { \
-        float miss; A = meet(dl, dw, dh, U, V, 1, lo, hi, &miss); \
-        if (miss > tol) { float p = nearest(dl, dw, dh, U + A - e, V), q = nearest(dl, dw, dh, U + A + e, V); at = p < q ? A - e : A + e; A = fmn(p, q); } else at = A; }
-    ROWS(h, y, {
-        for (int x = 0; x < w; x++) {
-            float u = (x + 0.5f) / w, v = (y + 0.5f) / h, a, at, c[3];
-            EYE(u, v, a); (void)a;
-            pix(l, w, h, u + at, v, c);                       // behind an edge: stretch the background, not the object
-            uint8_t *o = r + ((size_t)y * w + x) * 4; o[0] = (uint8_t)(c[0] + 0.5f); o[1] = (uint8_t)(c[1] + 0.5f); o[2] = (uint8_t)(c[2] + 0.5f); o[3] = 255;
-        }
-    });
-    ROWS(dh, y, {
-        for (int x = 0; x < dw; x++) { float a, at; EYE((x + 0.5f) / dw, (y + 0.5f) / dh, a); (void)at; dr[y * dw + x] = a; }
-    });
 }
 
 void bc_grey(const uint8_t *in, int w, int h, float *out, int ow, int oh) {
@@ -468,4 +408,60 @@ void bc_grey(const uint8_t *in, int w, int h, float *out, int ow, int oh) {
             out[y * ow + x] = s / (255.0f * (x1 - x0) * (y1 - y0));
         }
     });
+}
+
+void bc_sheet_depth(const float *d, int w, int h, int grow, int blur, float *out) {
+    size_t N = (size_t)w * h; float *a = malloc(sizeof(float) * N), *b = malloc(sizeof(float) * N);
+    ROWS(h, y, { for (int x = 0; x < w; x++) { float m = -INFINITY; for (int i = -grow; i <= grow; i++) m = fmx(m, d[y * w + imax(0, imin(w - 1, x + i))]); a[y * w + x] = m; } });
+    ROWS(h, y, { for (int x = 0; x < w; x++) { float m = -INFINITY; for (int i = -grow; i <= grow; i++) m = fmx(m, a[imax(0, imin(h - 1, y + i)) * w + x]); b[y * w + x] = m; } });
+    for (int it = 0; it < 3; it++) {                               // three box blurs ≈ one soft round one
+        ROWS(h, y, { for (int x = 0; x < w; x++) { float s = 0; for (int i = -blur; i <= blur; i++) s += b[y * w + imax(0, imin(w - 1, x + i))]; a[y * w + x] = s / (2 * blur + 1); } });
+        ROWS(h, y, { for (int x = 0; x < w; x++) { float s = 0; for (int i = -blur; i <= blur; i++) s += a[imax(0, imin(h - 1, y + i)) * w + x]; b[y * w + x] = s / (2 * blur + 1); } });
+    }
+    memcpy(out, b, sizeof(float) * N); free(a); free(b);
+}
+
+void bc_sheet(const uint8_t *im, int w, int h, const float *d, int dw, int dh, float off, float shift, float d0, float zoom, uint8_t *out) {
+    ROWS(h, y, {
+        for (int x = 0; x < w; x++) {
+            float u = ((x + 0.5f) / w - 0.5f) / zoom + 0.5f - shift * d0, v = ((y + 0.5f) / h - 0.5f) / zoom + 0.5f, s = u, c[3];
+            for (int k = 0; k < 8; k++) s = u + off * bil(d, dw, dh, s * dw - 0.5f, v * dh - 0.5f);
+            pix(im, w, h, s, v, c);
+            uint8_t *o = out + ((size_t)y * w + x) * 4; for (int k = 0; k < 3; k++) o[k] = (uint8_t)(c[k] + 0.5f);
+            o[3] = 255;
+        }
+    });
+}
+
+static void blur3(uint8_t *im, int w, int h, float s) {
+    float k[4]; float t = 0; for (int i = 0; i < 4; i++) { k[i] = expf(-i * i / (2 * s * s)); t += i ? 2 * k[i] : k[i]; }
+    const float k0 = k[0] / t, k1 = k[1] / t, k2 = k[2] / t, k3 = k[3] / t;
+    uint8_t *o = malloc((size_t)w * h * 4);
+    for (int pass = 0; pass < 2; pass++) {
+        const uint8_t *in = pass ? o : im; uint8_t *to = pass ? im : o;
+        ROWS(h, y, {
+            for (int x = 0; x < w; x++) for (int c = 0; c < 4; c++) {
+                #define AT(i) in[((size_t)(pass ? imax(0, imin(h - 1, y + (i))) : y) * w + (pass ? x : imax(0, imin(w - 1, x + (i))))) * 4 + c]
+                to[((size_t)y * w + x) * 4 + c] = (uint8_t)(k0 * AT(0) + k1 * (AT(1) + AT(-1)) + k2 * (AT(2) + AT(-2)) + k3 * (AT(3) + AT(-3)) + 0.5f);
+            }
+        });
+    }
+    free(o);
+}
+
+static float crisp(const uint8_t *im, int w, int h) {                // fine detail, middle of the picture
+    double s = 0; long n = 0;
+    for (int y = h / 8; y < h - h / 8; y += 3) for (int x = w / 8; x < w - w / 8; x++) {
+        const uint8_t *p = im + ((size_t)y * w + x) * 4 + 1; s += abs(2 * p[0] - p[4] - p[-4]) + abs(2 * p[0] - p[w * 4] - p[-w * 4]); n++;
+    }
+    return (float)(s / n);
+}
+
+void bc_match_sharpness(uint8_t *a, uint8_t *b, int w, int h) {
+    float ca = crisp(a, w, h), cb = crisp(b, w, h);
+    uint8_t *s = ca > cb ? a : b; float want = fmn(ca, cb);
+    uint8_t *keep = malloc((size_t)w * h * 4); memcpy(keep, s, (size_t)w * h * 4);
+    static const float sig[6] = {0.45f, 0.6f, 0.75f, 0.95f, 1.2f, 1.5f};
+    for (int i = 0; i < 6 && crisp(s, w, h) > want * 1.06f; i++) { memcpy(s, keep, (size_t)w * h * 4); blur3(s, w, h, sig[i]); }
+    free(keep);
 }

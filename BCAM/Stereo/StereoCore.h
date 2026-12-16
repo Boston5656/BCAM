@@ -21,13 +21,15 @@ void bc_match_colour(const uint8_t *a, uint8_t *b, int w, int h);
 /// Disparity (in widths, larger = nearer) on the grid of the left and of the right picture.
 int bc_disparity(const float *left, const float *right, int w, int h, float *dl, float *dr);
 
-/// The scene from a point between (0…1) or a little outside the two eyes. Things at disparity d0 stay where they are.
-void bc_view(const uint8_t *l, const uint8_t *r, int w, int h,
-             const float *dl, const float *dr, int dw, int dh,
-             float t, float d0, float zoom, float dlo, float dhi, uint8_t *out);
+/// Depth for "sheet" drawing: objects keep their shape (and a little margin), the change of depth is spread over the background next to them.
+void bc_sheet_depth(const float *d, int w, int h, int grow, int blur, float *out);
 
-/// Only one usable eye (phone held upright: the lenses sit above each other): invents the right eye from the left one and its depth.
-void bc_second_eye(const uint8_t *l, int w, int h, const float *dl, int dw, int dh, float lo, float hi, uint8_t *r, float *dr);
+/// The picture from another point of view, drawn as one stretched sheet: nothing is cut, so no torn edges.
+/// `off`: distance from this eye to the new viewpoint (+ = to the right). Things at depth d0 move by shift·d0 only.
+void bc_sheet(const uint8_t *im, int w, int h, const float *d, int dw, int dh, float off, float shift, float d0, float zoom, uint8_t *out);
+
+/// Softens whichever picture is crisper until both look alike (RGBA8, same size).
+void bc_match_sharpness(uint8_t *a, uint8_t *b, int w, int h);
 
 /// RGBA8 → grey 0…1, averaged down to ow × oh.
 void bc_grey(const uint8_t *in, int w, int h, float *out, int ow, int oh);

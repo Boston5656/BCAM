@@ -36,6 +36,8 @@ extension CameraModel {
     func optionList(_ m: String) -> [String] {
         switch m {
         case "MODE": return Self.modeNames
+        case "MIST": return Mist.names
+        case "3DVIEWS": return Wiggle.viewNames
         case "3DDEPTH": return StereoPair.depthNames
         case "3DSPEED": return Wiggle.speedNames
         case "3DOUT": return Wiggle.outNames
@@ -75,6 +77,8 @@ extension CameraModel {
     func currentOption(_ m: String) -> Int {
         switch m {
         case "MODE": return captureMode
+        case "MIST": return mistIdx
+        case "3DVIEWS": return stereoViews
         case "3DDEPTH": return stereoDepth
         case "3DSPEED": return stereoSpeed
         case "3DOUT": return stereoOut
@@ -117,6 +121,8 @@ extension CameraModel {
         let wasManual = manualActive
         switch m {
         case "MODE": if captureMode != i { setCaptureMode(i); animateModeKey() }
+        case "MIST": mistIdx = i; updatePreviewLook()
+        case "3DVIEWS": stereoViews = i
         case "3DDEPTH": stereoDepth = i
         case "3DSPEED": stereoSpeed = i
         case "3DOUT": stereoOut = i
@@ -533,12 +539,12 @@ extension CameraModel {
         return program + " " + topText          // P / S / M first (swipe the display to change)
     }
 
-    /// ● key: PHOTO → VIDEO → 3D (in sub-menus / gallery / settings it still selects).
+    /// ● key: PHOTO → VIDEO → 3D → 3DCAM (in sub-menus / gallery / settings it still selects).
     func modeKey() {
         if optionMode != nil || galleryOpen || settingsOpen { nextMode(); return }
         if menuOpen { activateQuick(quickSel); return }
         guard !isRecording else { Haptics.tick(); return }
-        setCaptureMode((captureMode + 1) % 3)
+        setCaptureMode((captureMode + 1) % 4)
         animateModeKey()
     }
 

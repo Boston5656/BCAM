@@ -1,16 +1,37 @@
 import AVFoundation
+import SwiftUI
 import CoreImage
 import ImageIO
 import UniformTypeIdentifiers
 
-/// "Reto" style loop: left · middle · right · middle, hard cuts.
+/// 3DCAM loop: left ↔ right exactly as both lenses saw it, or with a middle view in between. Hard cuts.
 enum Wiggle {
-    static let speedNames = ["8 FPS", "10 FPS", "15 FPS"]
+    static let speedNames = ["SLOW", "NORMAL", "FAST"]
     static let outNames = ["VIDEO", "GIF"]
 
-    static func frames(_ p: StereoPair, strength: Int) -> [Pixels] {
-        let s = StereoPair.span(p.info, strength: strength), z = StereoPair.zoom(p.info, span: s)
-        return [0.5 - s / 2, 0.5, 0.5 + s / 2].map { p.view($0, zoom: z) }
+    static let viewNames = ["2 VIEWS", "3 VIEWS"]
+
+    /// One round of the loop (indices into frames).
+    static func order(_ n: Int) -> [Int] { n == 2 ? [0, 1] : [0, 1, 2, 1] }
+    static func fps(_ speed: Int) -> Double { [7.5, 10, 15][max(0, min(2, speed))] }
+
+    static func frames(_ p: StereoPair, views: Int) -> [Pixels] {
+        var l = p.left, r = p.right
+        let w = Int32(l.w), h = Int32(l.h), dw = Int32(p.info.dw), dh = Int32(p.info.dh), d0 = p.info.d0
+        bc_match_sharpness(&l.data, &r.data, w, h)                       // otherwise the loop flickers soft – crisp – soft
+        let d = p.mainSheet()
+        var m = 0.5 * abs(d0)
+        if views == 3 { m = max(m, min(0.04, 0.5 * max(abs(p.info.lo), abs(p.info.hi)))) }
+        let z = 1 / (1 - 2 * m)
+        func draw(_ im: Pixels, _ off: Float, _ shift: Float) -> Pixels {
+            var o = Pixels(w: im.w, h: im.h)
+            bc_sheet(im.data, w, h, d, dw, dh, off, shift, d0, z, &o.data)
+            return o
+        }
+        // the outer two are only moved as a whole (so the chosen spot stands still) — nothing is bent or cut
+        var out = [draw(l, 0, -0.5), draw(r, 0, 0.5)]
+        if views == 3 { out.insert(p.mainEye == 1 ? draw(l, 0.5, 0) : draw(r, -0.5, 0), at: 1) }
+        return out.map { $0.turned(p.info.turn ?? 0) }
     }
 
     private static func finish(_ p: Pixels, longSide: CGFloat, circle: Int) -> CIImage? {
@@ -23,26 +44,26 @@ enum Wiggle {
         return circle > 0 ? CircleMask.apply(s, background: circle - 1) : s
     }
 
-    static func gif(_ p: StereoPair, strength: Int, speed: Int, ctx: CIContext) -> URL? {
-        let f = frames(p, strength: strength).compactMap { finish($0, longSide: 720, circle: p.info.circle) }
+    static func gif(_ p: StereoPair, views: Int, speed: Int, ctx: CIContext) -> URL? {
+        let f = frames(p, views: views).compactMap { finish($0, longSide: 900, circle: p.info.circle) }
             .compactMap { ctx.createCGImage($0, from: $0.extent, format: .RGBA8, colorSpace: CGColorSpace(name: CGColorSpace.sRGB)) }
-        guard f.count == 3 else { return nil }
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("BCAM_3D_\(Int(Date().timeIntervalSince1970)).gif")
-        guard let d = CGImageDestinationCreateWithURL(url as CFURL, UTType.gif.identifier as CFString, 4, nil) else { return nil }
+        guard f.count == views else { return nil }
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("BCAM_3DCAM_\(Int(Date().timeIntervalSince1970 * 10)).gif")
+        guard let d = CGImageDestinationCreateWithURL(url as CFURL, UTType.gif.identifier as CFString, order(views).count, nil) else { return nil }
         CGImageDestinationSetProperties(d, [kCGImagePropertyGIFDictionary: [kCGImagePropertyGIFLoopCount: 0]] as CFDictionary)
-        let t = [0.12, 0.10, 0.07][max(0, min(2, speed))]
-        for i in [0, 1, 2, 1] {
+        let t = 1 / fps(speed)
+        for i in order(views) {
             CGImageDestinationAddImage(d, f[i], [kCGImagePropertyGIFDictionary: [kCGImagePropertyGIFDelayTime: t, kCGImagePropertyGIFUnclampedDelayTime: t]] as CFDictionary)
         }
         return CGImageDestinationFinalize(d) ? url : nil
     }
 
     /// About four seconds, so it loops nicely on IG / TikTok.
-    static func video(_ p: StereoPair, strength: Int, speed: Int, ctx: CIContext) -> URL? {
-        let f = frames(p, strength: strength).compactMap { finish($0, longSide: 1440, circle: p.info.circle) }
-        guard f.count == 3 else { return nil }
+    static func video(_ p: StereoPair, views: Int, speed: Int, ctx: CIContext) -> URL? {
+        let f = frames(p, views: views).compactMap { finish($0, longSide: 1440, circle: p.info.circle) }
+        guard f.count == views else { return nil }
         let w = Int(f[0].extent.width), h = Int(f[0].extent.height)
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("BCAM_3D_\(Int(Date().timeIntervalSince1970)).mp4")
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("BCAM_3DCAM_\(Int(Date().timeIntervalSince1970 * 10)).mp4")
         guard let wr = try? AVAssetWriter(outputURL: url, fileType: .mp4) else { return nil }
         let vi = AVAssetWriterInput(mediaType: .video, outputSettings: [
             AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: w, AVVideoHeightKey: h,
@@ -64,10 +85,10 @@ enum Wiggle {
             bufs.append(pb)
         }
         let hold = [4, 3, 2][max(0, min(2, speed))]             // frames of 1/30 s per view
-        let order = [0, 1, 2, 1], total = 120 / (hold * 4) * (hold * 4)
+        let round = order(views), total = 120 / (hold * round.count) * (hold * round.count)
         for n in 0..<total {
             while !vi.isReadyForMoreMediaData { Thread.sleep(forTimeInterval: 0.004); if wr.status == .failed { return nil } }
-            ad.append(bufs[order[(n / hold) % 4]], withPresentationTime: CMTime(value: CMTimeValue(n), timescale: 30))
+            ad.append(bufs[round[(n / hold) % round.count]], withPresentationTime: CMTime(value: CMTimeValue(n), timescale: 30))
         }
         vi.markAsFinished()
         let done = DispatchSemaphore(value: 0)
@@ -86,5 +107,41 @@ enum CircleMask {
             "inputColor0": CIColor(red: 1, green: 1, blue: 1, alpha: 1), "inputColor1": CIColor(red: 0, green: 0, blue: 0, alpha: 0)])?.outputImage else { return img }
         let bg = CIImage(color: background == 1 ? .white : (background == 2 ? .clear : .black)).cropped(to: e)
         return img.applyingFilter("CIBlendWithAlphaMask", parameters: [kCIInputBackgroundImageKey: bg, kCIInputMaskImageKey: m.cropped(to: e)]).cropped(to: e)
+    }
+}
+
+/// 3DCAM shot in the gallery: the loop, playing.
+struct CamLoop: View {
+    @ObservedObject var cam: CameraModel
+    let name: String
+    @State private var pics: [CGImage] = []
+    @State private var circle = 0
+
+    var body: some View {
+        GeometryReader { g in
+            if !pics.isEmpty {
+                let seq = Wiggle.order(pics.count), fps = Wiggle.fps(cam.stereoSpeed)
+                TimelineView(.animation(minimumInterval: 1 / fps)) { tl in
+                    let n = Int(tl.date.timeIntervalSinceReferenceDate * fps) % seq.count
+                    Image(decorative: pics[min(pics.count - 1, seq[n])], scale: 1).resizable()
+                        .overlay { if circle > 0 { CircleShade(colour: circle == 2 ? .white : .black) } }
+                        .aspectRatio(CGFloat(pics[0].width) / CGFloat(pics[0].height), contentMode: .fit)
+                        .frame(width: g.size.width, height: g.size.height)
+                }
+            }
+        }
+        .allowsHitTesting(false)
+        .onAppear { load() }
+        .onChange(of: name) { load() }
+        .onChange(of: cam.stereoViews) { load() }
+    }
+
+    private func load() {
+        let n = name, views = cam.stereoViews + 2, swap = cam.stereoSwap, ctx = cam.ciContext
+        cam.viewQ.async {
+            guard let p = StereoStore.load(n, swap: swap, ctx: ctx) else { return }
+            let f = Wiggle.frames(p, views: views).compactMap { $0.cgImage }
+            DispatchQueue.main.async { if n == name { pics = f; circle = p.info.circle } }
+        }
     }
 }

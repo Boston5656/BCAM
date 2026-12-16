@@ -31,7 +31,7 @@ final class TiltSensor {
     }
 }
 
-/// Draws a 3D picture from wherever the phone is tilted to (GPU version of bc_view).
+/// Draws a 3D picture from wherever the phone is tilted to (GPU version of bc_sheet).
 final class TiltRenderer: NSObject, MTKViewDelegate {
     static let gpu = MTLCreateSystemDefaultDevice()
     private static let source = """
@@ -39,42 +39,22 @@ final class TiltRenderer: NSObject, MTKViewDelegate {
     using namespace metal;
     struct V { float4 p [[position]]; float2 uv; };
     vertex V bcv(uint i [[vertex_id]]) { float2 c = float2((i << 1) & 2, i & 2); V o; o.p = float4(c * float2(2, -2) + float2(-1, 1), 0, 1); o.uv = c; return o; }
-    struct U { float t, d0, zoom, lo, hi; };
-    static float nearD(texture2d<float> d, float x, float y) {
+    struct U { float off, d0, zoom; };
+    static float soft(texture2d<float> d, float2 q) {                       // bilinear by hand (32-bit float textures don't filter everywhere)
         int2 s = int2(d.get_width(), d.get_height());
-        int2 q = clamp(int2(int(x * float(s.x)), int(y * float(s.y))), int2(0), s - 1);
-        return d.read(uint2(q)).r;
+        float2 p = clamp(q * float2(s) - 0.5, float2(0), float2(s) - 1.001); int2 i = int2(p); float2 f = p - float2(i);
+        float a = d.read(uint2(i)).r, b = d.read(uint2(i + int2(1, 0))).r, c = d.read(uint2(i + int2(0, 1))).r, e = d.read(uint2(i + int2(1, 1))).r;
+        return mix(mix(a, b, f.x), mix(c, e, f.x), f.y);
     }
-    static float meetD(texture2d<float> d, float x, float y, float off, float lo, float hi, thread float &miss) {
-        const int N = 24; float prev = hi;
-        for (int i = 0; i <= N; i++) {
-            float c = hi + (lo - hi) * float(i) / float(N);
-            if (nearD(d, x + off * c, y) >= c) {
-                float a = c, b = prev;
-                for (int k = 0; k < 4; k++) { float m = (a + b) * 0.5; if (nearD(d, x + off * m, y) >= m) a = m; else b = m; }
-                miss = abs(nearD(d, x + off * a, y) - a);
-                return a;
-            }
-            prev = c;
-        }
-        miss = 1; return lo;
-    }
-    fragment float4 bcf(V in [[stage_in]], constant U &u [[buffer(0)]], texture2d<float> L [[texture(0)]], texture2d<float> R [[texture(1)]],
-                        texture2d<float> dl [[texture(2)]], texture2d<float> dr [[texture(3)]]) {
+    fragment float4 bcf(V in [[stage_in]], constant U &u [[buffer(0)]], texture2d<float> im [[texture(0)]], texture2d<float> d [[texture(1)]]) {
         constexpr sampler s(filter::linear, address::clamp_to_edge);
-        float2 q = (in.uv - 0.5) / u.zoom + 0.5; q.x -= (u.t - 0.5) * u.d0;
-        float tol = max(0.0035, (u.hi - u.lo) * 0.09), ml, mr;
-        float a = meetD(dl, q.x, q.y, u.t, u.lo, u.hi, ml), b = meetD(dr, q.x, q.y, u.t - 1, u.lo, u.hi, mr);
-        float wl = clamp(1 - u.t, 0.02, 1.0), wr = clamp(u.t, 0.02, 1.0);
-        bool okL = ml < tol, okR = mr < tol;
-        if (okL && okR) { if (abs(a - b) > tol) { a = b = max(a, b); } }
-        else if (okL) { b = a; if (u.t < 0.98) wr = 0; }
-        else if (okR) { a = b; if (u.t > 0.02) wl = 0; }
-        float3 c = (L.sample(s, float2(q.x + u.t * a, q.y)).rgb * wl + R.sample(s, float2(q.x + (u.t - 1) * b, q.y)).rgb * wr) / (wl + wr);
-        return float4(c, 1);
+        float2 q = (in.uv - 0.5) / u.zoom + 0.5; q.x -= u.off * u.d0;
+        float x = q.x;
+        for (int k = 0; k < 8; k++) x = q.x + u.off * soft(d, float2(x, q.y));
+        return float4(im.sample(s, float2(x, q.y)).rgb, 1);
     }
     """
-    private struct U { var t: Float, d0: Float, zoom: Float, lo: Float, hi: Float }
+    private struct U { var off: Float, d0: Float, zoom: Float }
     private static let pipeline: MTLRenderPipelineState? = {
         guard let g = gpu, let lib = try? g.makeLibrary(source: source, options: nil) else { return nil }
         let d = MTLRenderPipelineDescriptor()
@@ -87,7 +67,7 @@ final class TiltRenderer: NSObject, MTKViewDelegate {
     private var tex: [MTLTexture] = []
     var info: StereoPair.Info?
     var strength = 1
-    private var shown: Float = 0.5
+    private var shown: Float = 0
     private var still: Float = 0
 
     func set(_ p: StereoPair) {
@@ -98,23 +78,23 @@ final class TiltRenderer: NSObject, MTKViewDelegate {
             t?.replace(region: MTLRegionMake2D(0, 0, w, h), mipmapLevel: 0, withBytes: bytes, bytesPerRow: w * 4)
             return t
         }
-        tex = [p.left.data.withUnsafeBytes { make(.rgba8Unorm, p.left.w, p.left.h, $0.baseAddress!) },
-               p.right.data.withUnsafeBytes { make(.rgba8Unorm, p.right.w, p.right.h, $0.baseAddress!) },
-               p.dl.withUnsafeBytes { make(.r32Float, p.info.dw, p.info.dh, $0.baseAddress!) },
-               p.dr.withUnsafeBytes { make(.r32Float, p.info.dw, p.info.dh, $0.baseAddress!) }].compactMap { $0 }
+        let im = p.mainPicture, d = p.mainSheet()
+        tex = [im.data.withUnsafeBytes { make(.rgba8Unorm, im.w, im.h, $0.baseAddress!) },
+               d.withUnsafeBytes { make(.r32Float, p.info.dw, p.info.dh, $0.baseAddress!) }].compactMap { $0 }
         info = p.info; still = p.info.d0
     }
 
     func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {}
 
     func draw(in view: MTKView) {
-        guard let i = info, tex.count == 4, let ps = Self.pipeline, let pass = view.currentRenderPassDescriptor,
+        guard let i = info, tex.count == 2, let ps = Self.pipeline, let pass = view.currentRenderPassDescriptor,
               let dr = view.currentDrawable, let cb = queue?.makeCommandBuffer(), let e = cb.makeRenderCommandEncoder(descriptor: pass) else { return }
         let s = StereoPair.span(i, strength: strength)
-        let want = 0.5 - max(-1, min(1, Float(TiltSensor.shared.angle) / 0.2)) * s / 2
-        shown += (want - shown) * 0.35
+        let a = max(-1, min(1, Float(TiltSensor.shared.angle) / 0.24))
+        let want = -(1.5 * a - 0.5 * a * a * a) * s / 2          // slows down towards both ends
+        shown += (want - shown) * 0.22
         still += (i.d0 - still) * 0.15                       // glide to a newly tapped spot
-        var u = U(t: shown, d0: still, zoom: StereoPair.zoom(i, span: s), lo: i.lo, hi: i.hi)
+        var u = U(off: shown, d0: still, zoom: StereoPair.zoom(i, span: s))
         e.setRenderPipelineState(ps)
         e.setFragmentBytes(&u, length: MemoryLayout<U>.stride, index: 0)
         for (n, t) in tex.enumerated() { e.setFragmentTexture(t, index: n) }
@@ -155,7 +135,7 @@ final class TiltModel: ObservableObject {
             DispatchQueue.main.async {
                 guard self.name == n else { return }
                 self.renderer.set(p)
-                self.depth = p.dl
+                self.depth = p.mainEye == 1 ? p.dl : p.dr
                 self.flipped = flipped
                 self.size = CGSize(width: p.left.w, height: p.left.h)
                 self.info = p.info

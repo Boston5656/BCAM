@@ -204,7 +204,7 @@ struct PhoneScreen: View {
                 px.center7("• REC", y, Int(d.timeIntervalSinceReferenceDate * 3) % 2 == 0 ? Theme.red : Theme.lit)
                 return
             }
-            let txt = cam.videoMode ? "RECORD" : (cam.stereoMode ? "3D SHOOT" : "SHOOTING")
+            let txt = cam.videoMode ? "RECORD" : (cam.stereoMode ? (cam.stereoCam ? "3DCAM" : "3D SHOOT") : "SHOOTING")
             let w = DotPix.w7(txt), cx = (C - w) / 2
             let e = d.timeIntervalSince(cam.shotAt)
             if cam.shutFx == 1 && e < 1.0 {

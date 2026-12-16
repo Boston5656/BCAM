@@ -10,6 +10,7 @@ struct ShotRecord: Codable, Identifiable, Equatable {
     let meta: String        // 1/500 • ISO200 • F1.8
     let look: String
     var stereo: String? = nil       // folder with both eyes + depth (3D pictures)
+    var cam: Bool? = nil            // 3DCAM loop
     var imported: Bool { stereo != nil && look == "ORIGINAL" }
 }
 

@@ -27,20 +27,22 @@ struct ShotJob {
     var angle: CGFloat = 0
     var focus = CGPoint(x: 0.5, y: 0.5)
     var swap = false
+    var cam = false                 // 3DCAM
+    var mist = 0
 }
 
 final class CameraModel: NSObject, ObservableObject {
     // MARK: option tables
     static let modes = ["MODE", "EV", "SHUTTER", "ISO", "WB", "LOOK", "FX", "FLASH", "RATIO", "FILE", "MP", "GRID", "LENS", "ZOOM", "FLIP", "SOUND", "WMARK", "KEEP", "VRES", "FPS", "FAVONLY"]
-    static let settingsPages: [[String]] = [["MODE", "EV", "SHUTTER", "ISO", "WB", "LOOK", "FX", "FLASH", "LENS"],
+    static let settingsPages: [[String]] = [["MODE", "EV", "SHUTTER", "ISO", "WB", "LOOK", "FX", "MIST", "FLASH"],
                                             ["RATIO", "FILE", "MP", "ZOOM", "GRID", "WMARK", "KEEP", "FLIP", "SOUND"],
                                             ["GRIP", "LUT+", "GALLERY", "FAVONLY", "VRES", "FPS", "NAME", "PILL", "RESET"],
                                             ["UI", "BODY", "DOTS", "SLIDER", "SHUTFX", "TIMER", "QUICK", "SOUND", "ABOUT"],
-                                            ["MODE", "3DDEPTH", "3DSPEED", "3DOUT", "3DIMPORT", "3DSWAP", "RATIO", "CIRCLEBG", "GALLERY"]]
+                                            ["LENS", "3DVIEWS", "3DSPEED", "3DOUT", "3DDEPTH", "3DIMPORT", "3DSWAP", "RATIO", "CIRCLEBG"]]
     static let tileTitles = ["EV": "EXPOSURE", "WB": "WHITE BAL", "LOOK": "LOOK / LUT", "WMARK": "WATERMARK", "KEEP": "KEEP ORIGINAL",
-                             "LUT+": "IMPORT LUT", "GRIP": "GRIP", "GALLERY": "GALLERY", "FAVONLY": "LUT LIST", "VRES": "VIDEO RES", "FPS": "VIDEO FPS", "FX": "EFFECT", "MODE": "MODE", "NAME": "LED NAME", "PILL": "— KEY", "BODY": "BODY", "DOTS": "DOT COLOUR", "SLIDER": "SCROLL STRIP", "UI": "UI MODE", "SHUTFX": "SHUTTER FX", "TIMER": "SELF-TIMER", "QUICK": "QUICK MENU", "3DDEPTH": "3D DEPTH", "3DSPEED": "3D SPEED", "3DOUT": "3D SHARE AS", "3DIMPORT": "IMPORT 3D", "3DSWAP": "3D EYES", "CIRCLEBG": "CIRCLE EDGE"]
+                             "LUT+": "IMPORT LUT", "GRIP": "GRIP", "GALLERY": "GALLERY", "FAVONLY": "LUT LIST", "VRES": "VIDEO RES", "FPS": "VIDEO FPS", "FX": "EFFECT", "MODE": "MODE", "NAME": "LED NAME", "PILL": "— KEY", "BODY": "BODY", "DOTS": "DOT COLOUR", "SLIDER": "SCROLL STRIP", "UI": "UI MODE", "SHUTFX": "SHUTTER FX", "TIMER": "SELF-TIMER", "QUICK": "QUICK MENU", "MIST": "FILTER", "3DVIEWS": "3DCAM VIEWS", "3DDEPTH": "3D TILT", "3DSPEED": "3DCAM SPEED", "3DOUT": "3DCAM FILE", "3DIMPORT": "IMPORT 3D", "3DSWAP": "3D EYES", "CIRCLEBG": "CIRCLE EDGE"]
     static let tileHints = ["EV": "RING", "SHUTTER": "LEFT KNOB", "ISO": "RIGHT KNOB", "LOOK": "ALL LUTS", "GRIP": "KNOB · SHORTCUT ›",
-                            "LUT+": ".CUBE · .PNG", "GALLERY": "PHOTOS ›", "WMARK": "WATERMARK", "KEEP": "SAVE CLEAN COPY", "FAVONLY": "★ ONLY", "FLASH": "LED / SCREEN", "RESET": "DEFAULTS", "MODE": "PHOTO / VIDEO / 3D", "NAME": "BOTTOM BAR", "PILL": "KEY FACE", "BODY": "SILVER / BLACK / WHITE", "DOTS": "ALL DISPLAYS", "SLIDER": "STRIP CONTROLS", "ABOUT": "VERSION", "UI": "CAMERA / PHONE", "SHUTFX": "PHONE KEY", "TIMER": "OFF · 3S · 10S", "FX": "VHS · COMPACT · 8BIT", "QUICK": "CHOOSE ITEMS", "3DDEPTH": "HOW FAR IT MOVES", "3DSPEED": "SHARED LOOP", "3DOUT": "VIDEO / GIF", "3DIMPORT": "IPHONE SPATIAL PHOTO", "3DSWAP": "IF DEPTH LOOKS INSIDE OUT", "CIRCLEBG": "RATIO › CIRCLE", "RATIO": "SHAPE"]
+                            "LUT+": ".CUBE · .PNG", "GALLERY": "PHOTOS ›", "WMARK": "WATERMARK", "KEEP": "SAVE CLEAN COPY", "FAVONLY": "★ ONLY", "FLASH": "LED / SCREEN", "RESET": "DEFAULTS", "MODE": "PHOTO · VIDEO · 3D · 3DCAM", "NAME": "BOTTOM BAR", "PILL": "KEY FACE", "BODY": "SILVER / BLACK / WHITE", "DOTS": "ALL DISPLAYS", "SLIDER": "STRIP CONTROLS", "ABOUT": "VERSION", "UI": "CAMERA / PHONE", "SHUTFX": "PHONE KEY", "TIMER": "OFF · 3S · 10S", "FX": "VHS · COMPACT · 8BIT", "QUICK": "CHOOSE ITEMS", "3DDEPTH": "HOW FAR IT MOVES", "3DSPEED": "LOOP", "3DVIEWS": "2 = REAL PHOTOS ONLY", "MIST": "BLACK MIST · WHITE MIST", "3DOUT": "VIDEO / GIF", "3DIMPORT": "IPHONE SPATIAL PHOTO", "3DSWAP": "IF DEPTH LOOKS INSIDE OUT", "CIRCLEBG": "RATIO › CIRCLE", "RATIO": "SHAPE"]
     static let evValues: [Float] = (-9...9).map { Float((Double($0) / 3.0 * 10).rounded() / 10) }
     static let wbValues = [0] + Array(stride(from: 2300, through: 10000, by: 100))
     static let ratios: [(Int, Int)] = [(16, 9), (4, 3), (3, 2), (1, 1), (21, 9), (5, 4), (16, 10), (185, 100), (239, 100), (143, 100), (3, 4), (9, 16), (1, 1)]
@@ -123,6 +125,10 @@ final class CameraModel: NSObject, ObservableObject {
     @Published var flashIdx = 0
     @Published var videoMode = false
     @Published var stereoMode = false
+    @Published var stereoCam = false
+    @Published var stereoViews = UserDefaults.standard.integer(forKey: "bcam.3dViews") { didSet { UserDefaults.standard.set(stereoViews, forKey: "bcam.3dViews") } }
+    @Published var mistIdx = max(0, min(Mist.names.count - 1, UserDefaults.standard.integer(forKey: "bcam.mist"))) { didSet { UserDefaults.standard.set(mistIdx, forKey: "bcam.mist") } }
+    var mistLevel = 0                                   // videoQ
     var stereoDevice: AVCaptureDevice?
     var stereoZoomBack: CGFloat = 2
     var stereoParts: [Int64: [(Data, Bool)]] = [:]      // sessionQ only: (photo, from the ultra wide?)
@@ -597,7 +603,7 @@ final class CameraModel: NSObject, ObservableObject {
 
     func resetAll() {
         let w = manualActive
-        evIdx = 9; shIdx = 0; isoIdx = 0; wbIdx = 0; fxIdx = 0; flashIdx = 0; ratioIdx = 0; gridIdx = 1
+        evIdx = 9; shIdx = 0; isoIdx = 0; wbIdx = 0; fxIdx = 0; mistIdx = 0; flashIdx = 0; ratioIdx = 0; gridIdx = 1
         manualChanged(from: w) { applyExposure(); applyWB() }
         updatePreviewLook(); save()
         toast = "RESET"; DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { self.toast = "" }
@@ -801,7 +807,7 @@ final class CameraModel: NSObject, ObservableObject {
         case "ISO": let w = manualActive; isoIdx = clampStep(isoIdx, isoValues.count + 1); manualChanged(from: w) { applyExposure() }
         case "WB": let w = manualActive; wbIdx = clampStep(wbIdx, Self.wbValues.count); manualChanged(from: w) { applyWB() }
         case "LOOK": stepLook(dir)
-        case "MODE", "FX", "FLASH", "VRES", "FPS", "FAVONLY", "3DDEPTH", "3DSPEED", "3DOUT", "3DSWAP", "CIRCLEBG":
+        case "MODE", "FX", "FLASH", "VRES", "FPS", "FAVONLY", "MIST", "3DVIEWS", "3DDEPTH", "3DSPEED", "3DOUT", "3DSWAP", "CIRCLEBG":
             let n = optionList(m).count
             pick(m, ((currentOption(m) + dir) % n + n) % n)
         case "RATIO": ratioIdx = cyc(ratioIdx, Self.ratios.count)
@@ -984,6 +990,8 @@ final class CameraModel: NSObject, ObservableObject {
         case "SOUND": return Sounds.shared.enabled ? "SOUND ON" : "SOUND OFF"
         case "WMARK": return (WatermarkStyle(rawValue: wmStyle) ?? .off).label
         case "MODE": return Self.modeNames[captureMode]
+        case "MIST": return Mist.names[mistIdx]
+        case "3DVIEWS": return Wiggle.viewNames[max(0, min(1, stereoViews))]
         case "3DDEPTH": return StereoPair.depthNames[max(0, min(2, stereoDepth))]
         case "3DSPEED": return Wiggle.speedNames[max(0, min(2, stereoSpeed))]
         case "3DOUT": return Wiggle.outNames[max(0, min(1, stereoOut))]
@@ -1148,8 +1156,8 @@ final class CameraModel: NSObject, ObservableObject {
 
     func updatePreviewLook() {
         let look = looks.indices.contains(lookIdx) ? looks[lookIdx] : Look.standard
-        let fx = fxIdx
-        videoQ.async { [weak self] in self?.previewFilter = look.makeFilter(); self?.fxLevel = fx }
+        let fx = fxIdx, mist = mistIdx
+        videoQ.async { [weak self] in self?.previewFilter = look.makeFilter(); self?.fxLevel = fx; self?.mistLevel = mist }
     }
 
     func updateRenderRatio() {
@@ -1175,7 +1183,7 @@ final class CameraModel: NSObject, ObservableObject {
                           wm: WatermarkStyle(rawValue: wmStyle) ?? .off, keepOriginal: keepOriginal, number: shots + 1, fx: fxIdx,
                           lens: isFrontLens || stereoMode ? nil : lensName, focal: Int(focalNow.rounded()),
                           circle: isCircle ? circleBG : nil, stereo: stereoMode, angle: captureAngle,
-                          focus: shotFocus(), swap: stereoSwap)
+                          focus: shotFocus(), swap: stereoSwap, cam: stereoCam, mist: mistIdx)
         let dims: CMVideoDimensions? = mpValues.indices.contains(mpIdx) ? mpValues[mpIdx] : nil
         let angle = captureAngle
         if job.stereo { sessionQ.async { self.captureStereo(job, flash: flashMode) }; return }
@@ -1237,7 +1245,7 @@ final class CameraModel: NSObject, ObservableObject {
             if job.focal > 0 { ex[kCGImagePropertyExifFocalLenIn35mmFilm as String] = job.focal }
             props[kCGImagePropertyExifDictionary as String] = ex
         }
-        img = job.look.apply(img)
+        img = job.look.apply(Mist.apply(img, level: job.mist))        // filter on the lens first, then the film
         img = Self.crop(img, ratio: job.ratio)
         img = Self.applyFX(img, level: job.fx)
         if let c = job.circle { img = CircleMask.apply(img, background: c) }
@@ -1362,6 +1370,7 @@ extension CameraModel: AVCaptureVideoDataOutputSampleBufferDelegate, AVCaptureAu
         }
         guard let pb = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
         var img = CIImage(cvPixelBuffer: pb)
+        if mistLevel > 0 { img = Mist.apply(img, level: mistLevel) }
         if let f = previewFilter {
             f.setValue(img, forKey: kCIInputImageKey)
             img = f.outputImage ?? img

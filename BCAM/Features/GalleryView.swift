@@ -103,6 +103,7 @@ struct GalleryOverlay: View {
     @State private var pan: CGSize = .zero
     @State private var panStart: CGSize = .zero
     @State private var dragX: CGFloat = 0
+    @State private var shape: CGFloat = 4.0 / 3              // width : height of the open photo
     @GestureState private var touching = false
     private let per = 9
 
@@ -208,7 +209,7 @@ struct GalleryOverlay: View {
             }
             .overlay(alignment: .topTrailing) {
                 if r.stereo != nil {
-                    Text("3D").font(Theme.dot(10)).foregroundStyle(Theme.accent)
+                    Text(r.cam == true ? "3DCAM" : "3D").font(Theme.dot(10)).foregroundStyle(Theme.accent)
                         .padding(.horizontal, 4).padding(.vertical, 1).background(Color.black.opacity(0.7)).padding(4)
                 }
             }
@@ -223,18 +224,28 @@ struct GalleryOverlay: View {
 
     // MARK: one photo — swipe = previous / next, pinch or double-tap = zoom (then drag = pan)
 
+    private func measure(_ id: String) {
+        if let a = GalleryStore.asset(id), a.pixelHeight > 0 { shape = CGFloat(a.pixelWidth) / CGFloat(a.pixelHeight) }
+    }
+
     private func full(_ items: [ShotRecord], _ sel: Int) -> some View {
         GeometryReader { g in
             let w = g.size.width, h = g.size.height
             let z = cam.galleryZoom
-            let maxX = w * (z - 1) / 2, maxY = h * (z - 1) / 2
+            // pan only as far as the photo itself reaches (it is often narrower than the screen)
+            let fw = min(w, h * shape), fh = min(h, w / max(0.01, shape))
+            let maxX = max(0, (fw * z - w) / 2), maxY = max(0, (fh * z - h) / 2)
             let near = Array(max(0, sel - 1)...min(items.count - 1, sel + 1))
             ZStack {
                 ForEach(near.map { items[$0] }) { r in
                     let i = items.firstIndex(of: r) ?? sel
                     let here = i == sel
                     AssetThumb(id: r.id, size: here ? 4000 : 1600, fill: false)
-                        .overlay { if here, let s = r.stereo { TiltPhoto(cam: cam, name: s) } }       // 3D: tilt the phone
+                        .overlay {
+                            if here, let s = r.stereo {
+                                if r.cam == true { CamLoop(cam: cam, name: s) } else { TiltPhoto(cam: cam, name: s) }       // 3DCAM plays, 3D follows the phone
+                            }
+                        }
                         .frame(width: w, height: h)
                         .scaleEffect(here ? z : 1)
                         .offset(x: here ? max(-maxX, min(maxX, pan.width)) : 0, y: here ? max(-maxY, min(maxY, pan.height)) : 0)
@@ -272,6 +283,8 @@ struct GalleryOverlay: View {
                     if n != sel { Haptics.tick() }
                     withAnimation(.easeOut(duration: 0.22)) { cam.gallerySel = n; dragX = 0 }
                 })
+            .onAppear { measure(items[sel].id) }
+            .onChange(of: items[sel].id) { _, id in measure(id) }
             .onTapGesture(count: 2) { cam.galleryZoom = cam.galleryZoom > 1 ? 1 : 2.5 }
             .onChange(of: cam.galleryZoom) { _, v in if v <= 1 { pan = .zero; panStart = .zero } }
             .onChange(of: cam.gallerySel) { pan = .zero; panStart = .zero }
