@@ -30,7 +30,8 @@ struct EditHack: View {
     let shot: HackShot
     var onDone: () -> Void
     @State private var start = Date()
-    private static let tear = 0.66, squeeze = 0.20, line = 0.13, dark = 0.14
+    private static let tear = 0.42, squeeze = 0.13, line = 0.09, dark = 0.08       // the sound (sl_open.wav) is cut to these
+    static let length = tear + squeeze + line + dark
     private static let q: CGFloat = 2.2                     // dots of the running letters
 
     var body: some View {
@@ -40,9 +41,10 @@ struct EditHack: View {
         .background(Color.black)
         .ignoresSafeArea()
         .contentShape(Rectangle())
-        .onTapGesture { onDone() }
+        .onTapGesture { Sounds.shared.play(.open, from: Self.length); onDone() }
+        .onAppear { start = Date(); Sounds.shared.play(.open) }
         .task {
-            try? await Task.sleep(nanoseconds: UInt64((Self.tear + Self.squeeze + Self.line + Self.dark) * 1_000_000_000))
+            try? await Task.sleep(nanoseconds: UInt64(Self.length * 1_000_000_000))
             if !Task.isCancelled { onDone() }
         }
         .accessibilityHidden(true)
@@ -63,8 +65,8 @@ struct EditHack: View {
                 c.translateBy(x: 0, y: -size.height / 2)
             }
             let p = min(1, max(0, e / Self.tear))
-            torn(c, size, p, Int(e / 0.045))
-            letters(c, size, p, Int(e / 0.045))
+            torn(c, size, p, Int(e  / 0.034))
+            letters(c, size, p, Int(e  / 0.034))
             if k > 0 { c.fill(Path(CGRect(origin: .zero, size: size)), with: .color(.white.opacity(0.75 * k * k))) }
         } else if e < Self.tear + Self.squeeze + Self.line {
             let k = CGFloat((e - Self.tear - Self.squeeze) / Self.line)

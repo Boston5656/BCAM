@@ -115,7 +115,7 @@ private struct EditKey: View {
         .gesture(DragGesture(minimumDistance: 0)
             .updating($down) { _, s, _ in s = true }
             .onEnded { v in if hold == nil, CGRect(x: -12, y: -12, width: 68, height: 68).contains(v.location) { Haptics.tap(); action() } })
-        .onChange(of: down) { _, d in hold?(d); if d, hold != nil { Haptics.tick() } }
+        .onChange(of: down) { _, d in hold?(d); if d, hold != nil { Haptics.tick(); Sounds.shared.play(.key) } }
         .accessibilityLabel(label).accessibilityAddTraits(.isButton).accessibilityAction { action() }
     }
 }
@@ -134,7 +134,7 @@ private struct GroundKey: View {
         }
         .frame(width: 44, height: 44)
         .contentShape(Rectangle())
-        .onTapGesture { m.ground = EditGround(rawValue: (m.ground.rawValue + 1) % 4) ?? .black; Haptics.tick() }
+        .onTapGesture { m.ground = EditGround(rawValue: (m.ground.rawValue + 1) % 4) ?? .black; Haptics.tick(); Sounds.shared.play(.key) }
         .accessibilityLabel("Background colour").accessibilityAddTraits(.isButton)
     }
 }
@@ -358,7 +358,7 @@ struct EditIntro: View {
     var onDone: () -> Void
     @State private var start = Date()
     private static let text = Array("B•CAM - SAFELIGHT MODE セーフライト")
-    private static let end = 1.75
+    private static let end = 1.28
     private let still = UIAccessibility.isReduceMotionEnabled
 
     var body: some View {
@@ -368,7 +368,7 @@ struct EditIntro: View {
         .background(Color.black)
         .ignoresSafeArea()
         .contentShape(Rectangle())
-        .onTapGesture { onDone() }
+        .onTapGesture { Sounds.shared.stop(.open); onDone() }
         .task {
             try? await Task.sleep(nanoseconds: UInt64((still ? 0.8 : Self.end - 0.17) * 1_000_000_000))
             if !Task.isCancelled { onDone() }
@@ -381,12 +381,12 @@ struct EditIntro: View {
         var px = EPix(n * 6, 9, ESkin(.black))
         let white = px.ink(Color(white: 0.96)), grey = px.ink(Color(white: 0.70)), dark = px.ink(Color(white: 0.49)), run = px.ink(Color(white: 0.85)),
             red = px.ink(Theme.red), off = px.ink(Color(white: 0.22))
-        let blink = e > 1.26 && e < 1.35 && Int((e - 1.26) / 0.045) % 2 == 0
-        let tick = Int(e / 0.045)
+        let blink = e > 0.92 && e < 1.01 && Int((e - 0.92) / 0.045) % 2 == 0
+        let tick = Int(e / 0.034)
         for (i, ch) in Self.text.enumerated() {
-            let at = Double(i) * 0.008
+            let at = Double(i) * 0.005
             if e < at { continue }
-            let locked = still || ch == " " || e >= 0.34 + Double(i) * 0.026
+            let locked = still || ch == " " || e >= 0.22 + Double(i) * 0.019
             let v = Int(ch.unicodeScalars.first?.value ?? 0)
             let g = locked ? ch : Glitch.pool[abs(tick * 7 + i * 13 + v) % Glitch.pool.count]
             let ink: UInt8 = !locked ? run : (ch == "•" ? red : (blink ? off : (i < 5 ? white : (i < 23 ? grey : dark))))

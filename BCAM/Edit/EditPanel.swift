@@ -235,7 +235,7 @@ struct EPanel {
             if sel { body.pill(x, y, w, 20) }
             let ink: UInt8 = sel ? EPix.none : (v != 0 ? EPix.on : EPix.mid)
             body.text(nm, x + (w - EPix.w(nm)) / 2, y + 2, ink); body.text(s, x + (w - EPix.w(s)) / 2, y + 11, ink)
-            hits.append(EHit(rect: CGRect(x: CGFloat(x) * Q, y: CGFloat(y) * Q, width: CGFloat(w) * Q, height: 30), kind: .key { m.point = i; Haptics.tick() }))
+            hits.append(EHit(rect: CGRect(x: CGFloat(x) * Q, y: CGFloat(y) * Q, width: CGFloat(w) * Q, height: 30), kind: .key { m.point = i; Haptics.tick(); Sounds.shared.play(.key) }))
         }
         y += 20
         let p = EditGroup.curve.params[m.point]
@@ -354,10 +354,10 @@ struct EditPanelView: View {
             case .slider(let pr, let k, _): f.v0 = m.recipe[k, pr.def]
             case .curve:
                 let i = max(0, min(4, Int((v.startLocation.x / size.width * 4).rounded())))
-                if m.point != i { m.point = i; Haptics.tick() }
+                if m.point != i { m.point = i; Haptics.tick(); Sounds.shared.play(.key) }
                 f.v0 = m.recipe[m.key(EditGroup.curve.params[i])]
             case .wheel(let z, _):
-                if m.mode[.grade] ?? 0 != z { m.mode[.grade] = z; Haptics.tick() }
+                if m.mode[.grade] ?? 0 != z { m.mode[.grade] = z; Haptics.tick(); Sounds.shared.play(.key) }
                 f.v0 = m.recipe["\(z)GS"]; f.a0 = m.recipe["\(z)GH"]
             default: break
             }
@@ -378,7 +378,8 @@ struct EditPanelView: View {
             let old = m.recipe[k, pr.def]
             guard n != old else { return }
             keep()
-            if n == pr.def || (n > pr.def) != (old > pr.def) && old != pr.def { Haptics.tick() }            // felt when passing the middle
+            if n == pr.def || (n > pr.def) != (old > pr.def) && old != pr.def { Haptics.tick(); Sounds.shared.play(.zero) }
+            else if n / 4 != old / 4 { Sounds.shared.play(.step) }            // felt when passing the middle
             m.change { $0[k, pr.def] = n }
         case .curve(let h):
             let k = m.key(EditGroup.curve.params[m.point]), n = max(-100, min(100, f.v0 - Int((d.height / h * 200).rounded())))

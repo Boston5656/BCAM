@@ -225,11 +225,11 @@ final class EditModel: ObservableObject {
         var r = recipe
         f(&r)
         if r != recipe { checkpoint(); recipe = r; refresh() }          // the same choice again is not an undo step
-        Haptics.tick()
+        Haptics.tick(); Sounds.shared.play(.key)
     }
 
-    func undo() { guard let r = undoStack.popLast() else { return }; redoStack.append(recipe); recipe = r; refresh(); Haptics.tick() }
-    func redo() { guard let r = redoStack.popLast() else { return }; undoStack.append(recipe); recipe = r; refresh(); Haptics.tick() }
+    func undo() { guard let r = undoStack.popLast() else { return }; redoStack.append(recipe); recipe = r; refresh(); Haptics.tick(); Sounds.shared.play(.key) }
+    func redo() { guard let r = redoStack.popLast() else { return }; undoStack.append(recipe); recipe = r; refresh(); Haptics.tick(); Sounds.shared.play(.key) }
 
     func key(_ p: EditParam) -> String {
         switch group {
@@ -240,7 +240,7 @@ final class EditModel: ObservableObject {
     }
 
     func open(_ g: EditGroup) {
-        if case .tools = page, g == group { hidden.toggle(); if !hidden { runGlitch() } }
+        if case .tools = page, g == group { hidden.toggle(); if hidden { Sounds.shared.play(.key) } else { runGlitch() } }
         else { group = g; hidden = false; page = .tools; runGlitch() }
         Haptics.tick()
         refresh()
@@ -313,7 +313,8 @@ final class EditModel: ObservableObject {
 
     // MARK: glitch / intro
 
-    func runGlitch() {
+    func runGlitch(quiet: Bool = false) {
+        if !quiet { Sounds.shared.play(.menu) }
         guard !UIAccessibility.isReduceMotionEnabled else { glitch = 0; return }
         glitch = EPix.runFrames
         glitchRun += 1
@@ -337,7 +338,7 @@ final class EditModel: ObservableObject {
     func endIntro() {
         guard intro else { return }
         withAnimation(.easeOut(duration: 0.17)) { intro = false }
-        runGlitch()
+        runGlitch(quiet: true)
     }
 
     // MARK: presets
@@ -351,6 +352,7 @@ final class EditModel: ObservableObject {
 
     func tell(_ s: String) {
         page = .note(s)
+        Sounds.shared.play(.key)
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.3) { [weak self] in
             guard let self, case .note(let t) = self.page, t == s else { return }
             self.page = .tools
@@ -360,9 +362,9 @@ final class EditModel: ObservableObject {
     // MARK: leave / save
 
     func close() {
-        if dirty { if case .leave = page { return }; page = .leave; hidden = false; runGlitch(); refresh() } else { cam?.closeEdit() }
+        if dirty { if case .leave = page { return }; page = .leave; hidden = false; runGlitch(); refresh() } else { discard() }
     }
-    func discard() { cam?.closeEdit() }
+    func discard() { Sounds.shared.play(.close); cam?.closeEdit() }
     func stop() { closed = true }
 
     /// `replace`: the photo itself is changed, the untouched original stays inside it (Photos › Revert, or open EDIT again).
@@ -393,6 +395,7 @@ final class EditModel: ObservableObject {
                     guard ok else { self.tell("NOT SAVED"); return }
                     if newID != nil { cam.shots += 1; cam.save() } else { GalleryStore.shared.setLook(id, name) }
                     self.saved = r
+                    Sounds.shared.play(.save)
                     cam.closeEdit()
                     cam.say(newID != nil ? "COPY SAVED" : "SAVED • ORIGINAL KEPT")
                 }
@@ -434,6 +437,7 @@ extension CameraModel {
     func openEdit(_ r: ShotRecord) {
         guard edit == nil, canEdit(r), !isRecording else { return }
         Haptics.tap()
+        Sounds.shared.prepareSafe()
         let e = EditModel(shot: r, cam: self)
         if !UIAccessibility.isReduceMotionEnabled { e.hack = HackShot.take() }
         edit = e
