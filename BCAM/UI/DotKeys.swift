@@ -163,7 +163,7 @@ struct ScreenKey: View {
     @State private var pressed = false
 
     var body: some View {
-        let pressed = pressed || held
+        let pressed = self.pressed || held
         return GeometryReader { g in
             let ar = aspect ?? (wide ? 1.7 : 1)
             let h = min(g.size.height, g.size.width / ar)
@@ -189,9 +189,9 @@ struct ScreenKey: View {
         .contentShape(Rectangle())          // whole key box counts as a press (round edges were easy to miss)
         .gesture(
             DragGesture(minimumDistance: 0)
-                .onChanged { _ in if !pressed { pressed = true; Haptics.tap(); Sounds.shared.safe("press"); onDown?() } }
+                .onChanged { _ in if !self.pressed { self.pressed = true; Haptics.tap(); Sounds.shared.safe("press"); onDown?() } }
                 .onEnded { v in
-                    pressed = false
+                    self.pressed = false
                     if let onSwipe, v.translation.width < -16, abs(v.translation.width) > abs(v.translation.height) { onSwipe() } else { action() }
                 }
         )
