@@ -19,6 +19,8 @@ enum Wiggle {
         var l = p.left, r = p.right
         let w = Int32(l.w), h = Int32(l.h), dw = Int32(p.info.dw), dh = Int32(p.info.dh), d0 = p.info.d0
         bc_match_sharpness(&l.data, &r.data, w, h)                       // otherwise the loop flickers soft – crisp – soft
+        // … and the two lenses must agree on light and tint in every part of the picture, or it pulses
+        if p.info.real { if p.mainEye == 1 { bc_match_local(l.data, &r.data, w, h) } else { bc_match_local(r.data, &l.data, w, h) } }
         let d = p.mainSheet()
         var m = 0.5 * abs(d0)
         if views == 3 { m = max(m, min(0.04, 0.5 * max(abs(p.info.lo), abs(p.info.hi)))) }

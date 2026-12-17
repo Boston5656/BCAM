@@ -8,7 +8,7 @@ struct ShotRecord: Codable, Identifiable, Equatable {
     let number: Int
     let date: Date
     let meta: String        // 1/500 • ISO200 • F1.8
-    let look: String
+    var look: String
     var stereo: String? = nil       // folder with both eyes + depth (3D pictures)
     var cam: Bool? = nil            // 3DCAM loop
     var imported: Bool { stereo != nil && look == "ORIGINAL" }
@@ -36,6 +36,13 @@ final class GalleryStore: ObservableObject {
             self.items.insert(r, at: 0)
             self.persist()
         }
+    }
+
+    /// main: the photo itself was edited.
+    func setLook(_ id: String, _ look: String) {
+        guard let i = items.firstIndex(where: { $0.id == id }) else { return }
+        items[i].look = look
+        persist()
     }
 
     func remove(_ id: String) {

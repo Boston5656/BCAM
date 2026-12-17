@@ -77,10 +77,11 @@ extension CameraModel {
 
     // MARK: - rest: no camera while a full page covers the picture
 
-    var cameraResting: Bool { (galleryOpen || settingsOpen) && !isRecording }
+    var cameraResting: Bool { (galleryOpen || settingsOpen || edit != nil) && !isRecording }
 
     /// Shutter pressed on a full page → back to the camera first (no photo is taken).
     func backToCamera() -> Bool {
+        if edit != nil { return true }                  // shutter / volume keys do nothing while a photo is being edited
         guard cameraResting else { return false }
         galleryOpen = false; settingsOpen = false; optionMode = nil
         Haptics.tap()

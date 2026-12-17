@@ -1,0 +1,440 @@
+import Photos
+import SwiftUI
+import UniformTypeIdentifiers
+
+enum EditGroup: String, CaseIterable {
+    case light = "LIGHTING", color = "COLOR", curve = "CURVE", mix = "COLOR MIX", grade = "GRADING", detail = "DETAIL", effect = "EFFECTS",
+         look = "LUT", filter = "FILTER", fx = "FX", crop = "CROP", mark = "WATERMARK", preset = "PRESETS"
+
+    var params: [EditParam] {
+        switch self {
+        case .light: return [EditParam("EXPOSURE", "EXP", div: 20), EditParam("CONTRAST"), EditParam("HIGHLIGHT"), EditParam("SHADOW"), EditParam("WHITES"), EditParam("BLACKS")]
+        case .color: return [EditParam("TEMP"), EditParam("TINT"), EditParam("VIBRANCE"), EditParam("SATURATION")]
+        case .curve: return EditParam.points.map { EditParam($0, "C" + $0) }
+        case .mix: return EditParam.hueNames.enumerated().map { EditParam($0.element, "X" + $0.element, hue: $0.offset) }
+        case .grade: return [EditParam("LUM", "GL"), EditParam("BLEND", lo: 0, def: 50), EditParam("BALANCE")]
+        case .detail: return [EditParam("SHARPEN", lo: 0), EditParam("RADIUS", lo: 0, def: 25), EditParam("MASKING", lo: 0), EditParam("NOISE", lo: 0), EditParam("COLOR NR", lo: 0)]
+        case .effect: return [EditParam("TEXTURE"), EditParam("CLARITY"), EditParam("DEHAZE"), EditParam("VIGNETTE"), EditParam("GRAIN", lo: 0), EditParam("GRAIN SIZE", lo: 0, def: 30)]
+        case .look: return [EditParam("AMOUNT", "LOOKA", lo: 0, def: 100)]
+        case .filter: return [EditParam("AMOUNT", "FILA", lo: 0, def: 100)]
+        case .fx: return [EditParam("AMOUNT", "FXA", lo: 0, def: 100)]
+        case .crop: return [EditParam("ANGLE", "ANG", lo: -450, hi: 450, div: 10)]
+        case .mark: return [EditParam("SIZE", "MKS", lo: 0, def: 50)]
+        case .preset: return []
+        }
+    }
+    var modes: [String] {
+        switch self {
+        case .curve: return ["RGB", "RED", "GREEN", "BLUE"]
+        case .mix: return ["HUE", "SAT", "LUM"]
+        default: return []
+        }
+    }
+}
+
+enum EditPage { case tools, save, leave, note(String) }
+enum EditGround: Int, CaseIterable { case black, dark, grey, white
+    var color: Color { [Color.black, Color(white: 0.086), Color(white: 0.5), Color.white][rawValue] }
+    var light: Bool { self == .grey || self == .white }
+}
+
+/// The open EDIT page ("SAFELIGHT"). The camera is switched off for as long as this exists.
+final class EditModel: ObservableObject {
+    let shot: ShotRecord
+    private weak var cam: CameraModel?
+    private let ctx = CIContext(options: [.cacheIntermediates: true])
+    private let q = DispatchQueue(label: "bcam.edit", qos: .userInteractive)
+
+    @Published var recipe = EditRecipe()
+    @Published private(set) var picture: CGImage?
+    @Published private(set) var hist = [Float](repeating: 0, count: 48)
+    @Published private(set) var thumbs: [String: CGImage] = [:]
+    @Published private(set) var undoStack: [EditRecipe] = []
+    @Published private(set) var redoStack: [EditRecipe] = []
+    @Published var group: EditGroup = .light
+    @Published var mode: [EditGroup: Int] = [:]
+    @Published var point = 0                            // chosen point of the curve
+    @Published var page: EditPage = .tools
+    @Published var ground = EditGround(rawValue: UserDefaults.standard.integer(forKey: "bcam.editGround")) ?? .black {
+        didSet { UserDefaults.standard.set(ground.rawValue, forKey: "bcam.editGround") } }
+    @Published var hidden = false                       // tools folded away, picture large
+    @Published var comparing = false { didSet { if comparing != oldValue { refresh() } } }
+    @Published var glitch = 0
+    @Published var intro = true
+    @Published var presets: [EditRecipe] = []
+    @Published var presetSel: Int?
+    private static var clipboard: EditRecipe?
+
+    private var full: CIImage?                          // untouched original, full size
+    private var small: CIImage?                         // the same at screen size
+    private var input: PHContentEditingInput?
+    private var saved = EditRecipe()                    // what the photo already looks like
+    private var busy = false, again = false, closed = false
+
+    var looks: [Look] { cam?.looks ?? [] }
+    var dirty: Bool { recipe != saved }
+    var ready: Bool { small != nil }
+
+    init(shot: ShotRecord, cam: CameraModel) {
+        self.shot = shot; self.cam = cam
+        if let d = UserDefaults.standard.data(forKey: "bcam.presets"), let p = try? JSONDecoder().decode([EditRecipe].self, from: d) { presets = p }
+        load()
+    }
+
+    // MARK: open
+
+    private static let format = "com.boston.bcam.edit"
+
+    private func load() {
+        guard let a = GalleryStore.asset(shot.id) else { fail("ALLOW PHOTOS ACCESS"); return }
+        let o = PHContentEditingInputRequestOptions()
+        o.isNetworkAccessAllowed = true
+        o.canHandleAdjustmentData = { $0.formatIdentifier == Self.format }     // edited here before → we get the untouched original + our recipe back
+        a.requestContentEditingInput(with: o) { [weak self] inp, _ in
+            DispatchQueue.main.async {
+                guard let self, !self.closed else { return }
+                guard let inp, let url = inp.fullSizeImageURL else { self.fail("CAN'T OPEN THIS PHOTO"); return }
+                self.input = inp
+                if let d = inp.adjustmentData, d.formatIdentifier == Self.format, let r = try? JSONDecoder().decode(EditRecipe.self, from: d.data) {
+                    self.recipe = r; self.saved = r
+                }
+                self.q.async { self.prepare(url) }
+            }
+        }
+    }
+
+    private func fail(_ s: String) {
+        DispatchQueue.main.async { [weak self] in
+            guard let self, let cam = self.cam else { return }
+            cam.closeEdit(); cam.say(s, 4)
+        }
+    }
+
+    /// q
+    private func prepare(_ url: URL) {
+        guard let big = CIImage(contentsOf: url, options: [.applyOrientationProperty: true]), big.extent.width > 8, big.extent.height > 8 else { fail("CAN'T OPEN THIS PHOTO"); return }
+        let e = big.extent, k = min(1, 1800 / max(e.width, e.height))
+        let w = floor(e.width * k), h = floor(e.height * k)
+        let t = CGAffineTransform(translationX: -e.minX, y: -e.minY).concatenating(CGAffineTransform(scaleX: w / e.width, y: h / e.height))
+        let s = big.transformed(by: t, highQualityDownsample: true).composited(over: big.clampedToExtent().transformed(by: t))
+        guard let cg = ctx.createCGImage(s, from: CGRect(x: 0, y: 0, width: w, height: h), format: .RGBA8, colorSpace: EditEngine.space) else { fail("CAN'T OPEN THIS PHOTO"); return }
+        let sm = CIImage(cgImage: cg)
+        DispatchQueue.main.async {
+            guard !self.closed else { return }
+            self.full = big; self.small = sm
+            self.refresh()
+            self.makeThumbs()
+        }
+    }
+
+    private func makeThumbs() {
+        guard let s = small else { return }
+        let list = looks
+        q.async {
+            let e = s.extent, side = min(e.width, e.height)
+            let box = CGRect(x: e.midX - side * 0.5, y: e.midY - side * 0.4, width: side, height: side * 0.86).intersection(e)
+            let k = 260 / box.width
+            let t = s.cropped(to: box).transformed(by: CGAffineTransform(translationX: -box.minX, y: -box.minY).concatenating(CGAffineTransform(scaleX: k, y: k)), highQualityDownsample: true)
+            let area = CGRect(x: 0, y: 0, width: floor(box.width * k), height: floor(box.height * k))
+            guard let base = self.ctx.createCGImage(t, from: area, format: .RGBA8, colorSpace: EditEngine.space) else { return }
+            let b = CIImage(cgImage: base)
+            var out: [String: CGImage] = [:]
+            for l in list { if self.closed { return }; out[l.id] = l.data == nil ? base : self.ctx.createCGImage(l.apply(b), from: b.extent, format: .RGBA8, colorSpace: EditEngine.space) }
+            DispatchQueue.main.async { self.thumbs = out }
+        }
+    }
+
+    // MARK: draw (one at a time; the newest wish wins)
+
+    var cropping: Bool {
+        if case .tools = page { return group == .crop && !hidden && !comparing }
+        return false
+    }
+
+    func refresh() {
+        guard let s = small else { return }
+        if busy { again = true; return }
+        busy = true; again = false
+        var r = recipe
+        let crop = !cropping, list = looks
+        if comparing {
+            var plain = EditRecipe()
+            plain.ratio = r.ratio; plain.rot = r.rot; plain.flip = r.flip; plain.cx = r.cx; plain.cy = r.cy; plain.size = r.size; plain["ANG"] = r["ANG"]
+            r = plain
+        }
+        let info = markInfo(look: r.look)
+        q.async {
+            let shaped = EditEngine.geometry(s, r, crop: crop)
+            let styled = EditEngine.style(shaped, r, looks: list, fine: false)
+            var cg = self.ctx.createCGImage(styled, from: styled.extent.integral, format: .RGBA8, colorSpace: EditEngine.space)
+            let h = Self.histogram(styled, self.ctx)
+            if crop, r.mark > 0, let c = cg { cg = Watermark.render(c, style: WatermarkStyle(rawValue: r.mark) ?? .off, info: info, scale: Self.markScale(r)) ?? c }
+            DispatchQueue.main.async {
+                self.busy = false
+                guard !self.closed else { return }
+                if let cg { self.picture = cg }
+                self.hist = h
+                if self.again { self.refresh() }
+            }
+        }
+    }
+
+    private static func markScale(_ r: EditRecipe) -> CGFloat { 0.55 + CGFloat(r["MKS", 50]) / 100 * 0.9 }
+
+    private func markInfo(look: String?) -> WatermarkInfo {
+        let df = DateFormatter(); df.locale = Locale(identifier: "en_US_POSIX"); df.dateFormat = "yyyy.MM.dd HH:mm"
+        let name = look.flatMap { id in looks.first { $0.id == id }?.name } ?? shot.look
+        return WatermarkInfo(line1: shot.meta, look: name, date: df.string(from: shot.date))
+    }
+
+    private static func histogram(_ img: CIImage, _ ctx: CIContext) -> [Float] {
+        let n = 96, e = img.extent
+        let s = img.transformed(by: CGAffineTransform(translationX: -e.minX, y: -e.minY).concatenating(CGAffineTransform(scaleX: CGFloat(n) / e.width, y: CGFloat(n) / e.height)))
+        var px = [UInt8](repeating: 0, count: n * n * 4)
+        ctx.render(s, toBitmap: &px, rowBytes: n * 4, bounds: CGRect(x: 0, y: 0, width: n, height: n), format: .RGBA8, colorSpace: EditEngine.space)
+        var h = [Float](repeating: 0, count: 48)
+        for i in stride(from: 0, to: px.count, by: 4) {
+            let y = (Int(px[i]) * 54 + Int(px[i + 1]) * 183 + Int(px[i + 2]) * 19) >> 8
+            h[min(47, y * 48 / 256)] += 1
+        }
+        let soft = h.map { Float(pow(Double($0), 0.55)) }
+        let top = max(1, soft.max() ?? 1)
+        return soft.map { $0 / top }
+    }
+
+    // MARK: change
+
+    /// Call once before a change (a whole finger movement is one step).
+    func checkpoint() {
+        undoStack.append(recipe)
+        if undoStack.count > 60 { undoStack.removeFirst() }
+        redoStack = []
+    }
+
+    func change(_ f: (inout EditRecipe) -> Void) {
+        var r = recipe
+        f(&r)
+        guard r != recipe else { return }
+        recipe = r
+        refresh()
+    }
+
+    func step(_ f: (inout EditRecipe) -> Void) {
+        checkpoint(); change(f); Haptics.tick()
+    }
+
+    func undo() { guard let r = undoStack.popLast() else { return }; redoStack.append(recipe); recipe = r; refresh(); Haptics.tick() }
+    func redo() { guard let r = redoStack.popLast() else { return }; undoStack.append(recipe); recipe = r; refresh(); Haptics.tick() }
+
+    func key(_ p: EditParam) -> String {
+        switch group {
+        case .curve, .mix: return "\(mode[group] ?? 0)" + p.key
+        case .grade where p.key == "GL": return "\(mode[.grade] ?? 0)GL"
+        default: return p.key
+        }
+    }
+
+    func open(_ g: EditGroup) {
+        if case .tools = page, g == group { hidden.toggle(); if !hidden { runGlitch() } }
+        else { group = g; hidden = false; page = .tools; runGlitch() }
+        Haptics.tick()
+        refresh()
+    }
+
+    func touched(_ g: EditGroup) -> Bool {
+        let r = recipe
+        func any(_ p: (String) -> Bool) -> Bool { r.v.keys.contains(where: p) }
+        switch g {
+        case .curve: return any { $0.dropFirst().hasPrefix("C") && $0.first?.isNumber == true }
+        case .mix: return any { $0.dropFirst().hasPrefix("X") }
+        case .grade: return any { ["GS", "GL"].contains(String($0.dropFirst())) }
+        case .look: return r.look != nil
+        case .filter: return r.mist > 0
+        case .fx: return r.fx > 0
+        case .crop: return r.cropped || r.rot != 0 || r.flip || r["ANG"] != 0
+        case .mark: return r.mark > 0
+        case .preset: return false
+        default: return g.params.contains { r.v[$0.key] != nil }
+        }
+    }
+
+    func resetGroup() {
+        step { r in
+            switch self.group {
+            case .curve: for m in 0..<4 { for p in EditParam.points { r.v["\(m)C\(p)"] = nil } }
+            case .mix: for m in 0..<3 { for p in EditParam.hueNames { r.v["\(m)X\(p)"] = nil } }
+            case .grade: for z in 0..<3 { for k in ["GH", "GS", "GL"] { r.v["\(z)\(k)"] = nil } }; r.v["BLEND"] = nil; r.v["BALANCE"] = nil
+            case .look: r.look = nil; r.v["LOOKA"] = nil
+            case .filter: r.mist = 0; r.v["FILA"] = nil
+            case .fx: r.fx = 0; r.v["FXA"] = nil
+            case .crop: r.ratio = 0; r.rot = 0; r.flip = false; r.cx = 0.5; r.cy = 0.5; r.size = 1; r.v["ANG"] = nil
+            case .mark: r.mark = 0; r.v["MKS"] = nil
+            case .preset: r = EditRecipe()
+            default: for p in self.group.params { r.v[p.key] = nil }
+            }
+        }
+    }
+
+    /// Looks at how the light is spread and opens or tames it.
+    func auto() {
+        guard let s = small else { return }
+        let r0 = recipe
+        q.async {
+            let g = EditEngine.geometry(s, r0, crop: true), e = g.extent, n = 96
+            let t = g.transformed(by: CGAffineTransform(scaleX: CGFloat(n) / e.width, y: CGFloat(n) / e.height))
+            var px = [UInt8](repeating: 0, count: n * n * 4)
+            self.ctx.render(t, toBitmap: &px, rowBytes: n * 4, bounds: CGRect(x: 0, y: 0, width: n, height: n), format: .RGBA8, colorSpace: EditEngine.space)
+            var y: [Double] = []
+            for i in stride(from: 0, to: px.count, by: 4) { y.append((Double(px[i]) * 0.2126 + Double(px[i + 1]) * 0.7152 + Double(px[i + 2]) * 0.0722) / 255) }
+            y.sort()
+            func at(_ p: Double) -> Double { y[Int(p * Double(y.count - 1))] }
+            let mid = max(0.02, at(0.5)), lo = at(0.02), hi = at(0.98)
+            let ev = max(-1.2, min(1.6, log2(pow(0.42, 2.2) / pow(mid, 2.2)) * 0.38))        // night stays night: only part of the way
+            let blown = Double(y.filter { $0 > 0.94 }.count) / Double(y.count), deep = Double(y.filter { $0 < 0.1 }.count) / Double(y.count)
+            func c(_ v: Double, _ a: Double, _ b: Double) -> Int { Int(max(a, min(b, v)).rounded()) }
+            DispatchQueue.main.async {
+                self.step { r in
+                    r["EXP"] = c(ev * 20, -24, 32)
+                    r["HIGHLIGHT"] = -c(12 + blown * 600, 0, 70)
+                    r["SHADOW"] = c(8 + deep * 90, 0, 60)
+                    r["WHITES"] = c((0.95 - hi) * 90, -10, 35)
+                    r["BLACKS"] = -c(lo * 260, 0, 30)
+                    r["CONTRAST"] = c((0.75 - (hi - lo)) * 60, 0, 25)
+                    r["VIBRANCE"] = 12
+                }
+            }
+        }
+    }
+
+    // MARK: glitch / intro
+
+    func runGlitch() {
+        guard !UIAccessibility.isReduceMotionEnabled else { glitch = 0; return }
+        glitch = 6
+        tickGlitch()
+    }
+
+    private func tickGlitch() {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.042) { [weak self] in
+            guard let self, self.glitch > 0 else { return }
+            self.glitch -= 1
+            if self.glitch > 0 { self.tickGlitch() }
+        }
+    }
+
+    func endIntro() {
+        guard intro else { return }
+        withAnimation(.easeOut(duration: 0.17)) { intro = false }
+        runGlitch()
+    }
+
+    // MARK: presets
+
+    private func keepPresets() { if let d = try? JSONEncoder().encode(presets) { UserDefaults.standard.set(d, forKey: "bcam.presets") } }
+    func addPreset() { presets.append(recipe.style); if presets.count > 12 { presets.removeFirst() }; presetSel = presets.count - 1; keepPresets(); tell("SAVED AS MY \(presets.count)") }
+    func removePreset() { guard let i = presetSel, presets.indices.contains(i) else { return }; presets.remove(at: i); presetSel = nil; keepPresets(); Haptics.tap() }
+    func usePreset(_ i: Int) { presetSel = i; let s = presets[i]; step { $0.wear(s) } }
+    func copyEdit() { Self.clipboard = recipe.style; tell("EDIT COPIED") }
+    func pasteEdit() { if let c = Self.clipboard { step { $0.wear(c) } } else { tell("NOTHING COPIED YET") } }
+
+    func tell(_ s: String) {
+        page = .note(s)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.3) { [weak self] in
+            guard let self, case .note(let t) = self.page, t == s else { return }
+            self.page = .tools
+        }
+    }
+
+    // MARK: leave / save
+
+    func close() {
+        if dirty { if case .leave = page { return }; page = .leave; hidden = false; runGlitch(); refresh() } else { cam?.closeEdit() }
+    }
+    func discard() { cam?.closeEdit() }
+    func stop() { closed = true }
+
+    /// `replace`: the photo itself is changed, the untouched original stays inside it (Photos › Revert, or open EDIT again).
+    func save(replace: Bool) {
+        guard let cam, let src = full, let input else { return }
+        page = .note("SAVING")
+        let r = recipe, list = looks, info = markInfo(look: r.look), id = shot.id
+        let name = r.look.flatMap { i in list.first { $0.id == i }?.name } ?? shot.look
+        let number = cam.shots + 1, meta = shot.meta, heif = cam.fileIdx == 0
+        // big pictures need the memory: full quality context that keeps nothing
+        cam.processQ.async {
+            let ctx = cam.ciContext
+            var props = src.properties
+            props[kCGImagePropertyOrientation as String] = 1
+            if var tiff = props[kCGImagePropertyTIFFDictionary as String] as? [String: Any] {
+                tiff[kCGImagePropertyTIFFOrientation as String] = 1
+                props[kCGImagePropertyTIFFDictionary as String] = tiff
+            }
+            var img = EditEngine.style(EditEngine.geometry(src, r, crop: true), r, looks: list, fine: true)
+            if r.mark > 0, let cg = ctx.createCGImage(img, from: img.extent.integral, format: .RGBA8, colorSpace: EditEngine.space),
+               let m = Watermark.render(cg, style: WatermarkStyle(rawValue: r.mark) ?? .off, info: info, scale: Self.markScale(r)) { img = CIImage(cgImage: m) }
+            img = img.settingProperties(props)
+            let quality = [CIImageRepresentationOption(rawValue: kCGImageDestinationLossyCompressionQuality as String): 0.95]
+
+            func done(_ ok: Bool, _ newID: String?) {
+                if ok, let n = newID { GalleryStore.shared.add(ShotRecord(id: n, number: number, date: Date(), meta: meta, look: name)) }
+                DispatchQueue.main.async {
+                    guard ok else { self.tell("NOT SAVED"); return }
+                    if newID != nil { cam.shots += 1; cam.save() } else { GalleryStore.shared.setLook(id, name) }
+                    self.saved = r
+                    cam.closeEdit()
+                    cam.say(newID != nil ? "COPY SAVED" : "SAVED • ORIGINAL KEPT")
+                }
+            }
+
+            if replace {
+                let out = PHContentEditingOutput(contentEditingInput: input)
+                guard let d = try? JSONEncoder().encode(r), let asset = GalleryStore.asset(id), let url = try? out.renderedContentURL(for: .jpeg),
+                      let jpg = ctx.jpegRepresentation(of: img, colorSpace: EditEngine.space, options: quality), (try? jpg.write(to: url)) != nil else { done(false, nil); return }
+                out.adjustmentData = PHAdjustmentData(formatIdentifier: Self.format, formatVersion: "1", data: d)
+                PHPhotoLibrary.shared().performChanges({ PHAssetChangeRequest(for: asset).contentEditingOutput = out }) { ok, _ in done(ok, nil) }
+                return
+            }
+            let data = heif ? ctx.heifRepresentation(of: img, format: .RGBA8, colorSpace: EditEngine.space, options: quality)
+                            : ctx.jpegRepresentation(of: img, colorSpace: EditEngine.space, options: quality)
+            guard let data else { done(false, nil); return }
+            var newID: String?
+            PHPhotoLibrary.shared().performChanges({
+                let req = PHAssetCreationRequest.forAsset()
+                req.addResource(with: .photo, data: data, options: nil)
+                newID = req.placeholderForCreatedAsset?.localIdentifier
+            }) { ok, _ in done(ok && newID != nil, newID) }
+        }
+    }
+}
+
+// MARK: - opening and closing (the camera stays off in between)
+
+extension CameraModel {
+    func canEdit(_ r: ShotRecord) -> Bool {
+        if r.stereo != nil { return false }
+        if let k = editable[r.id] { return k }
+        guard let a = GalleryStore.asset(r.id) else { return false }
+        let k = a.mediaType == .image
+        editable[r.id] = k
+        return k
+    }
+
+    func openEdit(_ r: ShotRecord) {
+        guard edit == nil, canEdit(r), !isRecording else { return }
+        Haptics.tap()
+        AppDelegate.mask = [.portrait, .landscapeRight]             // EDIT works both ways, also from CAMERA mode
+        for case let scene as UIWindowScene in UIApplication.shared.connectedScenes {
+            scene.windows.first?.rootViewController?.setNeedsUpdateOfSupportedInterfaceOrientations()
+        }
+        edit = EditModel(shot: r, cam: self)
+    }
+
+    func closeEdit() {
+        guard let e = edit else { return }
+        e.stop()
+        if let i = GalleryStore.shared.items.firstIndex(where: { $0.id == e.shot.id }) { gallerySel = i }       // back on the photo we came from
+        galleryZoom = 1
+        edit = nil
+        applyOrientation()
+    }
+}

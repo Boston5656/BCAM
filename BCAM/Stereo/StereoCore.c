@@ -238,6 +238,50 @@ void bc_match_colour(const uint8_t *a, uint8_t *b, int w, int h) {
     }
 }
 
+void bc_match_local(const uint8_t *a, uint8_t *b, int w, int h) {
+    enum { GX = 28 };
+    int gy = imax(4, (int)lroundf((float)GX * h / w));
+    size_t n = (size_t)GX * gy;
+    float *g = malloc(n * 3 * sizeof(float)), *t = malloc(n * 3 * sizeof(float));
+    for (int cy = 0; cy < gy; cy++) for (int cx = 0; cx < GX; cx++) {
+        int x0 = cx * w / GX, x1 = (cx + 1) * w / GX, y0 = cy * h / gy, y1 = (cy + 1) * h / gy;
+        double sa[3] = {0}, sb[3] = {0}; int k = 0;
+        for (int y = y0; y < y1; y += 2) for (int x = x0; x < x1; x += 2) {
+            size_t i = ((size_t)y * w + x) * 4;
+            for (int c = 0; c < 3; c++) { sa[c] += a[i + c]; sb[c] += b[i + c]; }
+            k++;
+        }
+        // logarithm of the ratio; a little is added on both sides so dark regions don't swing
+        for (int c = 0; c < 3; c++) g[(cy * GX + cx) * 3 + c] = fmx(-0.45f, fmn(0.45f, logf((float)((sa[c] / imax(1, k) + 10) / (sb[c] / imax(1, k) + 10)))));
+    }
+    // near things sit in slightly different places for the two lenses → smooth the map, so only lens differences remain
+    for (int pass = 0; pass < 2; pass++) {
+        for (int y = 0; y < gy; y++) for (int x = 0; x < GX; x++) for (int c = 0; c < 3; c++) {
+            float s = 0, ws = 0;
+            for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
+                int X = imax(0, imin(GX - 1, x + i)), Y = imax(0, imin(gy - 1, y + j));
+                float q = (i ? 1 : 2) * (j ? 1 : 2); s += q * g[(Y * GX + X) * 3 + c]; ws += q;
+            }
+            t[(y * GX + x) * 3 + c] = s / ws;
+        }
+        memcpy(g, t, n * 3 * sizeof(float));
+    }
+    for (size_t i = 0; i < n * 3; i++) g[i] = expf(g[i]);
+    ROWS(h, y, {
+        float fy = fmx(0, fmn(gy - 1.001f, (y + 0.5f) * gy / h - 0.5f)); int iy = (int)fy; fy -= iy;
+        for (int x = 0; x < w; x++) {
+            float fx = fmx(0, fmn(GX - 1.001f, (x + 0.5f) * GX / w - 0.5f)); int ix = (int)fx; fx -= ix;
+            const float *p = g + (iy * GX + ix) * 3, *q = p + GX * 3;
+            uint8_t *o = b + ((size_t)y * w + x) * 4;
+            for (int c = 0; c < 3; c++) {
+                float k = (p[c] * (1 - fx) + p[c + 3] * fx) * (1 - fy) + (q[c] * (1 - fx) + q[c + 3] * fx) * fy;
+                o[c] = (uint8_t)fmn(255, o[c] * k + 0.5f);
+            }
+        }
+    });
+    free(g); free(t);
+}
+
 // MARK: - disparity (census + semi-global matching)
 
 static void census(const float *g, int w, int h, uint64_t *out) {

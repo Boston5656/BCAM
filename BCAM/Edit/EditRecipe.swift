@@ -1,0 +1,250 @@
+import CoreImage
+import UIKit
+
+/// Everything done to a photo on the EDIT page. Small, so it is kept inside the photo (Photos "adjustment data") and in presets.
+struct EditRecipe: Codable, Equatable {
+    var v: [String: Int] = [:]          // slider values that are not at their default
+    var look: String? = nil             // LUT id
+    var mist = 0
+    var fx = 0
+    var mark = 0
+    var ratio = 0
+    var rot = 0                         // clockwise quarter turns
+    var flip = false
+    var cx = 0.5, cy = 0.5, size = 1.0  // crop frame: centre and size (1 = as large as fits)
+
+    subscript(_ k: String, _ d: Int = 0) -> Int {
+        get { v[k] ?? d }
+        set { if newValue == d { v[k] = nil } else { v[k] = newValue } }
+    }
+
+    static let ratios: [(String, Double)] = [("ORIGINAL", 0), ("1:1", 1), ("5:4", 5.0 / 4), ("4:3", 4.0 / 3), ("3:2", 1.5), ("16:10", 1.6), ("16:9", 16.0 / 9),
+                                             ("1.85:1", 1.85), ("21:9", 21.0 / 9), ("2.39:1", 2.39), ("4:5", 0.8), ("3:4", 0.75), ("2:3", 2.0 / 3), ("9:16", 9.0 / 16), ("CIRCLE", 1)]
+    var isCircle: Bool { ratio == Self.ratios.count - 1 }
+    var cropped: Bool { ratio > 0 || size < 0.999 }
+
+    /// Crop frame in a picture of the given size, top-left based.
+    func frame(in s: CGSize) -> CGRect {
+        guard s.width > 0, s.height > 0 else { return .zero }
+        let a = Double(s.width / s.height), want = ratio == 0 ? a : Self.ratios[min(ratio, Self.ratios.count - 1)].1
+        var w = 1.0, h = 1.0
+        if want > a { h = a / want } else { w = want / a }
+        let k = max(0.2, min(1, size)); w *= k; h *= k
+        let x = max(w / 2, min(1 - w / 2, cx)), y = max(h / 2, min(1 - h / 2, cy))
+        return CGRect(x: (x - w / 2) * Double(s.width), y: (y - h / 2) * Double(s.height), width: w * Double(s.width), height: h * Double(s.height))
+    }
+
+    /// The same edit without what belongs to one picture only (for presets and COPY).
+    var style: EditRecipe {
+        var r = self
+        r.ratio = 0; r.rot = 0; r.flip = false; r.cx = 0.5; r.cy = 0.5; r.size = 1; r.v["ANG"] = nil
+        return r
+    }
+
+    /// Puts a style on this picture, keeping its own crop.
+    mutating func wear(_ s: EditRecipe) {
+        let ang = v["ANG"]
+        v = s.v; v["ANG"] = ang
+        look = s.look; mist = s.mist; fx = s.fx; mark = s.mark
+    }
+
+    /// Input of bc_edit_cube (order: see EditCore.h).
+    var cubeInput: [Float] {
+        func f(_ k: String) -> Float { Float(self[k]) }
+        var o: [Float] = ["CONTRAST", "HIGHLIGHT", "SHADOW", "WHITES", "BLACKS", "VIBRANCE", "SATURATION", "DEHAZE"].map(f)
+        for m in 0..<4 { for p in EditParam.points { o.append(f("\(m)C\(p)")) } }
+        for m in 0..<3 { for c in EditParam.hueNames { o.append(f("\(m)X\(c)")) } }
+        for z in 0..<3 { o.append(f("\(z)GH")); o.append(f("\(z)GS")); o.append(f("\(z)GL")) }
+        o.append(Float(self["BLEND", 50])); o.append(f("BALANCE"))
+        return o
+    }
+
+    func curve(_ m: Int) -> [Float] { EditParam.points.map { Float(self["\(m)C\($0)"]) } }
+}
+
+/// One slider.
+struct EditParam {
+    let name: String
+    let key: String
+    var lo = -100, hi = 100
+    var def = 0
+    var div = 1                          // shown value = value / div
+    var hue: Int? = nil                  // colour chip of COLOR MIX
+
+    static let points = ["BLACK", "SHADOW", "MID", "LIGHT", "WHITE"]
+    static let hueNames = ["RED", "ORANGE", "YELLOW", "GREEN", "AQUA", "BLUE", "PURPLE", "MAGENTA"]
+
+    init(_ name: String, _ key: String? = nil, lo: Int = -100, hi: Int = 100, def: Int = 0, div: Int = 1, hue: Int? = nil) {
+        self.name = name; self.key = key ?? name; self.lo = lo; self.hi = hi; self.def = def; self.div = div; self.hue = hue
+    }
+
+    func text(_ v: Int) -> String {
+        let sign = v > 0 && lo < 0 ? "+" : ""
+        if div == 1 { return sign + "\(v)" }
+        return sign + String(format: div >= 20 ? "%.2f" : "%.1f", Double(v) / Double(div))
+    }
+}
+
+/// Turns recipe + picture into the finished picture. Same steps for the screen (small) and for saving (full size).
+enum EditEngine {
+    static let space = CGColorSpace(name: CGColorSpace.displayP3) ?? CGColorSpaceCreateDeviceRGB()
+
+    // MARK: shape
+
+    static func geometry(_ src: CIImage, _ r: EditRecipe, crop: Bool) -> CIImage {
+        var img = atZero(src)
+        switch ((r.rot % 4) + 4) % 4 {
+        case 1: img = atZero(img.oriented(.right))
+        case 2: img = atZero(img.oriented(.down))
+        case 3: img = atZero(img.oriented(.left))
+        default: break
+        }
+        if r.flip { img = atZero(img.oriented(.upMirrored)) }
+        let e = img.extent
+        let deg = Double(r["ANG"]) / 10
+        if deg != 0 {
+            let t = CGFloat(-deg * .pi / 180), a = abs(t)                    // Core Image counts up, so a clockwise turn is negative
+            let grow = cos(a) + sin(a) * max(e.width / e.height, e.height / e.width)
+            let m = CGAffineTransform(translationX: -e.midX, y: -e.midY)
+                .concatenating(CGAffineTransform(rotationAngle: t))
+                .concatenating(CGAffineTransform(scaleX: grow, y: grow))
+                .concatenating(CGAffineTransform(translationX: e.midX, y: e.midY))
+            img = img.transformed(by: m).cropped(to: e)
+        }
+        guard crop, r.cropped else { return img }
+        let f = r.frame(in: e.size)
+        let box = CGRect(x: f.minX, y: e.height - f.maxY, width: f.width, height: f.height).integral.intersection(e)
+        return atZero(img.cropped(to: box))
+    }
+
+    private static func atZero(_ i: CIImage) -> CIImage {
+        let e = i.extent
+        return e.minX == 0 && e.minY == 0 ? i : i.transformed(by: CGAffineTransform(translationX: -e.minX, y: -e.minY))
+    }
+
+    // MARK: everything else
+
+    /// `img` has its final shape and starts at 0,0.
+    static func style(_ img: CIImage, _ r: EditRecipe, looks: [Look], fine: Bool) -> CIImage {
+        let e = img.extent
+        let long = max(e.width, e.height)
+        var p = img
+
+        // noise first, before anything makes it stronger
+        let nr = r["NOISE"], cn = r["COLOR NR"]
+        if nr > 0 || cn > 0 {
+            var q = gamma(p)
+            if nr > 0 {
+                q = q.clampedToExtent().applyingFilter("CINoiseReduction", parameters: ["inputNoiseLevel": Double(nr) / 100 * 0.07, "inputSharpness": 0.35]).cropped(to: e)
+            }
+            if cn > 0 {
+                let soft = blur(q, long * 0.004 * CGFloat(0.4 + Double(cn) / 100), e)
+                let clean = soft.applyingFilter("CIColorBlendMode", parameters: [kCIInputBackgroundImageKey: q]).cropped(to: e)
+                q = mix(q, clean, Double(cn) / 100, e)
+            }
+            p = linear(q)
+        }
+
+        // white balance + exposure, in light
+        let t = Double(r["TEMP"]) / 100, n = Double(r["TINT"]) / 100, ev = Double(r["EXP"]) / 20
+        if t != 0 || n != 0 || ev != 0 {
+            var g = [pow(2, t * 0.45 + n * 0.12), pow(2, -n * 0.32), pow(2, -t * 0.6 + n * 0.12)]
+            let y = 0.2126 * g[0] + 0.7152 * g[1] + 0.0722 * g[2], k = pow(2, ev) / y
+            g = g.map { $0 * k }
+            p = p.applyingFilter("CIColorMatrix", parameters: [
+                "inputRVector": CIVector(x: CGFloat(g[0]), y: 0, z: 0, w: 0), "inputGVector": CIVector(x: 0, y: CGFloat(g[1]), z: 0, w: 0),
+                "inputBVector": CIVector(x: 0, y: 0, z: CGFloat(g[2]), w: 0)])
+        }
+
+        // light, colour, curve, colour mix, grading
+        let input = r.cubeInput
+        let idle = EditRecipe().cubeInput
+        if input != idle, let f = CIFilter(name: "CIColorCubeWithColorSpace") {
+            let size = fine ? 64 : 32
+            var cube = [Float](repeating: 0, count: size * size * size * 4)
+            bc_edit_cube(input, Int32(size), &cube)
+            f.setValue(size, forKey: "inputCubeDimension")
+            f.setValue(cube.withUnsafeBufferPointer { Data(buffer: $0) }, forKey: "inputCubeData")
+            f.setValue(space, forKey: "inputColorSpace")
+            f.setValue(p, forKey: kCIInputImageKey)
+            p = f.outputImage ?? p
+        }
+
+        // detail
+        let tex = Double(r["TEXTURE"]) / 100, cla = Double(r["CLARITY"]) / 100, sha = Double(r["SHARPEN"]) / 100, haze = Double(max(0, r["DEHAZE"])) / 100
+        if tex != 0 || cla != 0 || sha > 0 || haze > 0 {
+            var q = gamma(p)
+            let big = cla * 0.6 + haze * 0.25
+            if big > 0 { q = crisp(q, long * 0.018, big, e) } else if big < 0 { q = mix(q, blur(q, long * 0.009, e), -big * 0.8, e) }
+            if tex > 0 { q = crisp(q, long * 0.0017, tex * 1.2, e) } else if tex < 0 { q = mix(q, blur(q, long * 0.0013, e), -tex * 0.85, e) }
+            if sha > 0 {
+                let rad = max(0.5, CGFloat(0.6 + Double(r["RADIUS", 25]) / 100 * 2.4) * long / 4000)
+                let s = crisp(q, rad, sha * 1.7, e)
+                let m = CGFloat(r["MASKING"]) / 100
+                if m > 0 {                                                      // only where there are edges
+                    let row = CIVector(x: m, y: 0, z: 0, w: 0), rest = 1 - m
+                    let edges = blur(q, long * 0.0008, e).clampedToExtent().applyingFilter("CIEdges", parameters: [kCIInputIntensityKey: 7.0])
+                        .applyingFilter("CIMaximumComponent", parameters: [:])
+                        .applyingFilter("CIGaussianBlur", parameters: [kCIInputRadiusKey: Double(long * 0.0015)]).cropped(to: e)
+                        .applyingFilter("CIColorMatrix", parameters: ["inputRVector": row, "inputGVector": row, "inputBVector": row,
+                                                                     "inputBiasVector": CIVector(x: rest, y: rest, z: rest, w: 0)])
+                    q = s.applyingFilter("CIBlendWithMask", parameters: [kCIInputBackgroundImageKey: q, kCIInputMaskImageKey: edges]).cropped(to: e)
+                } else { q = s }
+            }
+            p = linear(q)
+        }
+
+        // the camera's own things, in the camera's order: filter on the lens, film, effect
+        if r.mist > 0 { p = mix(p, Mist.apply(p.cropped(to: e), level: r.mist), Double(r["FILA", 100]) / 100, e) }
+        if let id = r.look, let l = looks.first(where: { $0.id == id }), l.data != nil { p = mix(p, l.apply(p), Double(r["LOOKA", 100]) / 100, e) }
+        if r.fx > 0 { p = mix(p, CameraModel.applyFX(p.cropped(to: e), level: r.fx), Double(r["FXA", 100]) / 100, e) }
+
+        let vig = CGFloat(r["VIGNETTE"]) / 100
+        if vig != 0 { p = vignette(p, vig, e) }
+        let gr = CGFloat(r["GRAIN"]) / 100
+        if gr > 0 { p = grain(p, gr, CGFloat(r["GRAIN SIZE", 30]) / 100, e) }
+        if r.isCircle { p = CircleMask.apply(p.cropped(to: e), background: 0) }
+        return p.cropped(to: e)
+    }
+
+    // MARK: tools
+
+    private static func gamma(_ i: CIImage) -> CIImage { i.applyingFilter("CILinearToSRGBToneCurve") }
+    private static func linear(_ i: CIImage) -> CIImage { i.applyingFilter("CISRGBToneCurveToLinear") }
+
+    private static func blur(_ i: CIImage, _ r: CGFloat, _ e: CGRect) -> CIImage {
+        i.clampedToExtent().applyingFilter("CIGaussianBlur", parameters: [kCIInputRadiusKey: Double(max(0.3, r))]).cropped(to: e)
+    }
+
+    private static func crisp(_ i: CIImage, _ r: CGFloat, _ a: Double, _ e: CGRect) -> CIImage {
+        i.clampedToExtent().applyingFilter("CIUnsharpMask", parameters: [kCIInputRadiusKey: Double(max(0.3, r)), kCIInputIntensityKey: a]).cropped(to: e)
+    }
+
+    private static func mix(_ a: CIImage, _ b: CIImage, _ t: Double, _ e: CGRect) -> CIImage {
+        if t >= 0.999 { return b.cropped(to: e) }
+        if t <= 0.001 { return a }
+        return a.applyingFilter("CIDissolveTransition", parameters: [kCIInputTargetImageKey: b, kCIInputTimeKey: t]).cropped(to: e)
+    }
+
+    private static func vignette(_ i: CIImage, _ v: CGFloat, _ e: CGRect) -> CIImage {
+        let half = hypot(e.width, e.height) / 2, a = min(1, abs(v)) * (v < 0 ? 0.92 : 0.8), c: CGFloat = v < 0 ? 0 : 1
+        guard let g = CIFilter(name: "CIRadialGradient", parameters: [
+            "inputCenter": CIVector(x: 0, y: 0), "inputRadius0": half * 0.38, "inputRadius1": half * 1.06,
+            "inputColor0": CIColor(red: c, green: c, blue: c, alpha: 0), "inputColor1": CIColor(red: c, green: c, blue: c, alpha: a)])?.outputImage else { return i }
+        // follows the shape of the picture a little
+        let k = sqrt(e.width / e.height)
+        let placed = g.transformed(by: CGAffineTransform(scaleX: sqrt(k), y: 1 / sqrt(k)).concatenating(CGAffineTransform(translationX: e.midX, y: e.midY))).cropped(to: e)
+        return placed.composited(over: i).cropped(to: e)
+    }
+
+    private static func grain(_ i: CIImage, _ a: CGFloat, _ size: CGFloat, _ e: CGRect) -> CIImage {
+        guard let field = CIFilter(name: "CIRandomGenerator")?.outputImage else { return i }
+        let cell = max(e.width, e.height) / 2600 * (1 + size * 2.4)
+        let area = e.insetBy(dx: -4, dy: -4)
+        let amount = a * 0.7, row = CIVector(x: amount, y: 0, z: 0, w: 0), mid = 0.5 - amount / 2
+        let grey = field.transformed(by: CGAffineTransform(scaleX: max(0.6, cell), y: max(0.6, cell))).cropped(to: area).settingAlphaOne(in: area)
+            .applyingFilter("CIColorMatrix", parameters: ["inputRVector": row, "inputGVector": row, "inputBVector": row,
+                                                         "inputBiasVector": CIVector(x: mid, y: mid, z: mid, w: 0)])
+        return linear(grey.applyingFilter("CISoftLightBlendMode", parameters: [kCIInputBackgroundImageKey: gamma(i)]).cropped(to: e))
+    }
+}

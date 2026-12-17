@@ -10,7 +10,7 @@ struct BottomStrip: View {
     }
 }
 
-/// BACK │ shot details (scrolls) │ SHARE │ bin
+/// BACK │ EDIT │ SHARE │ bin — four equal keys
 struct GalleryBar: View {
     @ObservedObject var cam: CameraModel
     @ObservedObject var store = GalleryStore.shared
@@ -18,15 +18,9 @@ struct GalleryBar: View {
     private let rows = 15
     private static let bin = ["...XXX...", "XXXXXXXXX", ".X.....X.", ".X.X.X.X.", ".X.X.X.X.", ".X.X.X.X.", ".X.X.X.X.", ".X.....X.", "..XXXXX.."]
 
-    private enum Zone { case back, info, share, bin }
-    private static let backW = 30, shareW = 37, binW = 24
+    private enum Zone: Int, CaseIterable { case back, edit, share, bin }
 
-    private func zone(_ col: Int, _ cols: Int) -> Zone {
-        if col < Self.backW { return .back }
-        if col >= cols - Self.binW { return .bin }
-        if col >= cols - Self.binW - Self.shareW { return .share }
-        return .info
-    }
+    private func zone(_ col: Int, _ cols: Int) -> Zone { Zone(rawValue: max(0, min(3, col * 4 / max(1, cols)))) ?? .back }
 
     private var shot: ShotRecord? {
         let i = min(cam.gallerySel, store.items.count - 1)
@@ -44,7 +38,7 @@ struct GalleryBar: View {
                 Capsule().fill(Color(white: 0.012))
                     .overlay(Capsule().strokeBorder(Color.black.opacity(0.7), lineWidth: 1))
                     .shadow(color: .white.opacity(0.7), radius: 0, x: 0, y: 1.5)
-                TimelineView(.animation(minimumInterval: 1.0 / 30)) { tl in
+                TimelineView(.animation(minimumInterval: 1.0 / 30, paused: cam.toast.isEmpty)) { tl in
                     Canvas { ctx, size in draw(ctx, size, cols, held, tl.date) }
                 }
                 .padding(.vertical, g.size.height * 0.12)
@@ -64,33 +58,32 @@ struct GalleryBar: View {
     private func press(_ z: Zone) {
         switch z {
         case .back: cam.galleryZoom = 1; cam.galleryFull = false; Haptics.tap()
+        case .edit: if let r = shot { if cam.canEdit(r) { cam.openEdit(r) } else { cam.say("PHOTOS ONLY") } }
         case .share: if let r = shot { Haptics.tap(); cam.shareShot(r) }
         case .bin: if let r = shot { Haptics.tap(); cam.deleteShot(r) }        // iOS asks before anything is deleted
-        case .info: break
         }
     }
 
     private func draw(_ ctx: GraphicsContext, _ size: CGSize, _ cols: Int, _ held: Zone?, _ now: Date) {
         var px = DotPix(cols, rows)
-        let sep = Color(white: 0.42)
-        func ink(_ z: Zone) -> Color { held == z ? Theme.accent : Theme.lit }
-        let binX = cols - Self.binW, shareX = binX - Self.shareW
-        let lo = Self.backW + 3, hi = shareX - 2
-        // details first, so the keys paint over whatever runs past the edges
-        if let r = shot, hi - lo > 20 {
-            let s = cam.toast.isEmpty ? String(format: "%04d • ", r.number) + r.meta + " • " + r.look : LEDBar.plain(cam.toast)
-            let w = DotPix.w7(s)
-            if w <= hi - lo { px.text7(s, lo + (hi - lo - w) / 2, 4, Theme.litMid) }
+        if !cam.toast.isEmpty {                                                  // a message takes the strip for a moment
+            let s = LEDBar.plain(cam.toast), w = DotPix.w7(s)
+            if w <= cols { px.text7(s, (cols - w) / 2, 4, Theme.litMid) }
             else {
                 let L = w + 18, off = Int(now.timeIntervalSinceReferenceDate * 1000 / 50) % L
-                px.text7(s, lo - off, 4, Theme.litMid); px.text7(s, lo - off + L, 4, Theme.litMid)
+                px.text7(s, -off, 4, Theme.litMid); px.text7(s, L - off, 4, Theme.litMid)
             }
-            px.clear(0, 0, lo, rows); px.clear(hi, 0, cols - hi, rows)
+            px.draw(ctx, size, shape: .rect, pad: 0)
+            return
         }
-        px.text7("BACK", 3, 4, ink(.back))
-        px.text7("SHARE", shareX + 4, 4, ink(.share))
-        px.bitmap(Self.bin, binX + 8, 3, held == .bin ? Theme.lit : Theme.red)
-        for x in [Self.backW, shareX, binX] { for y in 2..<(rows - 2) { px.set(x, y, sep) } }
+        func ink(_ z: Zone) -> Color { held == z ? Theme.accent : Theme.lit }
+        func mid(_ z: Zone) -> Int { (z.rawValue * 2 + 1) * cols / 8 }
+        let can = shot.map { cam.canEdit($0) } ?? false
+        px.text7("BACK", mid(.back) - 11, 4, ink(.back))
+        px.text7("EDIT", mid(.edit) - 11, 4, can ? ink(.edit) : Color(white: 0.26))
+        px.text7("SHARE", mid(.share) - 14, 4, ink(.share))
+        px.bitmap(Self.bin, mid(.bin) - 4, 3, held == .bin ? Theme.lit : Theme.red)
+        for k in 1...3 { for y in 2..<(rows - 2) { px.set(k * cols / 4, y, Color(white: 0.30)) } }
         px.draw(ctx, size, shape: .rect, pad: 0)
     }
 }

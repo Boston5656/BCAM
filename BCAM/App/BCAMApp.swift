@@ -47,7 +47,8 @@ struct RootView: View {
         ZStack {
             Color.black.ignoresSafeArea()
             Group {
-                if cam.uiMode == "PHONE" { PhoneScreen(cam: cam) } else { CameraScreen(cam: cam, grip: grip) }
+                if let e = cam.edit { EditScreen(m: e) }
+                else if cam.uiMode == "PHONE" { PhoneScreen(cam: cam) } else { CameraScreen(cam: cam, grip: grip) }
             }
                 .id(cam.skinTick)                     // rebuild with the new body / dot colours
                 .opacity(showSplash ? 0 : 1)

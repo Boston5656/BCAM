@@ -1,0 +1,452 @@
+import SwiftUI
+
+struct EHit {
+    enum Kind {
+        case key(() -> Void)
+        case slider(EditParam, String, CGFloat)      // parameter, where its value lives, length of the line
+        case curve(CGFloat)                          // height of the graph
+        case wheel(Int, CGFloat)                     // zone, reach of the marker
+    }
+    let rect: CGRect
+    let kind: Kind
+}
+
+/// Lays out (and draws) the adjusters of the chosen tool: what is where, for drawing and for the finger.
+struct EPanel {
+    static let headH: CGFloat = 30
+    static let chips: [Color] = [Color(red: 1, green: 0.30, blue: 0.24), Color(red: 1, green: 0.54, blue: 0.12), Color(red: 1, green: 0.82, blue: 0.23), Color(red: 0.24, green: 1, blue: 0.48),
+                                 Color(red: 0.24, green: 0.91, blue: 0.88), Color(red: 0.29, green: 0.66, blue: 1), Color(red: 0.66, green: 0.48, blue: 1), Color(red: 1, green: 0.37, blue: 0.77)]
+    let m: EditModel
+    let land: Bool
+    let W: CGFloat
+    let C: Int
+    let row: Int                                     // dots per slider row
+    var head: EPix, body: EPix
+    var headHits: [EHit] = [], hits: [EHit] = []
+    var plates: [CGRect] = []
+    var discs: [(zone: Int, rect: CGRect)] = []
+    var y = 0                                        // dots used so far
+    var thumbsTop: CGFloat? = nil
+    private let skin: ESkin
+    private var nameW = 0
+    private let Q = EPix.q
+
+    var contentH: CGFloat { CGFloat(y) * Q }
+
+    init(_ m: EditModel, width: CGFloat, height: CGFloat, land: Bool) {
+        self.m = m; self.land = land; W = width
+        skin = ESkin(m.ground)
+        C = Int(width / EPix.q); row = land ? 18 : 16
+        head = EPix(C, 20, skin)
+        body = EPix(C, 260, skin)
+        switch m.page {
+        case .note(let s): body.text(s, 0, 4, EPix.on); y = 16
+        case .save:
+            histogram()
+            body.text("SAVE", 0, 3, EPix.on); body.text("ORIGINAL IS KEPT EITHER WAY", 0, 14, EPix.mid); y = 28
+            flow([("SAVE COPY", true, { [m] in m.save(replace: false) }), ("REPLACE", false, { [m] in m.save(replace: true) }),
+                  ("+ PRESET", false, { [m] in m.addPreset() }), ("CANCEL", false, { [m] in m.page = .tools })])
+        case .leave:
+            body.text("LEAVE WITHOUT SAVING?", 0, 3, EPix.on); y = 16
+            flow([("KEEP EDITING", true, { [m] in m.page = .tools }), ("SAVE", false, { [m] in m.page = .save }), ("DISCARD", false, { [m] in m.discard() })])
+        case .tools:
+            if m.group != .curve { histogram() }
+            header()
+            tools(height - Self.headH)
+        }
+        head.glitch(m.glitch); body.glitch(m.glitch)
+    }
+
+    // MARK: pieces
+
+    private mutating func histogram() {
+        for (i, v) in m.hist.enumerated() {
+            let t = Int((v * 14).rounded())
+            for j in 0..<max(1, t) { head.set(i, 16 - j, t == 0 ? EPix.low : (j == t - 1 ? EPix.on : EPix.mid)) }
+        }
+    }
+
+    private mutating func header() {
+        var right = C
+        func add(_ p: inout EPanel, _ s: String, _ solid: Bool, _ go: @escaping () -> Void) {
+            let w = EPix.w(s) + 12, x = right - w
+            if solid { p.head.pill(x, 2, w, 13) } else { p.head.ring(x, 2, w, 13, EPix.mid) }
+            p.head.text(s, x + 6, 5, solid ? EPix.none : EPix.on)
+            p.headHits.append(EHit(rect: CGRect(x: CGFloat(x) * EPix.q - 3, y: -6, width: CGFloat(w) * EPix.q + 6, height: 38), kind: .key(go)))
+            right = x - 5
+        }
+        let m = self.m
+        if m.group == .preset {
+            add(&self, "RESET ALL", false) { m.resetGroup() }
+        } else { add(&self, "RESET", false) { m.resetGroup() } }
+        switch m.group {
+        case .light: add(&self, "AUTO", true) { m.auto() }
+        case .curve: add(&self, "DONE", true) { m.group = .light; m.runGlitch(); Haptics.tick(); m.refresh() }
+        case .crop:
+            add(&self, "FLIP", false) { m.step { $0.flip.toggle() } }
+            if C > 200 { add(&self, "ROTATE", false) { m.step { $0.rot = ($0.rot + 1) % 4 } } }
+        default: break
+        }
+    }
+
+    private mutating func slider(_ p: EditParam, _ key: String, name: Int? = nil) {
+        let v = m.recipe[key, p.def], o = y + row / 2
+        var x = 0
+        let tint: UInt8 = p.hue.map { body.ink(Self.chips[$0]) } ?? EPix.on
+        if p.hue != nil {
+            for j in 0..<5 { for i in 0..<5 where !((i == 0 || i == 4) && (j == 0 || j == 4)) { body.set(i, o - 2 + j, tint) } }
+            x = 8
+        }
+        let moved = v != p.def
+        body.text(p.name, x, o - 3, moved ? EPix.on : EPix.mid)
+        let s = p.text(v)
+        body.text(s, C - EPix.w(s), o - 3, moved ? EPix.hi : EPix.mid)
+        let x0 = name ?? nameW
+        var x1 = C - 37
+        x1 -= (x1 - x0) % 2
+        let n = max(2, x1 - x0)
+        let pos = x0 + Int((Double(v - p.lo) / Double(p.hi - p.lo) * Double(n)).rounded())
+        let zero = p.lo < 0 ? x0 + n / 2 : x0
+        for k in x0...(x0 + n) { body.set(k, o, moved && k >= min(pos, zero) && k <= max(pos, zero) ? tint : EPix.low) }
+        if p.lo < 0 { body.set(zero, o - 2, EPix.low); body.set(zero, o + 2, EPix.low) }
+        for k in [-2, -1, 1, 2] { body.set(pos + k, o, EPix.none) }
+        for j in -5...5 { body.set(pos, o + j, EPix.hi) }
+        hits.append(EHit(rect: CGRect(x: 0, y: CGFloat(y) * Q, width: W, height: CGFloat(row) * Q), kind: .slider(p, key, CGFloat(n) * Q)))
+        y += row
+    }
+
+    private mutating func tabs(_ names: [String], _ cur: Int, _ go: @escaping (Int) -> Void) {
+        let ws = names.map { EPix.w($0) }
+        let extra = max(4, (C - ws.reduce(0, +)) / names.count)
+        var x = 0
+        for (i, n) in names.enumerated() {
+            let w = ws[i] + extra
+            if i == cur { body.pill(x, y, w - 1, 13) } else { body.ring(x, y, w - 1, 13, EPix.low) }
+            body.text(n, x + (w - 1 - ws[i]) / 2, y + 3, i == cur ? EPix.none : EPix.on)
+            hits.append(EHit(rect: CGRect(x: CGFloat(x) * Q, y: CGFloat(y) * Q - 5, width: CGFloat(w) * Q, height: 30), kind: .key { go(i) }))
+            x += w
+        }
+        y += 18
+    }
+
+    private mutating func flow(_ keys: [(String, Bool, () -> Void)]) {
+        var x = 0
+        for (n, sel, go) in keys {
+            let w = EPix.w(n) + 11
+            if x + w > C { x = 0; y += 19 }
+            if sel { body.pill(x, y, w, 13) } else { body.ring(x, y, w, 13, EPix.low) }
+            body.text(n, x + (w - EPix.w(n)) / 2, y + 3, sel ? EPix.none : EPix.on)
+            hits.append(EHit(rect: CGRect(x: CGFloat(x) * Q - 3, y: CGFloat(y) * Q - 4, width: CGFloat(w) * Q + 6, height: 28), kind: .key(go)))
+            x += w + 4
+        }
+        y += 17
+    }
+
+    private mutating func tools(_ room: CGFloat) {
+        let m = self.m, g = m.group, ps = g.params
+        nameW = (ps.map { EPix.w($0.name) }.max() ?? 0) + (g == .mix ? 15 : 7)
+        switch g {
+        case .curve: curve(room)
+        case .grade: grade()
+        case .mix:
+            tabs(g.modes, m.mode[g] ?? 0) { m.mode[g] = $0; Haptics.tick() }
+            for p in ps { slider(p, m.key(p)) }
+        case .look:
+            slider(ps[0], ps[0].key)
+            thumbsTop = CGFloat(y) * Q + 3
+        case .filter:
+            slider(ps[0], ps[0].key); y += 2
+            flow(Mist.names.enumerated().map { i, n in (n, m.recipe.mist == i, { m.step { $0.mist = i } }) })
+        case .fx:
+            slider(ps[0], ps[0].key); y += 2
+            flow(CameraModel.fxNames.enumerated().map { i, n in (n, m.recipe.fx == i, { m.step { $0.fx = i } }) })
+        case .mark:
+            slider(ps[0], ps[0].key); y += 2
+            flow(WatermarkStyle.allCases.map { s in (s.label, m.recipe.mark == s.rawValue, { m.step { $0.mark = s.rawValue } }) })
+        case .crop:
+            slider(ps[0], ps[0].key); y += 2
+            var keys: [(String, Bool, () -> Void)] = []
+            if C <= 200 { keys.append(("ROTATE", false, { m.step { $0.rot = ($0.rot + 1) % 4 } })) }
+            for (i, r) in EditRecipe.ratios.enumerated() { keys.append((r.0, m.recipe.ratio == i, { m.step { $0.ratio = i; $0.size = 1; $0.cx = 0.5; $0.cy = 0.5 } })) }
+            flow(keys)
+        case .preset:
+            y += 2
+            var keys: [(String, Bool, () -> Void)] = [("+ NEW", false, { m.addPreset() }), ("COPY", false, { m.copyEdit() }), ("PASTE", false, { m.pasteEdit() })]
+            if m.presetSel != nil { keys.append(("DELETE", false, { m.removePreset() })) }
+            flow(keys)
+            if !m.presets.isEmpty { y += 2; flow(m.presets.indices.map { i in ("MY \(i + 1)", m.presetSel == i, { m.usePreset(i) }) }) }
+        default:
+            for p in ps { slider(p, m.key(p)) }
+        }
+    }
+
+    // MARK: curve
+
+    private mutating func curve(_ room: CGFloat) {
+        let m = self.m, md = m.mode[.curve] ?? 0
+        tabs(EditGroup.curve.modes, md) { m.mode[.curve] = $0; Haptics.tick() }
+        let rows = max(60, Int((room / Q).rounded(.down)) - y - 3 - 20 - row - 2), n = C, top = y
+        let graph = CGRect(x: 0, y: CGFloat(top) * Q, width: CGFloat(n) * Q, height: CGFloat(rows) * Q)
+        plates.append(graph)
+        hits.append(EHit(rect: graph, kind: .curve(graph.height)))
+        let grid = body.ink(Color(white: 0.29)), haze = body.ink(Color(white: 0.19)), edge = body.ink(Color(white: 0.30))
+        // how the light is spread, behind the line
+        let h = m.hist
+        for x in 0..<n {
+            let b = Double(x) / Double(n - 1) * 47, i = Int(b), z = Float(b - Double(i))
+            let v = h[i] * (1 - z) + h[min(47, i + 1)] * z, t = Int(v * Float(rows) * 0.8)
+            if x % 2 == 0 { for j in stride(from: 2, to: max(2, t), by: 2) { body.set(x, top + rows - 1 - j, haze) } }
+            body.set(x, top + rows - 1 - t, edge)
+        }
+        for i in 0...4 {
+            let gx = i * (n - 1) / 4, gy = top + i * (rows - 1) / 4
+            for j in stride(from: 0, to: rows, by: 4) { body.set(gx, top + j, grid) }
+            for j in stride(from: 0, to: n, by: 4) { body.set(j, gy, grid) }
+        }
+        let line: Color = [skin.led, Self.chips[0], Self.chips[3], Self.chips[5]][md]
+        let shades = (1...5).map { body.ink(line.opacity(Double($0) / 5)) }
+        let pts = m.recipe.curve(md), top0 = Double(rows - 1)
+        func at(_ u: Double) -> Double { (1 - Double(bc_edit_curve(pts, Float(max(0, min(1, u)))))) * top0 }
+        // every dot is lit by how close it sits to the true curve, so no steps show
+        let e = 1 / Double(n - 1)
+        for x in 0..<n {
+            let u = Double(x) * e, v = at(u), slope = (at(u + e) - at(u - e)) / (min(1, u + e) - max(0, u - e)) * e
+            let k = (1 + slope * slope).squareRoot(), reach = Int((2.2 * k).rounded(.up))
+            for r in max(0, Int(v) - reach)...max(0, min(rows - 1, Int(v) + 1 + reach)) {
+                let a = Int((max(0, min(1, 1.75 - abs(Double(r) - v) / k)) * 5).rounded())
+                if a > 0 { body.set(x, top + r, shades[a - 1]) }
+            }
+        }
+        let white = body.ink(Color(white: 0.96))
+        for i in 0..<5 {
+            let on = i == m.point, R = on ? 6 : 3
+            let cx = max(R, min(n - 1 - R, i * (n - 1) / 4)), cy = max(R, min(rows - 1 - R, Int(at(Double(i) / 4).rounded())))
+            for dy in -(R + 2)...(R + 2) { for dx in -(R + 2)...(R + 2) {
+                let z = Double(dx * dx + dy * dy).squareRoot(), px = cx + dx, py = cy + dy
+                if px < 0 || py < 0 || px >= n || py >= rows || z > Double(R) + 1.4 { continue }
+                let ink: UInt8 = z > Double(R) + 0.4 ? EPix.none : (on ? (z > Double(R) - 1.6 || z < 2.3 ? white : EPix.none) : shades[4])
+                body.set(px, top + py, ink)
+            } }
+        }
+        y += rows + 3
+        // the five points
+        for i in 0..<5 {
+            let x = i * C / 5, w = (i + 1) * C / 5 - x - 1, sel = i == m.point, v = Int(pts[i]), nm = EditParam.points[i], s = (v > 0 ? "+" : "") + "\(v)"
+            if sel { body.pill(x, y, w, 20) }
+            let ink: UInt8 = sel ? EPix.none : (v != 0 ? EPix.on : EPix.mid)
+            body.text(nm, x + (w - EPix.w(nm)) / 2, y + 2, ink); body.text(s, x + (w - EPix.w(s)) / 2, y + 11, ink)
+            hits.append(EHit(rect: CGRect(x: CGFloat(x) * Q, y: CGFloat(y) * Q, width: CGFloat(w) * Q, height: 30), kind: .key { m.point = i; Haptics.tick() }))
+        }
+        y += 20
+        let p = EditGroup.curve.params[m.point]
+        slider(p, m.key(p), name: EPix.w("SHADOW") + 7)
+    }
+
+    // MARK: grading
+
+    private mutating func grade() {
+        let m = self.m, cur = m.mode[.grade] ?? 0
+        let d: CGFloat = land ? 82 : 98, gap = (W - d * 3) / 2
+        let names = land ? ["SHADOW", "MID", "HIGH"] : ["SHADOW", "MIDTONE", "HIGHLIGHT"]
+        for z in 0..<3 {
+            let r = CGRect(x: CGFloat(z) * (d + gap), y: 0, width: d, height: d)
+            discs.append((z, r))
+            hits.append(EHit(rect: r.insetBy(dx: -4, dy: 0), kind: .wheel(z, d / CGFloat(EWheel.n) * (CGFloat(EWheel.n - 1) / 2 - 5))))
+            let w = EPix.w(names[z]), x = max(0, min(C - w, Int((r.midX / Q).rounded()) - w / 2))
+            body.text(names[z], x, Int((d / Q).rounded(.up)) + 3, z == cur ? EPix.on : EPix.mid)
+        }
+        y = Int((d / Q).rounded(.up)) + 13
+        for p in EditGroup.grade.params { slider(p, m.key(p)) }
+    }
+
+    // MARK: draw
+
+    func draw(_ ctx: GraphicsContext, _ size: CGSize, scroll: CGFloat) {
+        head.draw(ctx)
+        var c = ctx
+        c.clip(to: Path(CGRect(x: -4, y: Self.headH, width: size.width + 8, height: size.height - Self.headH)))
+        c.translateBy(x: 0, y: Self.headH - scroll)
+        for p in plates { c.fill(Path(roundedRect: p, cornerRadius: 6), with: .color(Color(white: 0.024))) }
+        for d in discs { c.draw(EWheel.disc(d.rect.width), in: d.rect); marker(c, d.zone, d.rect) }
+        body.draw(c)
+    }
+
+    private func marker(_ c: GraphicsContext, _ z: Int, _ r: CGRect) {
+        let q = r.width / CGFloat(EWheel.n), R = Double(EWheel.n - 1) / 2
+        let sat = Double(m.recipe["\(z)GS"]) / 100, hue = Double(m.recipe["\(z)GH"]) / 360
+        let mx = Int((R + cos(hue * 2 * .pi) * (R - 5) * sat).rounded()), my = Int((R - sin(hue * 2 * .pi) * (R - 5) * sat).rounded())
+        func dot(_ x: Int, _ y: Int, _ col: Color) {
+            let k = q * 0.5
+            c.fill(Path(ellipseIn: CGRect(x: r.minX + (CGFloat(x) + 0.5) * q - k, y: r.minY + (CGFloat(y) + 0.5) * q - k, width: k * 2, height: k * 2)), with: .color(col))
+        }
+        if (m.mode[.grade] ?? 0) == z {                                // ring round the chosen wheel
+            var p = Path()
+            for y in 0..<EWheel.n { for x in 0..<EWheel.n {
+                let d = hypot(Double(x) - R, Double(y) - R)
+                if d <= R + 0.35, d > R - 0.65 { p.addEllipse(in: CGRect(x: r.minX + (CGFloat(x) + 0.05) * q, y: r.minY + (CGFloat(y) + 0.05) * q, width: q * 0.9, height: q * 0.9)) }
+            } }
+            c.fill(p, with: .color(Color(white: 0.96)))
+        }
+        c.fill(Path(ellipseIn: CGRect(x: r.minX + (CGFloat(mx) - 4) * q, y: r.minY + (CGFloat(my) - 4) * q, width: q * 9, height: q * 9)), with: .color(Color(white: 0.016)))
+        let inner = sat > 0 ? Color(uiColor: EWheel.tone(hue, 1)) : Color(white: 0.07)
+        for dy in -4...4 { for dx in -4...4 {
+            let d = Double(dx * dx + dy * dy).squareRoot()
+            if d <= 2 { dot(mx + dx, my + dy, inner) } else if d <= 3.2 { dot(mx + dx, my + dy, .white) }
+        } }
+    }
+}
+
+/// What the finger is doing.
+final class EFinger {
+    var hit: EHit?
+    var down = false
+    var axis = 0                // 0 not decided · 1 changes the value · 2 scrolls
+    var v0 = 0, a0 = 0
+    var scroll0: CGFloat = 0
+    var kept = false            // undo step stored for this movement
+    private var tapKey = "", tapAt = Date.distantPast
+
+    func reset() { hit = nil; down = false; axis = 0; kept = false }
+    func isDouble(_ k: String) -> Bool {
+        let d = k == tapKey && Date().timeIntervalSince(tapAt) < 0.4
+        tapKey = d ? "" : k; tapAt = Date()
+        return d
+    }
+}
+
+struct EditPanelView: View {
+    @ObservedObject var m: EditModel
+    let size: CGSize
+    let land: Bool
+    @State private var scroll: CGFloat = 0
+    @State private var f = EFinger()
+    @GestureState private var touching = false
+
+    var body: some View {
+        let p = EPanel(m, width: size.width, height: size.height, land: land)
+        let room = size.height - EPanel.headH
+        let maxScroll = p.thumbsTop == nil ? max(0, p.contentH - room) : 0
+        let s = min(scroll, maxScroll)
+        ZStack(alignment: .topLeading) {
+            Canvas { ctx, sz in p.draw(ctx, sz, scroll: s) }
+                .frame(width: size.width, height: size.height)
+                .contentShape(Rectangle())
+                .gesture(DragGesture(minimumDistance: 0)
+                    .updating($touching) { _, st, _ in st = true }
+                    .onChanged { v in move(v, p, s, maxScroll) }
+                    .onEnded { v in lift(v); f.reset() })
+            if let t = p.thumbsTop { ThumbStrip(m: m, land: land).frame(width: size.width + 8, height: max(0, room - t)).offset(x: -4, y: EPanel.headH + t) }
+        }
+        .frame(width: size.width, height: size.height, alignment: .topLeading)
+        .onChange(of: m.group) { scroll = 0 }
+        .onChange(of: touching) { _, on in if !on { DispatchQueue.main.async { if !touching { f.reset() } } } }
+    }
+
+    private func keep() { if !f.kept { f.kept = true; m.checkpoint() } }
+
+    private func move(_ v: DragGesture.Value, _ p: EPanel, _ s: CGFloat, _ maxScroll: CGFloat) {
+        if !f.down {
+            f.down = true; f.scroll0 = s
+            let at = v.startLocation
+            if at.y < EPanel.headH { f.hit = p.headHits.last { $0.rect.contains(at) } }
+            else { let q = CGPoint(x: at.x, y: at.y - EPanel.headH + s); f.hit = p.hits.last { $0.rect.contains(q) } }
+            switch f.hit?.kind {
+            case .slider(let pr, let k, _): f.v0 = m.recipe[k, pr.def]
+            case .curve:
+                let i = max(0, min(4, Int((v.startLocation.x / size.width * 4).rounded())))
+                if m.point != i { m.point = i; Haptics.tick() }
+                f.v0 = m.recipe[m.key(EditGroup.curve.params[i])]
+            case .wheel(let z, _):
+                if m.mode[.grade] ?? 0 != z { m.mode[.grade] = z; Haptics.tick() }
+                f.v0 = m.recipe["\(z)GS"]; f.a0 = m.recipe["\(z)GH"]
+            default: break
+            }
+        }
+        let d = v.translation
+        if f.axis == 0 {
+            guard hypot(d.width, d.height) > 5 else { return }
+            switch f.hit?.kind {
+            case .curve, .wheel: f.axis = 1
+            case .slider: f.axis = abs(d.width) >= abs(d.height) ? 1 : 2
+            default: f.axis = 2
+            }
+        }
+        if f.axis == 2 { if maxScroll > 0 { scroll = max(0, min(maxScroll, f.scroll0 - d.height)) }; return }
+        switch f.hit?.kind {
+        case .slider(let pr, let k, let len):
+            let n = max(pr.lo, min(pr.hi, f.v0 + Int((d.width / max(1, len) * CGFloat(pr.hi - pr.lo)).rounded())))
+            let old = m.recipe[k, pr.def]
+            guard n != old else { return }
+            keep()
+            if n == pr.def || (n > pr.def) != (old > pr.def) && old != pr.def { Haptics.tick() }            // felt when passing the middle
+            m.change { $0[k, pr.def] = n }
+        case .curve(let h):
+            let k = m.key(EditGroup.curve.params[m.point]), n = max(-100, min(100, f.v0 - Int((d.height / h * 200).rounded())))
+            guard n != m.recipe[k] else { return }
+            keep(); m.change { $0[k] = n }
+        case .wheel(let z, let reach):
+            let a = Double(f.a0) * .pi / 180, r = Double(f.v0) / 100
+            let x = cos(a) * r + Double(d.width / reach), y = sin(a) * r - Double(d.height / reach)
+            let sat = Int((min(1, hypot(x, y)) * 100).rounded()), hue = (Int((atan2(y, x) * 180 / .pi).rounded()) + 360) % 360
+            keep(); m.change { $0["\(z)GS"] = sat; $0["\(z)GH"] = sat == 0 ? 0 : hue }
+        default: break
+        }
+    }
+
+    private func lift(_ v: DragGesture.Value) {
+        guard f.axis == 0, let h = f.hit else { return }
+        switch h.kind {
+        case .key(let go): go()
+        case .slider(let pr, let k, _): if f.isDouble(k), m.recipe[k, pr.def] != pr.def { m.step { $0[k, pr.def] = pr.def } }
+        case .curve: let k = m.key(EditGroup.curve.params[m.point]); if f.isDouble(k), m.recipe[k] != 0 { m.step { $0[k] = 0 } }
+        case .wheel(let z, _): if f.isDouble("w\(z)") { m.step { $0["\(z)GS"] = 0; $0["\(z)GH"] = 0 } }
+        }
+    }
+}
+
+/// The photo in every LUT.
+private struct ThumbStrip: View {
+    @ObservedObject var m: EditModel
+    let land: Bool
+
+    var body: some View {
+        let skin = ESkin(m.ground)
+        if land {
+            GeometryReader { g in
+                let w = (g.size.width - 8 - 16) / 3
+                ScrollView(.vertical, showsIndicators: false) {
+                    LazyVGrid(columns: [GridItem](repeating: GridItem(.fixed(w), spacing: 8), count: 3), spacing: 8) {
+                        ForEach(m.looks) { l in cell(l, w, w * 0.66, skin) }
+                    }
+                    .padding(4)
+                }
+            }
+        } else {
+            ScrollViewReader { pr in
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) { ForEach(m.looks) { l in cell(l, 108, 88, skin).id(l.id) } }.padding(4)
+                }
+                .onAppear { if let l = m.recipe.look { pr.scrollTo(l, anchor: .center) } }
+            }
+        }
+    }
+
+    private func cell(_ l: Look, _ w: CGFloat, _ h: CGFloat, _ skin: ESkin) -> some View {
+        let std = l.data == nil, sel = std ? m.recipe.look == nil : m.recipe.look == l.id
+        return VStack(spacing: 5) {
+            Group { if let t = m.thumbs[l.id] { Image(decorative: t, scale: 1).resizable().scaledToFill() } else { Color(white: 0.15) } }
+                .frame(width: w, height: h).clipShape(RoundedRectangle(cornerRadius: 6))
+                .overlay { if sel { RoundedRectangle(cornerRadius: 8).strokeBorder(skin.on, lineWidth: 2).padding(-3) } }
+            Canvas { ctx, size in
+                let name = String((std ? "NONE" : l.name).prefix(Int(size.width / 9)))
+                var px = EPix(Int(size.width / EPix.q), 7, skin)
+                px.text(name, (px.cols - EPix.w(name)) / 2, 0, sel ? EPix.on : EPix.mid)
+                px.draw(ctx)
+            }
+            .frame(width: w, height: 11)
+        }
+        .contentShape(Rectangle())
+        .onTapGesture { m.step { $0.look = std ? nil : l.id } }
+        .accessibilityLabel(l.name)
+    }
+}

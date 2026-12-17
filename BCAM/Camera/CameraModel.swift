@@ -187,6 +187,8 @@ final class CameraModel: NSObject, ObservableObject {
     @Published var keepOriginal = true
     @Published var galleryOpen = false { didSet { restCheck() } }
     @Published var galleryFull = false
+    @Published var edit: EditModel? { didSet { restCheck() } }      // SAFELIGHT page; the camera is off while it is open
+    var editable: [String: Bool] = [:]                              // main: still photo? (by asset id)
     @Published var gallerySel = 0
     @Published var settingsOpen = false { didSet { restCheck() } }
     @Published var settingsPage = 0
@@ -858,6 +860,7 @@ final class CameraModel: NSObject, ObservableObject {
     }
 
     func handleGrip(_ code: UInt8) {
+        guard edit == nil else { return }
         switch code {
         case 0x10: gripTurn(0, -1)
         case 0x11: gripTurn(0, 1)

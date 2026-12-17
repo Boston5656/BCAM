@@ -23,14 +23,14 @@ enum Watermark {
     private static let grey = CGColor(red: 0.55, green: 0.55, blue: 0.55, alpha: 1)
     private static let red = CGColor(red: 1, green: 0.18, blue: 0.18, alpha: 1)
 
-    static func render(_ photo: CGImage, style: WatermarkStyle, info: WatermarkInfo) -> CGImage? {
+    static func render(_ photo: CGImage, style: WatermarkStyle, info: WatermarkInfo, scale: CGFloat = 1) -> CGImage? {
         guard style != .off else { return photo }
         let W = CGFloat(photo.width), H = CGFloat(photo.height)
         let portrait = H > W
         let frame = style == .blackFrame || style == .steelFrame
         let steel = style == .steel || style == .steelFrame
-        let pad: CGFloat = frame ? (min(W, H) * 0.028).rounded() : 0
-        let barH = (W * (portrait ? (steel ? 0.15 : 0.13) : (steel ? 0.10 : 0.085))).rounded()
+        let pad: CGFloat = frame ? (min(W, H) * 0.028 * min(1.2, scale)).rounded() : 0
+        let barH = (W * (portrait ? (steel ? 0.15 : 0.13) : (steel ? 0.10 : 0.085)) * scale).rounded()
         let cw = Int(W + pad * 2), ch = Int(H + pad + barH)
         let CW = CGFloat(cw), CH = CGFloat(ch)
 

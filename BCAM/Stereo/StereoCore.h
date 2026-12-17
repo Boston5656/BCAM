@@ -36,4 +36,8 @@ void bc_grey(const uint8_t *in, int w, int h, float *out, int ow, int oh);
 
 /// p-th percentile (0…1) of a float list.
 float bc_percentile(const float *v, int n, float p);
+
+
+/// Evens out what is left after bc_match_colour: region by region, `b` gets the brightness and tint of `a` (RGBA8, same size).
+void bc_match_local(const uint8_t *a, uint8_t *b, int w, int h);
 #endif
