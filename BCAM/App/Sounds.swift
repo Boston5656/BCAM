@@ -34,36 +34,53 @@ final class Sounds {
 
     // MARK: SAFELIGHT
 
-    enum Safe: String, CaseIterable { case open = "sl_open", menu = "sl_menu", key = "sl_key", step = "sl_step", zero = "sl_zero", save = "sl_save", close = "sl_close" }
-    private var safe: [Safe: [AVAudioPlayer]] = [:]
-    private var safeNext = 0
-    private var stepAt = Date.distantPast
+    // about 120 small sounds, sl_<name>.wav: every tool, key and slider has its own
+    private var bank: [String: AVAudioPlayer] = [:]
+    private var safeAsked = false
+    private var lastStep = Date.distantPast
+    private static let safeVolume: Float = 0.8
 
-    /// Loaded when EDIT is opened for the first time.
+    /// Called when EDIT opens; everything but the opening itself is read in the background.
     func prepareSafe() {
-        guard enabled, safe.isEmpty else { return }
-        for k in Safe.allCases {
-            let n = k == .step ? 5 : (k == .key ? 3 : 1)
-            let v: Float = k == .open ? 0.7 : 0.6
-            safe[k] = (0..<n).compactMap { _ in load(k.rawValue, volume: v) }
+        guard enabled, !safeAsked else { return }
+        safeAsked = true
+        _ = player("open")
+        bank["open"]?.prepareToPlay()
+        DispatchQueue.global(qos: .userInitiated).async {
+            var d: [String: AVAudioPlayer] = [:]
+            for u in Bundle.main.urls(forResourcesWithExtension: "wav", subdirectory: nil) ?? [] {
+                let n = u.deletingPathExtension().lastPathComponent
+                guard n.hasPrefix("sl_"), n != "sl_open", let p = try? AVAudioPlayer(contentsOf: u) else { continue }
+                let key = String(n.dropFirst(3))
+                if key.hasPrefix("step") { p.prepareToPlay() }
+                d[key] = p
+            }
+            DispatchQueue.main.async { self.bank.merge(d) { old, _ in old } }
         }
     }
 
-    func play(_ k: Safe, from: TimeInterval = 0) {
-        guard enabled else { return }
-        prepareSafe()
-        guard let l = safe[k], !l.isEmpty else { return }
-        if k == .step {                                  // a fast finger must not turn into noise
-            guard Date().timeIntervalSince(stepAt) > 0.032 else { return }
-            stepAt = Date()
-        }
-        safeNext += 1
-        let p = l[safeNext % l.count]
+    private func player(_ k: String) -> AVAudioPlayer? {
+        if let p = bank[k] { return p }
+        guard let u = Bundle.main.url(forResource: "sl_" + k, withExtension: "wav"), let p = try? AVAudioPlayer(contentsOf: u) else { return nil }
+        bank[k] = p
+        return p
+    }
+
+    func safe(_ k: String, from: TimeInterval = 0) {
+        guard enabled, let p = player(k) else { return }
+        p.volume = Self.safeVolume
         p.currentTime = from
         p.play()
     }
 
-    func stop(_ k: Safe) { safe[k]?.forEach { $0.stop() } }
+    /// Sliders: `at` 0…1 chooses the pitch. A fast finger must not turn into noise.
+    func safeStep(_ family: String, _ at: Double) {
+        guard Date().timeIntervalSince(lastStep) > 0.034 else { return }
+        lastStep = Date()
+        safe(family + "\(max(0, min(11, Int(at * 11.99))))")
+    }
+
+    func hush(_ k: String) { bank[k]?.setVolume(0, fadeDuration: 0.15) }
 
     func playShutter() {
         guard enabled, let p = shutter else { return }

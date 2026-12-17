@@ -46,10 +46,10 @@ struct EPanel {
             histogram()
             body.text("SAVE", 0, 3, EPix.on); body.text("ORIGINAL IS KEPT EITHER WAY", 0, 14, EPix.mid); y = 28
             flow([("SAVE COPY", true, { [m] in m.save(replace: false) }), ("REPLACE", false, { [m] in m.save(replace: true) }),
-                  ("+ PRESET", false, { [m] in m.addPreset() }), ("CANCEL", false, { [m] in m.page = .tools })])
+                  ("+ PRESET", false, { [m] in m.addPreset() }), ("CANCEL", false, { [m] in m.page = .tools; Sounds.shared.safe("unfold") })])
         case .leave:
             body.text("LEAVE WITHOUT SAVING?", 0, 3, EPix.on); y = 16
-            flow([("KEEP EDITING", true, { [m] in m.page = .tools }), ("SAVE", false, { [m] in m.page = .save }), ("DISCARD", false, { [m] in m.discard() })])
+            flow([("KEEP EDITING", true, { [m] in m.page = .tools; Sounds.shared.safe("unfold") }), ("SAVE", false, { [m] in m.page = .save; Sounds.shared.safe("ask") }), ("DISCARD", false, { [m] in m.discard() })])
         case .tools:
             if m.group != .curve { histogram() }
             header()
@@ -81,10 +81,10 @@ struct EPanel {
         } else { add(&self, "RESET", false) { m.resetGroup() } }
         switch m.group {
         case .light: add(&self, "AUTO", true) { m.auto() }
-        case .curve: add(&self, "DONE", true) { m.group = .light; m.runGlitch(); Haptics.tick(); m.refresh() }
+        case .curve: add(&self, "DONE", true) { m.group = .light; m.runGlitch("menu0"); Haptics.tick(); m.refresh() }
         case .crop:
-            add(&self, "FLIP", false) { m.step { $0.flip.toggle() } }
-            if C > 200 { add(&self, "ROTATE", false) { m.step { $0.rot = ($0.rot + 1) % 4 } } }
+            add(&self, "FLIP", false) { m.step("flip") { $0.mirror() } }
+            if C > 200 { add(&self, "ROTATE", false) { m.step("rotate") { $0.turn() } } }
         default: break
         }
     }
@@ -149,25 +149,30 @@ struct EPanel {
         case .curve: curve(room)
         case .grade: grade()
         case .mix:
-            tabs(g.modes, m.mode[g] ?? 0) { m.mode[g] = $0; m.runGlitch(); Haptics.tick() }
+            tabs(g.modes, m.mode[g] ?? 0) { m.mode[g] = $0; m.runGlitch("tab\($0)"); Haptics.tick() }
             for p in ps { slider(p, m.key(p)) }
         case .look:
             slider(ps[0], ps[0].key)
             thumbsTop = CGFloat(y) * Q + 3
         case .filter:
             slider(ps[0], ps[0].key); y += 2
-            flow(Mist.names.enumerated().map { i, n in (n, m.recipe.mist == i, { m.step { $0.mist = i } }) })
+            flow(Mist.names.enumerated().map { i, n in (n, m.recipe.mist == i, { m.step("glass\(i % 4)") { $0.mist = i } }) })
         case .fx:
             slider(ps[0], ps[0].key); y += 2
-            flow(CameraModel.fxNames.enumerated().map { i, n in (n, m.recipe.fx == i, { m.step { $0.fx = i } }) })
+            flow(CameraModel.fxNames.enumerated().map { i, n in (n, m.recipe.fx == i, { m.step("bit\(i % 5)") { $0.fx = i } }) })
         case .mark:
             slider(ps[0], ps[0].key); y += 2
-            flow(WatermarkStyle.allCases.map { s in (s.label, m.recipe.mark == s.rawValue, { m.step { $0.mark = s.rawValue } }) })
+            flow(WatermarkStyle.allCases.map { s in (s.label, m.recipe.mark == s.rawValue, { m.step("stamp\(s.rawValue % 5)") { $0.mark = s.rawValue } }) })
         case .crop:
             slider(ps[0], ps[0].key); y += 2
             var keys: [(String, Bool, () -> Void)] = []
-            if C <= 200 { keys.append(("ROTATE", false, { m.step { $0.rot = ($0.rot + 1) % 4 } })) }
-            for (i, r) in EditRecipe.ratios.enumerated() { keys.append((r.0, m.recipe.ratio == i, { m.step { $0.ratio = i; $0.size = 1; $0.cx = 0.5; $0.cy = 0.5 } })) }
+            if C <= 200 { keys.append(("ROTATE", false, { m.step("rotate") { $0.turn() } })) }
+            let free = m.recipe.fw != nil, held = m.recipe.lock == true
+            keys.append(("FREE", free && !held, { m.looseCrop(lock: false) }))
+            keys.append(("LOCK", free && held, { m.looseCrop(lock: true) }))
+            for (i, r) in EditRecipe.ratios.enumerated() {
+                keys.append((r.0, !free && m.recipe.ratio == i, { m.step("ratio\(i % 5)") { $0.squareUp(); $0.ratio = i } }))
+            }
             flow(keys)
         case .preset:
             y += 2
@@ -184,7 +189,7 @@ struct EPanel {
 
     private mutating func curve(_ room: CGFloat) {
         let m = self.m, md = m.mode[.curve] ?? 0
-        tabs(EditGroup.curve.modes, md) { m.mode[.curve] = $0; m.runGlitch(); Haptics.tick() }
+        tabs(EditGroup.curve.modes, md) { m.mode[.curve] = $0; m.runGlitch("tab\($0)"); Haptics.tick() }
         let rows = max(60, Int((room / Q).rounded(.down)) - y - 3 - 20 - row - 2), n = C, top = y
         let graph = CGRect(x: 0, y: CGFloat(top) * Q, width: CGFloat(n) * Q, height: CGFloat(rows) * Q)
         plates.append(graph)
@@ -235,7 +240,7 @@ struct EPanel {
             if sel { body.pill(x, y, w, 20) }
             let ink: UInt8 = sel ? EPix.none : (v != 0 ? EPix.on : EPix.mid)
             body.text(nm, x + (w - EPix.w(nm)) / 2, y + 2, ink); body.text(s, x + (w - EPix.w(s)) / 2, y + 11, ink)
-            hits.append(EHit(rect: CGRect(x: CGFloat(x) * Q, y: CGFloat(y) * Q, width: CGFloat(w) * Q, height: 30), kind: .key { m.point = i; Haptics.tick(); Sounds.shared.play(.key) }))
+            hits.append(EHit(rect: CGRect(x: CGFloat(x) * Q, y: CGFloat(y) * Q, width: CGFloat(w) * Q, height: 30), kind: .key { m.point = i; Haptics.tick(); Sounds.shared.safe("point\(i)") }))
         }
         y += 20
         let p = EditGroup.curve.params[m.point]
@@ -354,10 +359,10 @@ struct EditPanelView: View {
             case .slider(let pr, let k, _): f.v0 = m.recipe[k, pr.def]
             case .curve:
                 let i = max(0, min(4, Int((v.startLocation.x / size.width * 4).rounded())))
-                if m.point != i { m.point = i; Haptics.tick(); Sounds.shared.play(.key) }
+                if m.point != i { m.point = i; Haptics.tick(); Sounds.shared.safe("point\(i)") }
                 f.v0 = m.recipe[m.key(EditGroup.curve.params[i])]
             case .wheel(let z, _):
-                if m.mode[.grade] ?? 0 != z { m.mode[.grade] = z; Haptics.tick(); Sounds.shared.play(.key) }
+                if m.mode[.grade] ?? 0 != z { m.mode[.grade] = z; Haptics.tick(); Sounds.shared.safe("ball\(z)") }
                 f.v0 = m.recipe["\(z)GS"]; f.a0 = m.recipe["\(z)GH"]
             default: break
             }
@@ -378,17 +383,24 @@ struct EditPanelView: View {
             let old = m.recipe[k, pr.def]
             guard n != old else { return }
             keep()
-            if n == pr.def || (n > pr.def) != (old > pr.def) && old != pr.def { Haptics.tick(); Sounds.shared.play(.zero) }
-            else if n / 4 != old / 4 { Sounds.shared.play(.step) }            // felt when passing the middle
+            let part = max(1, (pr.hi - pr.lo) / 50)
+            if n == pr.def || (n > pr.def) != (old > pr.def) && old != pr.def { Haptics.soft(); Sounds.shared.safe("zero") }        // felt when passing the middle
+            else if n == pr.lo || n == pr.hi { Haptics.soft(0.8); Sounds.shared.safe("end") }
+            else if (n - pr.lo) / part != (old - pr.lo) / part { Haptics.glide(); Sounds.shared.safeStep("step", Double(n - pr.lo) / Double(pr.hi - pr.lo)) }
             m.change { $0[k, pr.def] = n }
         case .curve(let h):
             let k = m.key(EditGroup.curve.params[m.point]), n = max(-100, min(100, f.v0 - Int((d.height / h * 200).rounded())))
             guard n != m.recipe[k] else { return }
+            let old = m.recipe[k]
+            if n == 0 { Haptics.soft(); Sounds.shared.safe("zero") }
+            else if (n + 100) / 5 != (old + 100) / 5 { Haptics.glide(); Sounds.shared.safeStep("line", Double(n + 100) / 200) }
             keep(); m.change { $0[k] = n }
         case .wheel(let z, let reach):
             let a = Double(f.a0) * .pi / 180, r = Double(f.v0) / 100
             let x = cos(a) * r + Double(d.width / reach), y = sin(a) * r - Double(d.height / reach)
             let sat = Int((min(1, hypot(x, y)) * 100).rounded()), hue = (Int((atan2(y, x) * 180 / .pi).rounded()) + 360) % 360
+            let os = m.recipe["\(z)GS"], oh = m.recipe["\(z)GH"]
+            if hue / 30 != oh / 30 || sat / 10 != os / 10 { Haptics.glide(); Sounds.shared.safeStep("hue", Double(hue) / 360) }
             keep(); m.change { $0["\(z)GS"] = sat; $0["\(z)GH"] = sat == 0 ? 0 : hue }
         default: break
         }
@@ -398,9 +410,9 @@ struct EditPanelView: View {
         guard f.axis == 0, let h = f.hit else { return }
         switch h.kind {
         case .key(let go): go()
-        case .slider(let pr, let k, _): if f.isDouble(k), m.recipe[k, pr.def] != pr.def { m.step { $0[k, pr.def] = pr.def } }
-        case .curve: let k = m.key(EditGroup.curve.params[m.point]); if f.isDouble(k), m.recipe[k] != 0 { m.step { $0[k] = 0 } }
-        case .wheel(let z, _): if f.isDouble("w\(z)") { m.step { $0["\(z)GS"] = 0; $0["\(z)GH"] = 0 } }
+        case .slider(let pr, let k, _): if f.isDouble(k), m.recipe[k, pr.def] != pr.def { m.step("zero") { $0[k, pr.def] = pr.def } }
+        case .curve: let k = m.key(EditGroup.curve.params[m.point]); if f.isDouble(k), m.recipe[k] != 0 { m.step("zero") { $0[k] = 0 } }
+        case .wheel(let z, _): if f.isDouble("w\(z)") { m.step("zero") { $0["\(z)GS"] = 0; $0["\(z)GH"] = 0 } }
         }
     }
 }
@@ -447,7 +459,7 @@ private struct ThumbStrip: View {
             .frame(width: w, height: 11)
         }
         .contentShape(Rectangle())
-        .onTapGesture { m.step { $0.look = std ? nil : l.id } }
+        .onTapGesture { m.step("film\((m.looks.firstIndex { $0.id == l.id } ?? 0) % 4)") { $0.look = std ? nil : l.id } }
         .accessibilityLabel(l.name)
     }
 }

@@ -30,7 +30,7 @@ struct EditHack: View {
     let shot: HackShot
     var onDone: () -> Void
     @State private var start = Date()
-    private static let tear = 0.42, squeeze = 0.13, line = 0.09, dark = 0.08       // the sound (sl_open.wav) is cut to these
+    private static let tear = 0.60, squeeze = 0.18, line = 0.12, dark = 0.10       // the sound (sl_open.wav) is cut to these
     static let length = tear + squeeze + line + dark
     private static let q: CGFloat = 2.2                     // dots of the running letters
 
@@ -41,8 +41,8 @@ struct EditHack: View {
         .background(Color.black)
         .ignoresSafeArea()
         .contentShape(Rectangle())
-        .onTapGesture { Sounds.shared.play(.open, from: Self.length); onDone() }
-        .onAppear { start = Date(); Sounds.shared.play(.open) }
+        .onTapGesture { Sounds.shared.safe("open", from: Self.length); onDone() }
+        .onAppear { start = Date(); Sounds.shared.safe("open") }
         .task {
             try? await Task.sleep(nanoseconds: UInt64(Self.length * 1_000_000_000))
             if !Task.isCancelled { onDone() }

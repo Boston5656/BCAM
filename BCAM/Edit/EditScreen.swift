@@ -89,7 +89,7 @@ private struct EditStage: View {
             GroundKey(m: m).offset(x: at[3].x, y: at[3].y)
             CompareKey(m: m, land: land)
                 .offset(x: at[4].x, y: at[4].y)
-            SaveKey(skin: ESkin(m.ground)) { if m.ready { m.page = .save; m.hidden = false; m.runGlitch(); m.refresh() } }
+            SaveKey(skin: ESkin(m.ground)) { if m.ready { m.page = .save; m.hidden = false; m.runGlitch("ask"); m.refresh() } }
                 .offset(x: land ? 5 : W - 83, y: land ? H - 52 : 42)
         }
     }
@@ -115,7 +115,7 @@ private struct EditKey: View {
         .gesture(DragGesture(minimumDistance: 0)
             .updating($down) { _, s, _ in s = true }
             .onEnded { v in if hold == nil, CGRect(x: -12, y: -12, width: 68, height: 68).contains(v.location) { Haptics.tap(); action() } })
-        .onChange(of: down) { _, d in hold?(d); if d, hold != nil { Haptics.tick(); Sounds.shared.play(.key) } }
+        .onChange(of: down) { _, d in hold?(d); if d, hold != nil { Haptics.tick() } }
         .accessibilityLabel(label).accessibilityAddTraits(.isButton).accessibilityAction { action() }
     }
 }
@@ -144,7 +144,7 @@ private struct CompareKey: View {
             .onChanged { v in
                 if downAt == nil {
                     downAt = Date(); swiped = false; wasOn = m.comparing
-                    if !m.split, m.before != nil { m.comparing = true; Haptics.tick(); Sounds.shared.play(.key) }
+                    if !m.split, m.before != nil { m.comparing = true; Haptics.tick(); if !wasOn { Sounds.shared.safe("before") } }
                 }
                 if !swiped, hypot(v.translation.width, v.translation.height) > 20 { swiped = true; m.toggleSplit() }
             }
@@ -152,7 +152,7 @@ private struct CompareKey: View {
                 let held = Date().timeIntervalSince(downAt ?? Date())
                 downAt = nil
                 if swiped { return }
-                if m.split { m.toggleSplit() } else if wasOn || held > 0.35 { m.comparing = false }
+                if m.split { m.toggleSplit() } else if wasOn || held > 0.35 { m.comparing = false; Sounds.shared.safe("after") }
             })
         .onChange(of: touching) { _, t in
             if !t { DispatchQueue.main.async { if downAt != nil, !touching { downAt = nil; m.comparing = false } } }        // taken away by iOS
@@ -177,7 +177,7 @@ private struct GroundKey: View {
         }
         .frame(width: 44, height: 44)
         .contentShape(Rectangle())
-        .onTapGesture { m.ground = EditGround(rawValue: (m.ground.rawValue + 1) % 4) ?? .black; Haptics.tick(); Sounds.shared.play(.key) }
+        .onTapGesture { m.ground = EditGround(rawValue: (m.ground.rawValue + 1) % 4) ?? .black; Haptics.tick(); Sounds.shared.safe("bg\(m.ground.rawValue)") }
         .accessibilityLabel("Background colour").accessibilityAddTraits(.isButton)
     }
 }
@@ -209,8 +209,9 @@ private struct EditPhoto: View {
     @State private var zoom0: CGFloat? = nil
     @State private var pan = CGSize.zero
     @State private var pan0 = CGSize.zero
-    @State private var grab: (EditRecipe, Bool)? = nil          // recipe when the finger came down · by a corner?
-    @State private var size0: Double? = nil
+    @State private var grab: CropGrab? = nil
+    @State private var pinch0: CGRect? = nil
+    @State private var notch = 0
     @GestureState private var touching = false
     @State private var press = 0                                // finger down, not moved yet
     @State private var pressed = false
@@ -271,7 +272,13 @@ private struct EditPhoto: View {
             .offset(x: max(-f.mx, min(f.mx, pan.width)), y: max(-f.my, min(f.my, pan.height)))
             .frame(width: box.width, height: box.height)
             .clipped()
-            .overlay(alignment: .topLeading) { if let tag { PhotoTag(text: tag).offset(x: x, y: y) } }
+            .overlay(alignment: .topLeading) {
+                if let tag { PhotoTag(text: tag).offset(x: x, y: y) }
+                else if crop, !m.recipe.isCircle {
+                    let c = m.recipe.frame(in: CGSize(width: f.w, height: f.h))
+                    if c.width > 110, c.height > 50 { PhotoTag(text: shape(c)).offset(x: x + c.minX + 6, y: y + c.minY + 6) }
+                }
+            }
     }
 
     private func letGo() {
@@ -297,45 +304,93 @@ private struct EditPhoto: View {
                     } else if hypot(v.translation.width, v.translation.height) > 10 { press += 1; m.peek(false) }
                 })
             .simultaneously(with: TapGesture(count: 2).onEnded {
-                m.comparing = false
+                m.comparing = false; Sounds.shared.safe(zoom > 1 ? "zoom0" : "zoom1")
                 withAnimation(.easeOut(duration: 0.18)) { if zoom > 1 { zoom = 1; pan = .zero } else { zoom = 2.5 } }
                 pan0 = .zero
             })
     }
 
-    /// Drag the frame, pull a corner or pinch to change its size.
+    /// Drag inside = move, a side or corner = change the size (FREE: every side on its own), pinch = larger / smaller.
     private func frameDrag(_ s: CGSize) -> some Gesture {
         let ox = (size.width - s.width) / 2, oy = (size.height - s.height) / 2
         return DragGesture(minimumDistance: 3)
             .onChanged { v in
-                guard size0 == nil else { return }
+                guard pinch0 == nil else { return }
                 if grab == nil {
                     m.checkpoint()
-                    let f = m.recipe.frame(in: s), x = v.startLocation.x - ox, y = v.startLocation.y - oy
-                    let corner = min(abs(x - f.minX), abs(x - f.maxX)) < 32 && min(abs(y - f.minY), abs(y - f.maxY)) < 32
-                    grab = (m.recipe, corner)
+                    grab = CropGrab(m.recipe, s, CGPoint(x: v.startLocation.x - ox, y: v.startLocation.y - oy))
                 }
-                guard let (r0, corner) = grab else { return }
-                let f = r0.frame(in: s)
-                m.change { r in
-                    if corner {
-                        let a = hypot(v.startLocation.x - ox - f.midX, v.startLocation.y - oy - f.midY), b = hypot(v.location.x - ox - f.midX, v.location.y - oy - f.midY)
-                        r.size = max(0.2, min(1, r0.size * Double(b / max(1, a))))
-                        r.cx = Double(f.midX / s.width); r.cy = Double(f.midY / s.height)
-                    } else {
-                        let x = f.midX + v.translation.width, y = f.midY + v.translation.height
-                        r.cx = Double(max(f.width / 2, min(s.width - f.width / 2, x)) / s.width)
-                        r.cy = Double(max(f.height / 2, min(s.height - f.height / 2, y)) / s.height)
-                    }
-                }
+                guard let g = grab else { return }
+                let f = g.moved(v.translation, in: s)
+                crop(f, s, sound: g.sides)
             }
             .onEnded { _ in grab = nil }
             .simultaneously(with: MagnificationGesture()
                 .onChanged { v in
-                    if size0 == nil { if grab == nil { m.checkpoint() }; size0 = m.recipe.size }
-                    m.change { $0.size = max(0.2, min(1, (size0 ?? 1) * Double(v))) }
+                    if pinch0 == nil { if grab == nil { m.checkpoint() }; pinch0 = m.recipe.frame(in: s) }
+                    guard let f = pinch0 else { return }
+                    let most = min(s.width / f.width, s.height / f.height), least = min(most, 30 / min(f.width, f.height))
+                    let k = max(least, min(most, v)), w = f.width * k, h = f.height * k
+                    let x = max(w / 2, min(s.width - w / 2, f.midX)), y = max(h / 2, min(s.height - h / 2, f.midY))
+                    crop(CGRect(x: x - w / 2, y: y - h / 2, width: w, height: h), s, sound: true)
                 }
-                .onEnded { _ in size0 = nil; grab = nil })
+                .onEnded { _ in pinch0 = nil; grab = nil })
+    }
+
+    private func crop(_ f: CGRect, _ s: CGSize, sound: Bool) {
+        let part = Double(f.width / s.width + f.height / s.height) / 2, n = Int(part * 40)
+        if sound, n != notch { notch = n; Haptics.glide(); Sounds.shared.safeStep("step", part) }
+        m.change { $0.place(f, in: s) }
+    }
+
+    private func shape(_ f: CGRect) -> String {
+        let a = Double(f.width / max(1, f.height))
+        let s = a >= 1 ? String(format: "%.2f:1", a) : String(format: "1:%.2f", 1 / a)
+        return s.replacingOccurrences(of: ".00", with: "")
+    }
+}
+
+/// Which part of the crop frame the finger has.
+private struct CropGrab {
+    let start: CGRect, held: Bool
+    var l = false, r = false, t = false, b = false
+    var sides: Bool { l || r || t || b }
+
+    init(_ recipe: EditRecipe, _ s: CGSize, _ p: CGPoint) {
+        let f = recipe.frame(in: s)
+        start = f; held = recipe.shapeHeld
+        let near: CGFloat = 30, inX = min(near, f.width * 0.3), inY = min(near, f.height * 0.3)       // a small frame can still be moved
+        guard p.x > f.minX - near, p.x < f.maxX + near, p.y > f.minY - near, p.y < f.maxY + near else { return }
+        l = p.x < f.minX + inX; r = p.x > f.maxX - inX
+        t = p.y < f.minY + inY; b = p.y > f.maxY - inY
+    }
+
+    func moved(_ d: CGSize, in s: CGSize) -> CGRect {
+        let f = start, small: CGFloat = 30
+        if !sides {
+            let x = max(0, min(s.width - f.width, f.minX + d.width)), y = max(0, min(s.height - f.height, f.minY + d.height))
+            return CGRect(x: x, y: y, width: f.width, height: f.height)
+        }
+        if !held {
+            var x0 = f.minX, x1 = f.maxX, y0 = f.minY, y1 = f.maxY
+            if l { x0 = max(0, min(x1 - small, x0 + d.width)) }
+            if r { x1 = min(s.width, max(x0 + small, x1 + d.width)) }
+            if t { y0 = max(0, min(y1 - small, y0 + d.height)) }
+            if b { y1 = min(s.height, max(y0 + small, y1 + d.height)) }
+            return CGRect(x: x0, y: y0, width: max(1, x1 - x0), height: max(1, y1 - y0))
+        }
+        var sum: CGFloat = 0, n: CGFloat = 0
+        if l { sum += 1 - d.width / f.width; n += 1 }
+        if r { sum += 1 + d.width / f.width; n += 1 }
+        if t { sum += 1 - d.height / f.height; n += 1 }
+        if b { sum += 1 + d.height / f.height; n += 1 }
+        let roomX = l ? f.maxX : (r ? s.width - f.minX : 2 * min(f.midX, s.width - f.midX))
+        let roomY = t ? f.maxY : (b ? s.height - f.minY : 2 * min(f.midY, s.height - f.midY))
+        let most = min(roomX / f.width, roomY / f.height), least = min(most, small / min(f.width, f.height))
+        let k = max(least, min(most, sum / max(1, n)))
+        let w = f.width * k, h = f.height * k
+        let x = l ? f.maxX - w : (r ? f.minX : f.midX - w / 2), y = t ? f.maxY - h : (b ? f.minY : f.midY - h / 2)
+        return CGRect(x: x, y: y, width: w, height: h)
     }
 }
 
@@ -383,6 +438,13 @@ private struct CropFrame: View {
                 for (x, y) in [(b.minX + a, b.minY + c), (b.maxX - a, b.minY + c), (b.minX + a, b.maxY - c), (b.maxX - a, b.maxY - c),
                                (b.minX + c, b.minY + a), (b.maxX - c, b.minY + a), (b.minX + c, b.maxY - a), (b.maxX - c, b.maxY - a)] { dot(&corner, x, y, 1.5) }
             } }
+            if !m.recipe.isCircle {                                     // handles in the middle of the sides
+                for i in -3...3 { for e in 0..<2 {
+                    let a = CGFloat(i) * q, c = CGFloat(e) * q
+                    dot(&corner, b.midX + a, b.minY + c, 1.5); dot(&corner, b.midX + a, b.maxY - c, 1.5)
+                    dot(&corner, b.minX + c, b.midY + a, 1.5); dot(&corner, b.maxX - c, b.midY + a, 1.5)
+                } }
+            }
             ctx.fill(thirds, with: .color(Color(white: 0.75)))
             ctx.fill(dots, with: .color(Color(white: 0.92)))
             ctx.fill(corner, with: .color(Theme.lit))
@@ -461,24 +523,26 @@ private struct EditBar: View {
 
 // MARK: - B•CAM - SAFELIGHT MODE セーフライト
 
-/// Tiny dots in the middle of pure black; letters run and lock left → right, one blink, gone. Tap skips.
+/// Tiny dots in the middle of pure black: half a second to come up softly while the letters run and lock, then it stays;
+/// the page fades in under it. 2 s, together with the torn page 3 s (cut to sl_open.wav). Tap skips.
 struct EditIntro: View {
     var onDone: () -> Void
     @State private var start = Date()
     private static let text = Array("B•CAM - SAFELIGHT MODE セーフライト")
-    private static let end = 1.28
+    static let fade = 0.45
+    private static let stay = 2.0 - fade
     private let still = UIAccessibility.isReduceMotionEnabled
 
     var body: some View {
-        TimelineView(.animation) { tl in
+        TimelineView(.animation(minimumInterval: 1.0 / 60)) { tl in
             Canvas { ctx, size in draw(ctx, size, still ? 1.0 : tl.date.timeIntervalSince(start)) }
         }
         .background(Color.black)
         .ignoresSafeArea()
         .contentShape(Rectangle())
-        .onTapGesture { Sounds.shared.stop(.open); onDone() }
+        .onTapGesture { Sounds.shared.hush("open"); onDone() }
         .task {
-            try? await Task.sleep(nanoseconds: UInt64((still ? 0.8 : Self.end - 0.17) * 1_000_000_000))
+            try? await Task.sleep(nanoseconds: UInt64((still ? 0.8 : Self.stay) * 1_000_000_000))
             if !Task.isCancelled { onDone() }
         }
         .accessibilityLabel("B•CAM Safelight mode")
@@ -487,19 +551,23 @@ struct EditIntro: View {
     private func draw(_ ctx: GraphicsContext, _ size: CGSize, _ e: Double) {
         let q: CGFloat = 1.4, n = Self.text.count
         var px = EPix(n * 6, 9, ESkin(.black))
-        let white = px.ink(Color(white: 0.96)), grey = px.ink(Color(white: 0.70)), dark = px.ink(Color(white: 0.49)), run = px.ink(Color(white: 0.85)),
-            red = px.ink(Theme.red), off = px.ink(Color(white: 0.22))
-        let blink = e > 0.92 && e < 1.01 && Int((e - 0.92) / 0.045) % 2 == 0
-        let tick = Int(e / 0.034)
+        let white = px.ink(Color(white: 0.96)), grey = px.ink(Color(white: 0.70)), dark = px.ink(Color(white: 0.49)), red = px.ink(Theme.red)
+        let tick = Int(e / 0.042)
         for (i, ch) in Self.text.enumerated() {
-            let at = Double(i) * 0.005
-            if e < at { continue }
-            let locked = still || ch == " " || e >= 0.22 + Double(i) * 0.019
+            let locked = still || ch == " " || e >= 0.12 + Double(i) * 0.012
             let v = Int(ch.unicodeScalars.first?.value ?? 0)
             let g = locked ? ch : Glitch.pool[abs(tick * 7 + i * 13 + v) % Glitch.pool.count]
-            let ink: UInt8 = !locked ? run : (ch == "•" ? red : (blink ? off : (i < 5 ? white : (i < 23 ? grey : dark))))
-            px.text(String(g), i * 6, 1, ink)
+            let own: UInt8 = i < 5 ? white : (i < 23 ? grey : dark)
+            px.text(String(g), i * 6, 1, locked && ch == "•" ? red : own)
         }
-        px.draw(ctx, at: CGPoint(x: (size.width - CGFloat(px.cols) * q) / 2, y: (size.height - 9 * q) / 2), pitch: q)
+        let k = max(0, min(1, e / 0.5)), soft = k * k * (3 - 2 * k)
+        let at = CGPoint(x: (size.width - CGFloat(px.cols) * q) / 2, y: (size.height - 9 * q) / 2)
+        var glow = ctx
+        glow.opacity = soft * 0.45
+        glow.addFilter(.blur(radius: 5))
+        px.draw(glow, at: at, pitch: q)
+        var c = ctx
+        c.opacity = soft
+        px.draw(c, at: at, pitch: q)
     }
 }

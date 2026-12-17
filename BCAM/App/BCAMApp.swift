@@ -93,5 +93,13 @@ enum Haptics {
     private static let rigid = UIImpactFeedbackGenerator(style: .rigid)
     static func tick() { light.impactOccurred(intensity: 0.6) }
     static func tap() { light.impactOccurred() }
+    private static let cushion = UIImpactFeedbackGenerator(style: .soft)
+    private static var cushionAt = Date.distantPast
+    /// Sliders: a soft purr instead of hard ticks.
+    static func glide() {
+        guard Date().timeIntervalSince(cushionAt) > 0.045 else { return }
+        cushionAt = Date(); cushion.impactOccurred(intensity: 0.32); cushion.prepare()
+    }
+    static func soft(_ i: CGFloat = 0.65) { cushionAt = Date(); cushion.impactOccurred(intensity: i) }
     static func shutter() { rigid.impactOccurred() }
 }

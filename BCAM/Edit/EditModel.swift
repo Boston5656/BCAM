@@ -164,8 +164,8 @@ final class EditModel: ObservableObject {
         let r = recipe
         let crop = !cropping, list = looks
         var plain = EditRecipe()
-        plain.ratio = r.ratio; plain.rot = r.rot; plain.flip = r.flip; plain.cx = r.cx; plain.cy = r.cy; plain.size = r.size; plain["ANG"] = r["ANG"]
-        let key: [Double] = [Double(r.ratio), Double(r.rot), r.flip ? 1 : 0, r.cx, r.cy, r.size, Double(r["ANG"]), crop ? 1 : 0]
+        plain.ratio = r.ratio; plain.rot = r.rot; plain.flip = r.flip; plain.cx = r.cx; plain.cy = r.cy; plain.size = r.size; plain.fw = r.fw; plain.fh = r.fh; plain["ANG"] = r["ANG"]
+        let key: [Double] = [Double(r.ratio), Double(r.rot), r.flip ? 1 : 0, r.cx, r.cy, r.size, Double(r["ANG"]), crop ? 1 : 0, r.fw ?? -1, r.fh ?? -1]
         let info = markInfo(look: r.look)
         q.async {
             let shaped = EditEngine.geometry(s, r, crop: crop)
@@ -230,7 +230,13 @@ final class EditModel: ObservableObject {
     func toggleSplit() {
         comparing = false
         guard split || before != nil else { return }
-        split.toggle(); Haptics.tap(); Sounds.shared.play(.key)
+        split.toggle(); Haptics.tap(); Sounds.shared.safe(split ? "split1" : "split0")
+    }
+
+    /// CROP: FREE = any shape, LOCK = the shape it has now stays. Both start from the frame on the screen.
+    func looseCrop(lock: Bool) {
+        guard let p = picture, cropping else { return }
+        step(lock ? "lock" : "free") { $0.loosen(in: CGSize(width: p.width, height: p.height), lock: lock) }
     }
 
     // MARK: change
@@ -250,15 +256,15 @@ final class EditModel: ObservableObject {
         refresh()
     }
 
-    func step(_ f: (inout EditRecipe) -> Void) {
+    func step(_ sound: String = "tap", _ f: (inout EditRecipe) -> Void) {
         var r = recipe
         f(&r)
         if r != recipe { checkpoint(); recipe = r; refresh() }          // the same choice again is not an undo step
-        Haptics.tick(); Sounds.shared.play(.key)
+        Haptics.tick(); Sounds.shared.safe(sound)
     }
 
-    func undo() { guard let r = undoStack.popLast() else { return }; redoStack.append(recipe); recipe = r; refresh(); Haptics.tick(); Sounds.shared.play(.key) }
-    func redo() { guard let r = redoStack.popLast() else { return }; undoStack.append(recipe); recipe = r; refresh(); Haptics.tick(); Sounds.shared.play(.key) }
+    func undo() { guard let r = undoStack.popLast() else { return }; redoStack.append(recipe); recipe = r; refresh(); Haptics.tick(); Sounds.shared.safe("undo") }
+    func redo() { guard let r = redoStack.popLast() else { return }; undoStack.append(recipe); recipe = r; refresh(); Haptics.tick(); Sounds.shared.safe("redo") }
 
     func key(_ p: EditParam) -> String {
         switch group {
@@ -269,8 +275,8 @@ final class EditModel: ObservableObject {
     }
 
     func open(_ g: EditGroup) {
-        if case .tools = page, g == group { hidden.toggle(); if hidden { Sounds.shared.play(.key) } else { runGlitch() } }
-        else { group = g; hidden = false; page = .tools; runGlitch() }
+        if case .tools = page, g == group { hidden.toggle(); if hidden { Sounds.shared.safe("fold") } else { runGlitch("unfold") } }
+        else { group = g; hidden = false; page = .tools; runGlitch("menu\(EditGroup.allCases.firstIndex(of: g) ?? 0)") }
         Haptics.tick()
         refresh()
     }
@@ -293,7 +299,7 @@ final class EditModel: ObservableObject {
     }
 
     func resetGroup() {
-        step { r in
+        step("reset") { r in
             switch self.group {
             case .curve: for m in 0..<4 { for p in EditParam.points { r.v["\(m)C\(p)"] = nil } }
             case .mix: for m in 0..<3 { for p in EditParam.hueNames { r.v["\(m)X\(p)"] = nil } }
@@ -301,7 +307,7 @@ final class EditModel: ObservableObject {
             case .look: r.look = nil; r.v["LOOKA"] = nil
             case .filter: r.mist = 0; r.v["FILA"] = nil
             case .fx: r.fx = 0; r.v["FXA"] = nil
-            case .crop: r.ratio = 0; r.rot = 0; r.flip = false; r.cx = 0.5; r.cy = 0.5; r.size = 1; r.v["ANG"] = nil
+            case .crop: r.squareUp(); r.rot = 0; r.flip = false; r.v["ANG"] = nil
             case .mark: r.mark = 0; r.v["MKS"] = nil
             case .preset: r = EditRecipe()
             default: for p in self.group.params { r.v[p.key] = nil }
@@ -327,7 +333,7 @@ final class EditModel: ObservableObject {
             let blown = Double(y.filter { $0 > 0.94 }.count) / Double(y.count), deep = Double(y.filter { $0 < 0.1 }.count) / Double(y.count)
             func c(_ v: Double, _ a: Double, _ b: Double) -> Int { Int(max(a, min(b, v)).rounded()) }
             DispatchQueue.main.async {
-                self.step { r in
+                self.step("auto") { r in
                     r["EXP"] = c(ev * 20, -24, 32)
                     r["HIGHLIGHT"] = -c(12 + blown * 600, 0, 70)
                     r["SHADOW"] = c(8 + deep * 90, 0, 60)
@@ -342,8 +348,8 @@ final class EditModel: ObservableObject {
 
     // MARK: glitch / intro
 
-    func runGlitch(quiet: Bool = false) {
-        if !quiet { Sounds.shared.play(.menu) }
+    func runGlitch(_ sound: String? = nil) {
+        if let sound { Sounds.shared.safe(sound) }
         guard !UIAccessibility.isReduceMotionEnabled else { glitch = 0; return }
         glitch = EPix.runFrames
         glitchRun += 1
@@ -366,22 +372,22 @@ final class EditModel: ObservableObject {
 
     func endIntro() {
         guard intro else { return }
-        withAnimation(.easeOut(duration: 0.17)) { intro = false }
-        runGlitch(quiet: true)
+        withAnimation(.easeInOut(duration: EditIntro.fade)) { intro = false }
+        runGlitch()
     }
 
     // MARK: presets
 
     private func keepPresets() { if let d = try? JSONEncoder().encode(presets) { UserDefaults.standard.set(d, forKey: "bcam.presets") } }
-    func addPreset() { presets.append(recipe.style); if presets.count > 12 { presets.removeFirst() }; presetSel = presets.count - 1; keepPresets(); tell("SAVED AS MY \(presets.count)") }
-    func removePreset() { guard let i = presetSel, presets.indices.contains(i) else { return }; presets.remove(at: i); presetSel = nil; keepPresets(); Haptics.tap() }
-    func usePreset(_ i: Int) { presetSel = i; let s = presets[i]; step { $0.wear(s) } }
-    func copyEdit() { Self.clipboard = recipe.style; tell("EDIT COPIED") }
-    func pasteEdit() { if let c = Self.clipboard { step { $0.wear(c) } } else { tell("NOTHING COPIED YET") } }
+    func addPreset() { presets.append(recipe.style); if presets.count > 12 { presets.removeFirst() }; presetSel = presets.count - 1; keepPresets(); tell("SAVED AS MY \(presets.count)", "keep") }
+    func removePreset() { guard let i = presetSel, presets.indices.contains(i) else { return }; presets.remove(at: i); presetSel = nil; keepPresets(); Haptics.tap(); Sounds.shared.safe("bin") }
+    func usePreset(_ i: Int) { presetSel = i; let s = presets[i]; step("mine\(i % 4)") { $0.wear(s) } }
+    func copyEdit() { Self.clipboard = recipe.style; tell("EDIT COPIED", "copy") }
+    func pasteEdit() { if let c = Self.clipboard { step("paste") { $0.wear(c) } } else { tell("NOTHING COPIED YET", "no") } }
 
-    func tell(_ s: String) {
+    func tell(_ s: String, _ sound: String) {
         page = .note(s)
-        Sounds.shared.play(.key)
+        Sounds.shared.safe(sound)
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.3) { [weak self] in
             guard let self, case .note(let t) = self.page, t == s else { return }
             self.page = .tools
@@ -391,9 +397,9 @@ final class EditModel: ObservableObject {
     // MARK: leave / save
 
     func close() {
-        if dirty { if case .leave = page { return }; page = .leave; hidden = false; runGlitch(); refresh() } else { discard() }
+        if dirty { if case .leave = page { return }; page = .leave; hidden = false; runGlitch("warn"); refresh() } else { discard() }
     }
-    func discard() { Sounds.shared.play(.close); cam?.closeEdit() }
+    func discard() { Sounds.shared.safe("close"); cam?.closeEdit() }
     func stop() { closed = true }
 
     /// `replace`: the photo itself is changed, the untouched original stays inside it (Photos › Revert, or open EDIT again).
@@ -421,10 +427,10 @@ final class EditModel: ObservableObject {
             func done(_ ok: Bool, _ newID: String?) {
                 if ok, let n = newID { GalleryStore.shared.add(ShotRecord(id: n, number: number, date: Date(), meta: meta, look: name)) }
                 DispatchQueue.main.async {
-                    guard ok else { self.tell("NOT SAVED"); return }
+                    guard ok else { self.tell("NOT SAVED", "no"); return }
                     if newID != nil { cam.shots += 1; cam.save() } else { GalleryStore.shared.setLook(id, name) }
                     self.saved = r
-                    Sounds.shared.play(.save)
+                    Sounds.shared.safe("save")
                     cam.closeEdit()
                     cam.say(newID != nil ? "COPY SAVED" : "SAVED • ORIGINAL KEPT")
                 }

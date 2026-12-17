@@ -12,6 +12,8 @@ struct EditRecipe: Codable, Equatable {
     var rot = 0                         // clockwise quarter turns
     var flip = false
     var cx = 0.5, cy = 0.5, size = 1.0  // crop frame: centre and size (1 = as large as fits)
+    var fw: Double? = nil, fh: Double? = nil    // FREE frame: part of the width and height (nil = one of the ratios)
+    var lock: Bool? = nil                       // FREE frame keeps its shape
 
     subscript(_ k: String, _ d: Int = 0) -> Int {
         get { v[k] ?? d }
@@ -20,8 +22,12 @@ struct EditRecipe: Codable, Equatable {
 
     static let ratios: [(String, Double)] = [("ORIGINAL", 0), ("1:1", 1), ("5:4", 5.0 / 4), ("4:3", 4.0 / 3), ("3:2", 1.5), ("16:10", 1.6), ("16:9", 16.0 / 9),
                                              ("1.85:1", 1.85), ("21:9", 21.0 / 9), ("2.39:1", 2.39), ("4:5", 0.8), ("3:4", 0.75), ("2:3", 2.0 / 3), ("9:16", 9.0 / 16), ("CIRCLE", 1)]
-    var isCircle: Bool { ratio == Self.ratios.count - 1 }
-    var cropped: Bool { ratio > 0 || size < 0.999 }
+    var isCircle: Bool { fw == nil && ratio == Self.ratios.count - 1 }
+    var cropped: Bool {
+        if let fw, let fh { return fw < 0.999 || fh < 0.999 }
+        return ratio > 0 || size < 0.999
+    }
+    var shapeHeld: Bool { fw == nil || lock == true }
 
     /// Crop frame in a picture of the given size, top-left based.
     func frame(in s: CGSize) -> CGRect {
@@ -29,15 +35,46 @@ struct EditRecipe: Codable, Equatable {
         let a = Double(s.width / s.height), want = ratio == 0 ? a : Self.ratios[min(ratio, Self.ratios.count - 1)].1
         var w = 1.0, h = 1.0
         if want > a { h = a / want } else { w = want / a }
-        let k = max(0.2, min(1, size)); w *= k; h *= k
+        if let fw, let fh { w = max(0.03, min(1, fw)); h = max(0.03, min(1, fh)) }
+        else { let k = max(0.08, min(1, size)); w *= k; h *= k }
         let x = max(w / 2, min(1 - w / 2, cx)), y = max(h / 2, min(1 - h / 2, cy))
         return CGRect(x: (x - w / 2) * Double(s.width), y: (y - h / 2) * Double(s.height), width: w * Double(s.width), height: h * Double(s.height))
     }
 
+    /// Puts the frame there (same kind of frame as now).
+    mutating func place(_ f: CGRect, in s: CGSize) {
+        guard s.width > 0, s.height > 0 else { return }
+        cx = Double(f.midX / s.width); cy = Double(f.midY / s.height)
+        if fw != nil { fw = Double(f.width / s.width); fh = Double(f.height / s.height); return }
+        var one = self
+        one.size = 1
+        size = max(0.08, min(1, Double(f.width / max(1, one.frame(in: s).width))))
+    }
+
+    mutating func loosen(in s: CGSize, lock l: Bool) {
+        let f = frame(in: s)
+        fw = Double(f.width / s.width); fh = Double(f.height / s.height)
+        cx = Double(f.midX / s.width); cy = Double(f.midY / s.height)
+        ratio = 0; size = 1; lock = l
+    }
+
+    /// Back to the whole picture.
+    mutating func squareUp() { ratio = 0; size = 1; cx = 0.5; cy = 0.5; fw = nil; fh = nil; lock = nil }
+
+    /// A quarter turn clockwise as seen on the screen; the frame goes along.
+    mutating func turn() {
+        rot = (rot + (flip ? 3 : 1)) % 4
+        let x = cx
+        cx = 1 - cy; cy = x
+        swap(&fw, &fh)
+    }
+
+    mutating func mirror() { flip.toggle(); cx = 1 - cx }
+
     /// The same edit without what belongs to one picture only (for presets and COPY).
     var style: EditRecipe {
         var r = self
-        r.ratio = 0; r.rot = 0; r.flip = false; r.cx = 0.5; r.cy = 0.5; r.size = 1; r.v["ANG"] = nil
+        r.squareUp(); r.rot = 0; r.flip = false; r.v["ANG"] = nil
         return r
     }
 
