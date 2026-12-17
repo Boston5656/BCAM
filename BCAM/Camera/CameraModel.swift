@@ -36,15 +36,22 @@ struct ShotJob {
 final class CameraModel: NSObject, ObservableObject {
     // MARK: option tables
     static let modes = ["MODE", "EV", "SHUTTER", "ISO", "WB", "LOOK", "FX", "FLASH", "RATIO", "FILE", "MP", "GRID", "LENS", "ZOOM", "FLIP", "SOUND", "WMARK", "KEEP", "VRES", "FPS", "FAVONLY"]
-    static let settingsPages: [[String]] = [["MODE", "EV", "SHUTTER", "ISO", "WB", "LOOK", "FX", "MIST", "FLASH"],
-                                            ["RATIO", "FILE", "MP", "ZOOM", "GRID", "WMARK", "KEEP", "FLIP", "SOUND"],
-                                            ["GRIP", "LUT+", "GALLERY", "FAVONLY", "VRES", "FPS", "NAME", "PILL", "RESET"],
-                                            ["UI", "BODY", "DOTS", "SLIDER", "SHUTFX", "TIMER", "QUICK", "PERMS", "ABOUT"],
-                                            ["LENS", "3DVIEWS", "3DSPEED", "3DOUT", "3DDEPTH", "3DIMPORT", "3DSWAP", "GPS", "CIRCLEBG"]]
+    /// Setting: eight groups and ABOUT, never more than nine tiles in one.
+    static let settingsGroups: [(name: String, hint: String, tiles: [String])] = [
+        ("SHOOT", "EXPOSURE · LENS", ["MODE", "EV", "SHUTTER", "ISO", "WB", "ZOOM", "LENS", "FLASH", "TIMER"]),
+        ("LOOK", "LUT · EFFECT · FILTER", ["LOOK", "FX", "MIST", "FAVONLY", "LUT+"]),
+        ("FRAME", "SHAPE · GRID", ["RATIO", "CIRCLEBG", "GRID", "FLIP"]),
+        ("FILE", "SIZE · MARK · GPS", ["FILE", "MP", "WMARK", "KEEP", "GPS", "GALLERY"]),
+        ("VIDEO", "SIZE · SPEED", ["VRES", "FPS"]),
+        ("3D", "3DCAM · SPATIAL", ["3DVIEWS", "3DSPEED", "3DOUT", "3DDEPTH", "3DSWAP", "3DIMPORT"]),
+        ("GRIP", "KNOBS · KEYS", ["GRIP", "LEARN", "SLIDER", "QUICK", "PILL"]),
+        ("STYLE", "BODY · DOTS · SOUND", ["UI", "BODY", "DOTS", "NAME", "SHUTFX", "SOUND"]),
+        ("ABOUT", "ACCESS · RESET", ["ABOUT", "PERMS", "RESET"])]
+    static var version: String { (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "" }
     static let tileTitles = ["EV": "EXPOSURE", "WB": "WHITE BAL", "LOOK": "LOOK / LUT", "WMARK": "WATERMARK", "KEEP": "KEEP ORIGINAL",
-                             "LUT+": "IMPORT LUT", "GRIP": "GRIP", "GALLERY": "GALLERY", "FAVONLY": "LUT LIST", "VRES": "VIDEO RES", "FPS": "VIDEO FPS", "FX": "EFFECT", "MODE": "MODE", "NAME": "LED NAME", "PILL": "— KEY", "BODY": "BODY", "DOTS": "DOT COLOUR", "SLIDER": "SCROLL STRIP", "UI": "UI MODE", "SHUTFX": "SHUTTER FX", "TIMER": "SELF-TIMER", "QUICK": "QUICK MENU", "MIST": "FILTER", "3DVIEWS": "3DCAM VIEWS", "3DDEPTH": "3D TILT", "3DSPEED": "3DCAM SPEED", "3DOUT": "3DCAM FILE", "3DIMPORT": "IMPORT 3D", "3DSWAP": "3D EYES", "CIRCLEBG": "CIRCLE EDGE", "PERMS": "PERMISSIONS", "GPS": "GPS IN PHOTOS"]
-    static let tileHints = ["EV": "RING", "SHUTTER": "LEFT KNOB", "ISO": "RIGHT KNOB", "LOOK": "ALL LUTS", "GRIP": "KNOB · SHORTCUT ›",
-                            "LUT+": ".CUBE · .PNG", "GALLERY": "PHOTOS ›", "WMARK": "WATERMARK", "KEEP": "SAVE CLEAN COPY", "FAVONLY": "★ ONLY", "FLASH": "LED / SCREEN", "RESET": "DEFAULTS", "MODE": "PHOTO · VIDEO · 3D · 3DCAM", "NAME": "BOTTOM BAR", "PILL": "KEY FACE", "BODY": "SILVER / BLACK / WHITE", "DOTS": "ALL DISPLAYS", "SLIDER": "STRIP CONTROLS", "ABOUT": "VERSION", "UI": "CAMERA / PHONE", "SHUTFX": "PHONE KEY", "TIMER": "OFF · 3S · 10S", "FX": "VHS · COMPACT · 8BIT", "QUICK": "CHOOSE ITEMS", "3DDEPTH": "HOW FAR IT MOVES", "3DSPEED": "LOOP", "3DVIEWS": "2 = REAL PHOTOS ONLY", "MIST": "BLACK MIST · WHITE MIST", "3DOUT": "VIDEO / GIF", "3DIMPORT": "IPHONE SPATIAL PHOTO", "3DSWAP": "IF DEPTH LOOKS INSIDE OUT", "CIRCLEBG": "RATIO › CIRCLE", "PERMS": "WHAT IOS ALLOWS ›", "GPS": "PHOTOS MAP", "RATIO": "SHAPE"]
+                             "LUT+": "IMPORT LUT", "GRIP": "GRIP", "GALLERY": "GALLERY", "FAVONLY": "LUT LIST", "VRES": "VIDEO RES", "FPS": "VIDEO FPS", "FX": "EFFECT", "MODE": "MODE", "NAME": "LED NAME", "PILL": "— KEY", "BODY": "BODY", "DOTS": "DOT COLOUR", "SLIDER": "SCROLL STRIP", "UI": "UI MODE", "SHUTFX": "SHUTTER FX", "TIMER": "SELF-TIMER", "QUICK": "QUICK MENU", "MIST": "FILTER", "3DVIEWS": "3DCAM VIEWS", "3DDEPTH": "3D TILT", "3DSPEED": "3DCAM SPEED", "3DOUT": "3DCAM FILE", "3DIMPORT": "IMPORT 3D", "3DSWAP": "3D EYES", "CIRCLEBG": "CIRCLE EDGE", "LEARN": "ANOTHER GRIP", "ABOUT": "VERSION", "PERMS": "PERMISSIONS", "GPS": "GPS IN PHOTOS"]
+    static let tileHints = ["EV": "RING", "SHUTTER": "LEFT KNOB", "ISO": "RIGHT KNOB", "LOOK": "ALL LUTS", "GRIP": "WHAT EACH KNOB DOES ›", "LEARN": "CHOOSE · TEACH ›",
+                            "LUT+": ".CUBE · .PNG", "GALLERY": "PHOTOS ›", "WMARK": "WATERMARK", "KEEP": "SAVE CLEAN COPY", "FAVONLY": "★ ONLY", "FLASH": "LED / SCREEN", "RESET": "EXPOSURE · LOOK · FRAME", "MODE": "PHOTO · VIDEO · 3D · 3DCAM", "NAME": "BOTTOM BAR", "PILL": "KEY FACE", "BODY": "SILVER / BLACK / WHITE", "DOTS": "ALL DISPLAYS", "SLIDER": "STRIP CONTROLS", "ABOUT": "LENS · SENSOR", "UI": "CAMERA / PHONE", "SHUTFX": "PHONE KEY", "TIMER": "OFF · 3S · 10S", "FX": "VHS · COMPACT · 8BIT", "QUICK": "CHOOSE ITEMS", "3DDEPTH": "HOW FAR IT MOVES", "3DSPEED": "LOOP", "3DVIEWS": "2 = REAL PHOTOS ONLY", "MIST": "BLACK MIST · WHITE MIST", "3DOUT": "VIDEO / GIF", "3DIMPORT": "IPHONE SPATIAL PHOTO", "3DSWAP": "IF DEPTH LOOKS INSIDE OUT", "CIRCLEBG": "RATIO › CIRCLE", "PERMS": "WHAT IOS ALLOWS ›", "GPS": "PHOTOS MAP", "RATIO": "SHAPE"]
     static let evValues: [Float] = (-9...9).map { Float((Double($0) / 3.0 * 10).rounded() / 10) }
     static let wbValues = [0] + Array(stride(from: 2300, through: 10000, by: 100))
     static let ratios: [(Int, Int)] = [(16, 9), (4, 3), (3, 2), (1, 1), (21, 9), (5, 4), (16, 10), (185, 100), (239, 100), (143, 100), (3, 4), (9, 16), (1, 1)]
@@ -111,15 +118,21 @@ final class CameraModel: NSObject, ObservableObject {
     @Published var afTarget: CGPoint?     // normalised in the visible picture
     @Published var afStamp = Date.distantPast
     @Published var authorized = true
-    @Published var gripSetupOpen = false
-    @Published var gripMap: [Int] = [0, 1, 2]          // index into gripTargets, per control
-    @Published var gripRev: [Bool] = [false, false, false]
-    @Published var gripEcho = ""
+    @Published var gripSetupOpen = false { didSet { if !gripSetupOpen, lesson != nil { lesson = nil }; if gripSetupOpen != oldValue { restCheck() } } }
+    @Published var grip = GripProfile.retro             // the knobs of the grip in use
+    var gripAll: [String: GripProfile] = [:], gripID = RetroBar.builtIn
+    weak var gripLink: RetroBar?
+    @Published var lesson: GripLesson?                  // LEARN GRIP is listening
+    @Published var gripSel = 0
+    @Published var gripLit: Int?                        // just moved (for the page)
+    var gripLitAt = Date.distantPast
+    var gripTurns: [Int: Int] = [:]
+    var gripKnob = 0
     @Published var zoom: CGFloat = 1          // raw videoZoomFactor
     @Published var zoomBase: CGFloat = 1      // raw factor shown as 1X
     var zoomDisplay: String { Self.zoomLabel(zoom / max(zoomBase, 0.01)) }
     @Published var flipFront = true      // mirror the front camera (preview + saved photo)
-    @Published var optionMode: String?
+    @Published var optionMode: String? { didSet { if oldValue == "MYGRIP", optionMode != "MYGRIP" { gripLink?.look(false) } } }
     @Published var optionSel = 0
     @Published var favLooks = Set<String>()
     @Published var favOnly = false
@@ -204,11 +217,9 @@ final class CameraModel: NSObject, ObservableObject {
     @Published var settingsOpen = false { didSet { restCheck() } }
     @Published var settingsPage = 0
     @Published var settingsSel = 0
-    @Published var settingsEditing = false
     @Published var importerOpen = false
     @Published var toast = ""
-    /// Shortcut layers: [normal, centre-key held, half-press]
-    @Published var gripLayers: [[Int]] = [[0, 1, 2], [7, 4, 3], [6, 8, 5]]
+    /// Shortcut layer shown on the grip page: turn · FN + turn · half press + turn
     @Published var gripSetupLayer = 0
     var centerHeld = false
     @Published var fnLatched = false
@@ -219,8 +230,8 @@ final class CameraModel: NSObject, ObservableObject {
     var centerDownAt = Date.distantPast
     var centerConsumed = false
     var halfArmedUntil = Date.distantPast
+    var resetArmed = Date.distantPast, resetAt = Date.distantPast
 
-    static let gripControls = ["LEFT KNOB", "RIGHT KNOB", "RING"]
     static let gripTargets = ["SHUTTER", "ISO", "EV", "WB", "LOOK", "RATIO", "LENS", "ZOOM", "GRID", "DIAL", "OFF"]
     var focusBeepAt: Date?
     var lastBackIdx = 0
@@ -552,13 +563,11 @@ final class CameraModel: NSObject, ObservableObject {
             return
         }
         if lensCaseOpen { stepLensCase(dir); return }
+        if gripSetupOpen { gripStep(dir); return }
         if galleryOpen { galleryMove(dir); return }
         if settingsOpen {
-            if settingsEditing { stepMode(selectedTile, dir); return }
-            var i = settingsSel + dir
-            if i > 8 { settingsPage = (settingsPage + 1) % Self.settingsPages.count; i = 0 }
-            if i < 0 { settingsPage = (settingsPage + Self.settingsPages.count - 1) % Self.settingsPages.count; i = 8 }
-            settingsSel = i
+            let n = max(1, settingsTiles.count)
+            settingsSel = ((settingsSel + dir) % n + n) % n
             return
         }
         if menuOpen {
@@ -576,40 +585,60 @@ final class CameraModel: NSObject, ObservableObject {
 
     func nextMode() {
         if optionMode != nil { commitOption(); return }
+        if gripSetupOpen { gripPress(); return }
         if galleryOpen { if !GalleryStore.shared.items.isEmpty { galleryFull.toggle() }; return }
         if settingsOpen { activateTile(); return }
         mode = (mode + 1) % Self.modes.count
     }
 
     // MARK: settings grid
-    var selectedTile: String { Self.settingsPages[max(0, min(Self.settingsPages.count - 1, settingsPage))][max(0, min(8, settingsSel))] }
+    /// Page 0 = the nine groups, 1… = the tiles of one group.
+    var settingsTiles: [String] {
+        Self.settingsGroups.indices.contains(settingsPage - 1) ? Self.settingsGroups[settingsPage - 1].tiles : Self.settingsGroups.map { $0.name }
+    }
+    var selectedTile: String { let t = settingsTiles; return t[max(0, min(t.count - 1, settingsSel))] }
+
+    /// Back to the nine groups, on the one we were in.
+    func settingsHome() {
+        guard settingsPage > 0 else { return }
+        settingsSel = settingsPage - 1; settingsPage = 0
+    }
+
+    /// RESET asks for a long press (finger) or a second press (dial).
+    func askReset() {
+        guard Date().timeIntervalSince(resetAt) > 1.5 else { return }
+        say("HOLD TO RESET"); Haptics.tick()
+    }
 
     func openSettings() {
         menuOpen = false; galleryOpen = false; gripSetupOpen = false; lensCaseOpen = false; optionMode = nil
         countdownEnd = nil
-        settingsOpen = true; settingsEditing = false
+        settingsHome()
+        settingsOpen = true
         Haptics.tap()
     }
 
     func tapTile(_ i: Int) {
-        settingsSel = i; settingsEditing = false        // one tap opens it
+        settingsSel = i        // one tap opens it
         activateTile()
     }
 
     func activateTile() {
         let t = selectedTile
+        if settingsPage == 0 { settingsPage = settingsSel + 1; settingsSel = 0; Haptics.tap(); return }
         switch t {
-        case "GRIP": settingsOpen = false; gripSetupOpen = true
+        case "GRIP": openGrip(); return
+        case "LEARN": openGrip(devices: true); return
         case "LUT+": importerOpen = true
         case "3DIMPORT": openSpatialImport()
         case "GALLERY": settingsOpen = false; openGallery()
-        case "RESET": resetAll()
+        case "RESET":
+            if Date().timeIntervalSince(resetArmed) < 3 { resetArmed = .distantPast; resetAll() } else { resetArmed = Date(); say("PRESS AGAIN = RESET") }
         case "PERMS": permsOpen = true; Sounds.shared.safe("unfold")
         case "NAME": askText("NAME")
         case "ABOUT":
-            let v = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? ""
             let route = device?.isVirtualDevice == true ? "MULTI" : "LOCKED"
-            toast = "V\(v) • \(route) • \(Self.mpOf(photoOut.maxPhotoDimensions))MP"
+            toast = "V\(Self.version) • \(route) • \(Self.mpOf(photoOut.maxPhotoDimensions))MP"
             DispatchQueue.main.asyncAfter(deadline: .now() + 5) { self.toast = "" }
         default: openOptions(t)
         }
@@ -617,6 +646,7 @@ final class CameraModel: NSObject, ObservableObject {
     }
 
     func resetAll() {
+        resetAt = Date()
         let w = manualActive
         evIdx = 9; shIdx = 0; isoIdx = 0; wbIdx = 0; fxIdx = 0; mistIdx = 0; flashIdx = 0; ratioIdx = 0; gridIdx = 1
         manualChanged(from: w) { applyExposure(); applyWB() }
@@ -626,14 +656,15 @@ final class CameraModel: NSObject, ObservableObject {
 
     func tileValue(_ t: String) -> String {
         switch t {
-        case "GRIP": return "SETUP"
+        case "GRIP": return grip.knobs.count == 1 ? "1 KNOB" : "\(grip.knobs.count) KNOBS"
+        case "LEARN": return "LEARN"
         case "LUT+": return "IMPORT"
         case "3DIMPORT": return "PICK"
         case "GALLERY": return "\(GalleryStore.shared.items.count)"
-        case "RESET": return "ALL"
-        case "PERMS": return "VIEW"
+        case "RESET": return "HOLD"
+        case "PERMS": return "ACCESS"
         case "GPS": return !Locator.shared.allowed ? "NO ACCESS" : (Locator.shared.on ? "ON" : "OFF")
-        case "ABOUT": return "B•CAM"
+        case "ABOUT": return Self.version
         case "NAME": return ledName
         case "BODY": return Theme.bodyNames[Theme.bodyIdx]
         case "DOTS": return Theme.dotNames[Theme.dotIdx]
@@ -664,14 +695,15 @@ final class CameraModel: NSObject, ObservableObject {
             return items[gallerySel].lib == true ? "PHOTOS" : String(format: "%04d", items[gallerySel].number)
         }
         if menuOpen, let q = quickCurrent { return q.value }
-        if settingsOpen { return settingsEditing ? tileValue(selectedTile) : (Self.tileTitles[selectedTile] ?? selectedTile) }
+        if gripSetupOpen { return "GRIP" }
+        if settingsOpen { return settingsPage == 0 ? selectedTile : (Self.tileTitles[selectedTile] ?? selectedTile) }
         return label(currentMode)
     }
 
     var dialLabel: String {
         if lensCaseOpen { return "LENS" }
         if galleryOpen { return "BROWSE" }
-        if settingsOpen { return settingsEditing ? "ADJUST" : "MOVE" }
+        if settingsOpen || gripSetupOpen { return "MOVE" }
         return menuOpen ? "MENU" : currentMode
     }
 
@@ -791,7 +823,8 @@ final class CameraModel: NSObject, ObservableObject {
         if lensCaseOpen { lensCaseOpen = false; return }
         if optionMode != nil { closeOptions(); return }
         if menuOpen { menuOpen = false; return }
-        if settingsOpen { settingsOpen = false } else { openSettings() }
+        if gripSetupOpen { gripBack(); return }
+        if settingsOpen { if settingsPage > 0 { settingsHome(); Haptics.tap() } else { settingsOpen = false } } else { openSettings() }
     }
 
     func centerUp() {
@@ -837,6 +870,7 @@ final class CameraModel: NSObject, ObservableObject {
     func centerPress() {
         if optionMode != nil { closeOptions(); return }
         if lensCaseOpen { lensCaseOpen = false; return }
+        if gripSetupOpen { gripBack(); return }
         if galleryOpen {
             guard !GalleryStore.shared.items.isEmpty else { return }
             if selecting { let l = GalleryStore.shared.items; if l.indices.contains(gallerySel) { toggle(l[gallerySel]) }; return }
@@ -844,7 +878,7 @@ final class CameraModel: NSObject, ObservableObject {
             else { galleryZoom = galleryZoom >= 4 ? 1 : galleryZoom * 2 }
             Haptics.tick(); return
         }
-        if settingsOpen { if settingsEditing { settingsEditing = false } else { settingsOpen = false }; return }
+        if settingsOpen { if settingsPage > 0 { settingsHome(); Haptics.tap() } else { settingsOpen = false }; return }
         if menuOpen { menuOpen = false; return }
         switch currentMode {
         case "EV": evIdx = 9; applyExposure()
@@ -858,79 +892,6 @@ final class CameraModel: NSObject, ObservableObject {
         default: break
         }
         save()
-    }
-
-    func handleGrip(_ code: UInt8) {
-        guard edit == nil, export == nil, !permsOpen else { return }
-        if restShown { if code == 0x01 || code == 0x18 { endRest() }; return }
-        switch code {
-        case 0x10: gripTurn(0, -1)
-        case 0x11: gripTurn(0, 1)
-        case 0x08: gripTurn(1, -1)
-        case 0x09: gripTurn(1, 1)
-        case 0x05: gripTurn(2, -1)
-        case 0x06: gripTurn(2, 1)
-        case 0x01:
-            if galleryOpen || settingsOpen { galleryOpen = false; settingsOpen = false; optionMode = nil; return }
-            gripEcho = "HALF PRESS → AF · LAYER 3"
-            halfArmedUntil = Date().addingTimeInterval(3)
-            tapFocus(CGPoint(x: 0.5, y: 0.5))
-        case 0x18:
-            halfArmedUntil = .distantPast
-            if galleryOpen || settingsOpen { galleryOpen = false; settingsOpen = false; optionMode = nil; return }
-            gripEcho = "FULL PRESS → SHOOT"; shoot()
-        default: break
-        }
-    }
-
-    func gripTurn(_ control: Int, _ dir: Int) {
-        guard gripMap.indices.contains(control) else { return }
-        let d0 = gripRev[control] ? -dir : dir
-        if galleryOpen || (settingsOpen && !gripSetupOpen) { step(d0); return }
-        var layer = 0
-        if gripSetupOpen { layer = gripSetupLayer }
-        else if menuKeyHeld || fnLatched { layer = 1; if menuKeyHeld { menuKeyUsed = true } }
-        else if Date() < halfArmedUntil { layer = 2; halfArmedUntil = Date().addingTimeInterval(3) }
-        let map = layer == 0 ? gripMap : (gripLayers.indices.contains(layer) ? gripLayers[layer] : gripMap)
-        let ti = map.indices.contains(control) ? map[control] : gripMap[control]
-        let target = Self.gripTargets[max(0, min(Self.gripTargets.count - 1, ti))]
-        let d = d0
-        gripEcho = "\(["", "FN + ", "HALF + "][layer])\(Self.gripControls[control]) \(d > 0 ? "▶" : "◀") \(target)"
-        switch target {
-        case "OFF": return
-        case "DIAL": step(d)
-        default:
-            if gripSetupOpen { stepMode(target, d) } else { direct(target, d) }
-        }
-    }
-
-    func cycleGrip(_ control: Int, _ dir: Int) {
-        let n = Self.gripTargets.count
-        if gripSetupLayer == 0 {
-            gripMap[control] = ((gripMap[control] + dir) % n + n) % n
-        } else if gripLayers.indices.contains(gripSetupLayer) {
-            gripLayers[gripSetupLayer][control] = ((gripLayers[gripSetupLayer][control] + dir) % n + n) % n
-        }
-        saveGrip(); Haptics.tick()
-    }
-
-    /// Target shown in GRIP SETUP for the layer being edited.
-    func gripTargetName(_ control: Int) -> String {
-        let m = gripSetupLayer == 0 ? gripMap : gripLayers[max(0, min(gripLayers.count - 1, gripSetupLayer))]
-        let i = m.indices.contains(control) ? m[control] : 0
-        return Self.gripTargets[max(0, min(Self.gripTargets.count - 1, i))]
-    }
-
-    func toggleGripReverse(_ control: Int) {
-        gripRev[control].toggle()
-        saveGrip(); Haptics.tick()
-    }
-
-    func saveGrip() {
-        store.set(gripMap, forKey: "bcam.gripMap")
-        store.set(gripRev, forKey: "bcam.gripRev")
-        store.set(gripLayers[1], forKey: "bcam.gripL1")
-        store.set(gripLayers[2], forKey: "bcam.gripL2")
     }
 
     // MARK: zoom / mirroring
@@ -1021,7 +982,6 @@ final class CameraModel: NSObject, ObservableObject {
         }
     }
 
-    var gripConnectedHint: String { "TURN A KNOB TO TEST" }
 
     var shutterDisplay: String { shIdx == 0 ? Self.shutterLabel(liveShutter) : label("SHUTTER") }
     var isoDisplay: String { isoIdx == 0 ? "ISO\(Self.safeInt(liveISO))" : label("ISO") }
@@ -1342,8 +1302,7 @@ final class CameraModel: NSObject, ObservableObject {
         fileIdx = min(g("file", 0), Self.files.count - 1)
         mpIdx = g("mp", 99); mpWant = UserDefaults.standard.object(forKey: "bcam.mpWant") as? Int ?? 24; gridIdx = min(g("grid", 1), Self.grids.count - 1)
         lensIdx = g("lens2", -1); shots = g("shots", 0)
-        if let m = store.array(forKey: "bcam.gripMap") as? [Int], m.count == 3 { gripMap = m.map { max(0, min(Self.gripTargets.count - 1, $0)) } }
-        if let r = store.array(forKey: "bcam.gripRev") as? [Bool], r.count == 3 { gripRev = r }
+        loadGrip()
         if store.object(forKey: "bcam.flip") != nil { flipFront = store.bool(forKey: "bcam.flip") }
         wmStyle = max(0, min(WatermarkStyle.allCases.count - 1, g("wm", 0)))
         fxIdx = max(0, min(Self.fxNames.count - 1, g("fx", 0))); flashIdx = max(0, min(2, g("flash", 0)))
@@ -1359,10 +1318,6 @@ final class CameraModel: NSObject, ObservableObject {
         let sv = store.double(forKey: "bcam.shVal"), iv = store.float(forKey: "bcam.isoVal")
         expSnap = (shIdx > 0 && sv > 0 ? sv : nil, isoIdx > 0 && iv > 0 ? iv : nil, Self.evValues[evIdx], Self.wbValues[wbIdx])
         if store.object(forKey: "bcam.keep") != nil { keepOriginal = store.bool(forKey: "bcam.keep") }
-        let nt = Self.gripTargets.count
-        for l in 1...2 {
-            if let m = store.array(forKey: "bcam.gripL\(l)") as? [Int], m.count == 3 { gripLayers[l] = m.map { max(0, min(nt - 1, $0)) } }
-        }
     }
 }
 

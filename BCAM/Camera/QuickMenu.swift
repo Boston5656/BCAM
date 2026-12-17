@@ -62,7 +62,7 @@ extension CameraModel {
         case "SETTINGS": openSettings()
         case "GALLERY": openGallery()
         case "REST": startRest()
-        default: gripSetupOpen = true; Haptics.tap()
+        default: openGrip()
         }
     }
 
@@ -78,14 +78,14 @@ extension CameraModel {
 
     // MARK: - rest: no camera while a full page covers the picture
 
-    var cameraResting: Bool { (galleryOpen || settingsOpen || edit != nil || restOn) && !isRecording }
+    var cameraResting: Bool { (galleryOpen || settingsOpen || edit != nil || restOn || gripSetupOpen) && !isRecording }
 
     /// Shutter pressed on a full page → back to the camera first (no photo is taken).
     func backToCamera() -> Bool {
         if restShown { endRest(); return true }
-        if edit != nil || export != nil || permsOpen { return true }                  // shutter / volume keys do nothing while a photo is being edited
+        if edit != nil || export != nil || permsOpen || lesson != nil { return true }                  // shutter / volume keys do nothing while a photo is being edited
         guard cameraResting else { return false }
-        galleryOpen = false; settingsOpen = false; optionMode = nil
+        galleryOpen = false; settingsOpen = false; gripSetupOpen = false; optionMode = nil
         Haptics.tap()
         return true
     }

@@ -108,8 +108,7 @@ struct RootView: View {
         sound.attach(cam)
         Feel.shared.wake()
         cam.watchHeat()
-        let c = cam
-        grip.onCode = { [weak c] code in c?.handleGrip(code) }
+        cam.attachGrip(grip)
     }
 }
 

@@ -44,8 +44,8 @@ struct Viewfinder: View {
                 FlashOverlay(tick: cam.flashTick)
 
                 if cam.menuOpen { QuickMenuOverlay(cam: cam).frame(width: g.size.width, height: g.size.height) }
-                if cam.gripSetupOpen { GripSetupOverlay(cam: cam).scaleEffect(min(1, g.size.width / 460)).frame(width: g.size.width, height: g.size.height) }
                 if cam.settingsOpen { SettingsGridOverlay(cam: cam).frame(width: g.size.width, height: g.size.height) }
+                if cam.gripSetupOpen { GripPage(cam: cam).frame(width: g.size.width, height: g.size.height) }
                 if cam.galleryOpen { GalleryOverlay(cam: cam).frame(width: g.size.width, height: g.size.height) }
                 if cam.optionMode != nil { OptionPage(cam: cam).frame(width: g.size.width, height: g.size.height) }
                 if cam.isRecording {
@@ -205,56 +205,5 @@ struct FlashOverlay: View {
                 on = true
                 withAnimation(.easeOut(duration: 0.35)) { on = false }
             }
-    }
-}
-
-/// Assign what each Retro Bar control does. Turn a knob while this is open to test it.
-struct GripSetupOverlay: View {
-    @ObservedObject var cam: CameraModel
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text("GRIP SETUP").bold()
-                ForEach(0..<3, id: \.self) { l in
-                    Text(["NORMAL", "FN HOLD", "HALF"][l])
-                        .padding(.horizontal, 8).padding(.vertical, 4)
-                        .background(cam.gripSetupLayer == l ? Theme.accent : Color.white.opacity(0.12))
-                        .clipShape(Capsule())
-                        .onTapGesture { cam.gripSetupLayer = l; Haptics.tick() }
-                }
-                Spacer()
-                Text("DONE")
-                    .padding(.horizontal, 10).padding(.vertical, 4)
-                    .background(Theme.accent).clipShape(Capsule())
-                    .onTapGesture { cam.gripSetupOpen = false; Haptics.tap() }
-            }
-            ForEach(0..<3, id: \.self) { i in
-                HStack(spacing: 8) {
-                    Text(CameraModel.gripControls[i]).frame(width: 96, alignment: .leading)
-                    Text("◀").frame(width: 34, height: 30).background(Color.white.opacity(0.12)).clipShape(RoundedRectangle(cornerRadius: 5))
-                        .onTapGesture { cam.cycleGrip(i, -1) }
-                    Text(cam.gripTargetName(i)).frame(width: 78)
-                    Text("▶").frame(width: 34, height: 30).background(Color.white.opacity(0.12)).clipShape(RoundedRectangle(cornerRadius: 5))
-                        .onTapGesture { cam.cycleGrip(i, 1) }
-                    Text(cam.gripRev[i] ? "REVERSE" : "NORMAL")
-                        .frame(width: 78, height: 30)
-                        .background(cam.gripRev[i] ? Theme.accent : Color.white.opacity(0.12))
-                        .clipShape(RoundedRectangle(cornerRadius: 5))
-                        .onTapGesture { cam.toggleGripReverse(i) }
-                }
-            }
-            Text(["TURN", "FN + TURN", "HALF PRESS + TURN"][cam.gripSetupLayer]).opacity(0.6)
-            Text("DIAL  ASSIGN").opacity(0.6)
-            Text(cam.gripEcho.isEmpty ? (cam.gripConnectedHint) : cam.gripEcho)
-                .foregroundStyle(Theme.accent)
-        }
-        .font(Theme.dot(12))
-        .foregroundStyle(.white)
-        .padding(14)
-        .frame(width: 440)
-        .background(Color(white: 0.04).opacity(0.9))
-        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.white.opacity(0.25)))
-        .clipShape(RoundedRectangle(cornerRadius: 8))
     }
 }

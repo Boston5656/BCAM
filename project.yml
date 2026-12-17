@@ -29,8 +29,8 @@ targets:
       path: BCAM/Info.plist
       properties:
         CFBundleDisplayName: "B•CAM"
-        CFBundleShortVersionString: "1.9.2"
-        CFBundleVersion: "62"
+        CFBundleShortVersionString: "1.10.0"
+        CFBundleVersion: "63"
         UILaunchScreen:
           UIColorName: LaunchBlack
         UISupportedInterfaceOrientations: [UIInterfaceOrientationLandscapeRight, UIInterfaceOrientationPortrait]
@@ -40,12 +40,12 @@ targets:
           UIApplicationSupportsMultipleScenes: false
         UIStatusBarHidden: true
         UIViewControllerBasedStatusBarAppearance: false
-        NSCameraUsageDescription: "ใช้ถ่ายภาพและวิดีโอ กล้องเปิดเฉพาะหน้าถ่ายภาพ"
-        NSMotionUsageDescription: "B•CAM ใช้การเอียงเครื่องเพื่อดูภาพ 3D"
-        NSMicrophoneUsageDescription: "ใช้อัดเสียงตอนถ่ายวิดีโอเท่านั้น"
-        NSPhotoLibraryAddUsageDescription: "ใช้บันทึกรูปและวิดีโอที่ถ่าย"
-        NSPhotoLibraryUsageDescription: "ใช้บันทึก แสดง แต่ง และลบรูปที่คุณเลือก ถ้าอนุญาตทั้งหมด แอพจะมองเห็นทุกรูปในเครื่อง หรือจะให้เฉพาะบางรูปก็ได้"
-        NSLocationWhenInUseUsageDescription: "ใช้ใส่พิกัดลงในรูปที่ถ่าย เพื่อให้หาเจอในแผนที่ ทำงานเฉพาะตอนเปิดหน้าถ่ายภาพ คนที่ได้ไฟล์รูปอาจเห็นพิกัดนี้"
+        NSCameraUsageDescription: "Takes photos and video. The camera is on only while you are shooting."
+        NSMotionUsageDescription: "Tilting the phone moves the 3D picture."
+        NSMicrophoneUsageDescription: "Records sound, only while you film."
+        NSPhotoLibraryAddUsageDescription: "Saves the photos and videos you take."
+        NSPhotoLibraryUsageDescription: "Saves, shows, edits and deletes the photos you pick. With full access B•CAM can see every photo on this iPhone. You can also allow only some of them."
+        NSLocationWhenInUseUsageDescription: "Adds the place to new photos, only while you are shooting. Anyone who gets the file may see it."
         LSSupportsOpeningDocumentsInPlace: true
         UIFileSharingEnabled: true
         UIAppFonts: [Doto.ttf]
@@ -60,7 +60,7 @@ targets:
             CFBundleTypeRole: Viewer
             LSHandlerRank: Alternate
             LSItemContentTypes: [com.boston.bcam.cube]
-        NSBluetoothAlwaysUsageDescription: "ใช้เชื่อมต่อกริป Retro Bar ถ้าไม่มีกริป ไม่ต้องอนุญาตก็ได้"
+        NSBluetoothAlwaysUsageDescription: "Connects your camera grip. No grip? You can say no."
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.boston.bcam

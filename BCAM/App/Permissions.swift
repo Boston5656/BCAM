@@ -8,13 +8,22 @@ enum Permit: Int, CaseIterable, Identifiable {
     case camera, photos, location, mic, grip
     var id: Int { rawValue }
 
-    var title: String { ["กล้อง", "รูปภาพ", "ตำแหน่ง (GPS)", "ไมโครโฟน", "Bluetooth"][rawValue] }
+    var title: String { ["CAMERA", "PHOTOS", "GPS", "MIC", "GRIP"][rawValue] }
+    /// In the tile.
+    var short: String { ["TAKES PHOTO · VIDEO", "SAVES · SHOWS · EDITS", "PLACE IN NEW PHOTOS", "SOUND IN VIDEO", "BLUETOOTH · OPTIONAL"][rawValue] }
     var why: String {
-        ["ใช้ถ่ายภาพและวิดีโอ กล้องเปิดเฉพาะหน้าถ่ายภาพ",
-         "ใช้บันทึก แสดง แต่ง และลบรูปที่คุณเลือก ถ้าอนุญาตทั้งหมด แอพจะมองเห็นทุกรูปในเครื่อง หรือจะให้เฉพาะบางรูปก็ได้",
-         "ใช้ใส่พิกัดลงในรูปที่ถ่าย เพื่อให้หาเจอในแผนที่ ทำงานเฉพาะตอนเปิดหน้าถ่ายภาพ คนที่ได้ไฟล์รูปอาจเห็นพิกัดนี้",
-         "ใช้อัดเสียงตอนถ่ายวิดีโอเท่านั้น",
-         "ใช้เชื่อมต่อกริป Retro Bar ถ้าไม่มีกริป ไม่ต้องอนุญาตก็ได้"][rawValue]
+        ["Takes photos and video. The camera is on only while you are shooting.",
+         "Saves, shows, edits and deletes the photos you pick. With full access B•CAM can see every photo on this iPhone. You can also allow only some of them.",
+         "Adds the place to new photos, only while you are shooting. Anyone who gets the file may see it.",
+         "Records sound, only while you film.",
+         "Uses Bluetooth to connect your camera grip. No grip? You can say no."][rawValue]
+    }
+    var icon: [String] {
+        [["...........", "...###.....", "###########", "#.........#", "#...###...#", "#..#...#..#", "#..#.#.#..#", "#..#...#..#", "#...###...#", "#.........#", "###########"],
+         ["..#########", "..#.......#", "#########.#", "#.......#.#", "#.##....#.#", "#.##....#.#", "#.....#.#.#", "#.#..####.#", "#######.###", "#.......#..", "#########.."],
+         ["...#####...", "..#.....#..", ".#..###..#.", ".#.#...#.#.", ".#.#...#.#.", ".#..###..#.", "..#.....#..", "...#...#...", "....#.#....", ".....#.....", "..#######.."],
+         ["....###....", "....###....", "....###....", "....###....", ".#..###..#.", ".#..###..#.", ".#.......#.", "..#.....#..", "...#####...", ".....#.....", "...#####..."],
+         [".....#.....", ".....##....", ".....#.#...", "..#..#..#..", "...#.#.#...", "....###....", "...#.#.#...", "..#..#..#..", ".....#.#...", ".....##....", ".....#....."]][rawValue]
     }
 
     /// nil = not asked yet
@@ -36,11 +45,11 @@ enum Permit: Int, CaseIterable, Identifiable {
 
     var state: String {
         switch granted {
-        case nil: return "ยังไม่ถาม"
-        case false?: return "ไม่อนุญาต"
+        case nil: return "NOT ASKED"
+        case false?: return "DENIED"
         default:
-            if self == .photos, PHPhotoLibrary.authorizationStatus(for: .readWrite) == .limited { return "บางรูป" }
-            return "อนุญาต"
+            if self == .photos, PHPhotoLibrary.authorizationStatus(for: .readWrite) == .limited { return "SOME PHOTOS" }
+            return "ALLOWED"
         }
     }
 
@@ -72,72 +81,91 @@ enum Permit: Int, CaseIterable, Identifiable {
     }
 }
 
-/// First start: says what is asked and why, then asks for everything in one go. Later the same page in Setting shows the answers.
+/// ACCESS. First start: says what is asked and why, then asks for everything in one go. Later (ABOUT › PERMISSIONS) it shows the answers.
 struct PermissionPage: View {
     let grip: RetroBar
     var first = true
     var onDone: () -> Void
     @State private var tick = 0
     @State private var asking = false
+    @State private var sel = Permit.camera
+    private static let arrow = ["...........", "......#....", "......##...", "......###..", "#########..", "##########.", "#########..", "......###..", "......##...", "......#....", "..........."]
 
     private var open: Bool { Permit.allCases.contains { $0.granted == nil } }
 
     var body: some View {
         GeometryReader { g in
             let land = g.size.width > g.size.height
-            VStack(spacing: 14) {
+            let n = land ? 3 : 2, rows = land ? 2 : 3
+            VStack(alignment: .leading, spacing: 10) {
                 HStack {
-                    DotText(segments: [DotSegment(text: "PERMISSIONS")], rows: 9).frame(width: 170, height: 22)
+                    DotText(segments: [DotSegment(text: "ACCESS")], rows: 9).frame(width: 100, height: 22)
+                    Text("\(Permit.allCases.filter { $0.granted == true }.count)/\(Permit.allCases.count)").font(Theme.dot(11)).foregroundStyle(Color(white: 0.6))
                     Spacer()
-                    if !first { key("CLOSE", false) { onDone() } }
+                    if !first { BackWord { onDone() } }
                 }
-                ScrollView(.vertical, showsIndicators: false) {
-                    VStack(alignment: .leading, spacing: 10) {
-                        if first {
-                            Text("B•CAM ขอใช้สิทธิ์ต่อไปนี้ กดปุ่มด้านล่างแล้ว iOS จะถามทีละข้อ ข้อไหนไม่สะดวก กดไม่อนุญาตได้ ส่วนอื่นยังใช้ได้ปกติ")
-                                .font(.system(size: 14)).foregroundStyle(Color(white: 0.75))
-                        }
-                        LazyVGrid(columns: [GridItem](repeating: GridItem(.flexible(), spacing: 10, alignment: .top), count: land ? 2 : 1), spacing: 10) {
-                            ForEach(Permit.allCases) { p in row(p) }
-                        }
-                        .id(tick)
-                        Text("รูป วิดีโอ และตำแหน่งอยู่ในเครื่องคุณเท่านั้น B•CAM ไม่มีส่วนที่ส่งข้อมูลออกอินเทอร์เน็ต รูปจะออกจากเครื่องเมื่อคุณกดแชร์เอง หรือถ้าคุณเปิด iCloud Photos ไว้")
-                            .font(.system(size: 13)).foregroundStyle(Color(white: 0.6))
-                        if !first { Text("แตะแต่ละข้อเพื่อเปิดหรือปิดในการตั้งค่า iOS").font(.system(size: 13)).foregroundStyle(Color(white: 0.6)) }
+                .frame(height: 28)
+                Grid(horizontalSpacing: 8, verticalSpacing: 8) {
+                    ForEach(0..<rows, id: \.self) { r in
+                        GridRow { ForEach(0..<n, id: \.self) { c in tile(r * n + c) } }
                     }
                 }
-                if first { key(asking ? "..." : (open ? "ASK ME NOW" : "START"), true) { go() }.frame(maxWidth: .infinity) }
+                .id(tick)
+                Text(sel.why).font(.system(size: 13, design: .monospaced)).foregroundStyle(Color(white: 0.85))
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, minHeight: land ? 36 : 84, alignment: .topLeading)
+                Text((first ? "iOS asks for each one. Say no to any of them, the rest still works. " : "")
+                     + "Photos, video and places stay on this iPhone. B•CAM sends nothing to the internet. They leave only when you share them, or if iCloud Photos is on.")
+                    .font(.system(size: 11, design: .monospaced)).foregroundStyle(Color(white: 0.58))
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            .padding(.horizontal, land ? 70 : 22).padding(.top, land ? 24 : 70).padding(.bottom, land ? 24 : 44)
+            .padding(.horizontal, land ? 70 : 20).padding(.top, land ? 20 : 70).padding(.bottom, land ? 24 : 44)
         }
-        .background(Color.black)
+        .background(Color(white: 0.03))
         .ignoresSafeArea()
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in tick += 1 }
     }
 
-    private func row(_ p: Permit) -> some View {
-        let ok = p.granted
-        return VStack(alignment: .leading, spacing: 4) {
-            HStack {
-                Text(p.title).font(.system(size: 16, weight: .semibold)).foregroundStyle(.white)
-                Spacer()
-                Text(p.state).font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(ok == nil ? Color(white: 0.6) : (ok == true ? Color(red: 0.24, green: 1, blue: 0.48) : Theme.red))
+    @ViewBuilder private func tile(_ i: Int) -> some View {
+        if let p = Permit(rawValue: i) {
+            let ok = p.granted, now = asking && sel == p
+            let ink: Color = ok == true ? Color(red: 0.24, green: 1, blue: 0.48) : (ok == false ? Theme.red : Theme.lit)
+            face(p.icon, ink, p.title, now && ok == nil ? "ASKING" : p.state, ok == nil ? Color(white: 0.6) : ink, p.short, sel == p, now && ok == nil)
+                .onTapGesture {
+                    guard !asking else { return }
+                    Haptics.tap(); Sounds.shared.safe("tap")
+                    sel = p
+                    if !first, ok == nil { asking = true; Task { @MainActor in await p.ask(grip); asking = false; tick += 1 } }
+                }
+        } else {
+            let word = first ? (open ? "ASK ALL" : "START") : "CHANGE"
+            face(Self.arrow, Theme.accent, word, first ? (open ? "ONE BY ONE" : "ALL ANSWERED") : "IOS SETTINGS", Color(white: 0.6), first ? (open ? "TAP HERE" : "TO THE CAMERA") : "OPENS ›", false, false)
+                .onTapGesture {
+                    Haptics.tap(); Sounds.shared.safe("tap")
+                    if first { go() } else if let u = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(u) }
+                }
+                .accessibilityAddTraits(.isButton)
+        }
+    }
+
+    private func face(_ icon: [String], _ ink: Color, _ title: String, _ state: String, _ stateInk: Color, _ hint: String, _ on: Bool, _ busy: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(alignment: .top) {
+                DotIcon(rows: icon, color: ink, busy: busy).frame(maxWidth: 52, maxHeight: 52)
+                Spacer(minLength: 4)
+                Text(state).font(Theme.dot(9)).foregroundStyle(stateInk).lineLimit(1).minimumScaleFactor(0.6)
             }
-            Text(p.why).font(.system(size: 13)).foregroundStyle(Color(white: 0.65)).fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+            HStack(spacing: 0) {
+                DotText(segments: [DotSegment(text: title)], rows: 9).frame(width: CGFloat(title.count * 6 + 3) * 2.1, height: 19)
+                Spacer(minLength: 0)
+            }
+            Text(hint).font(Theme.dot(8)).foregroundStyle(Color(white: 0.55)).lineLimit(1).minimumScaleFactor(0.6)
         }
-        .padding(12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color(white: 0.07))
-        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Color(white: 0.18)))
-        .clipShape(RoundedRectangle(cornerRadius: 10))
-        .contentShape(Rectangle())
-        .onTapGesture {
-            guard !first, !asking else { return }
-            Haptics.tap()
-            if ok == nil { asking = true; Task { @MainActor in await p.ask(grip); asking = false; tick += 1 } }
-            else if let u = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(u) }
-        }
+        .padding(10)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        .modifier(TileFrame(on: on))
+        .accessibilityElement(children: .combine)
     }
 
     private func go() {
@@ -145,14 +173,36 @@ struct PermissionPage: View {
         guard open else { onDone(); return }
         asking = true
         Task { @MainActor in
-            for p in Permit.allCases { await p.ask(grip); tick += 1 }
+            for p in Permit.allCases where p.granted == nil { sel = p; await p.ask(grip); tick += 1 }
             asking = false
             onDone()
         }
     }
+}
 
-    private func key(_ s: String, _ solid: Bool, _ action: @escaping () -> Void) -> some View {
-        PageKey(text: s, on: solid, action: action)
+/// Picture made of dots. While iOS is asking, its rows light up from top to bottom.
+struct DotIcon: View {
+    let rows: [String]
+    var color: Color
+    var busy = false
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 20, paused: !busy)) { tl in
+            Canvas { ctx, s in
+                let n = rows.count, q = min(s.width, s.height) / CGFloat(max(1, n))
+                let line = busy ? Int(tl.date.timeIntervalSinceReferenceDate * 14) % (n + 6) : n
+                var dim = Path(), on = Path(), wait = Path()
+                for (j, r) in rows.enumerated() { for (i, k) in r.enumerated() {
+                    let d = k == "#" ? q * 0.78 : q * 0.4
+                    let box = CGRect(x: (CGFloat(i) + 0.5) * q - d / 2, y: (CGFloat(j) + 0.5) * q - d / 2, width: d, height: d)
+                    if k != "#" { dim.addEllipse(in: box) } else if j <= line { on.addEllipse(in: box) } else { wait.addEllipse(in: box) }
+                } }
+                ctx.fill(dim, with: .color(Theme.dimDot))
+                ctx.fill(wait, with: .color(Color(white: 0.3)))
+                ctx.fill(on, with: .color(color))
+            }
+        }
+        .aspectRatio(1, contentMode: .fit)
+        .accessibilityHidden(true)
     }
 }
 

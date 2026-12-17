@@ -58,7 +58,7 @@ struct OptionPage: View {
 
     private func header(_ m: String, _ n: Int) -> some View {
         HStack {
-            DotText(segments: [DotSegment(text: (CameraModel.tileTitles[m] ?? m).filter { Font7.has($0) })], rows: 9)
+            DotText(segments: [DotSegment(text: cam.optionTitle(m).filter { Font7.has($0) })], rows: 9)
                 .frame(width: 150, height: 20)
             Spacer()
             Text(m == "QUICK" ? "\(cam.quickItems.count) ON" : "\(min(n, cam.currentOption(m) + 1))/\(n)")

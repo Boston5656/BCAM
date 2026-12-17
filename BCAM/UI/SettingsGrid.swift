@@ -1,33 +1,38 @@
 import SwiftUI
 
-/// Big 3×3 settings pages. One tap opens a tile (its values fill the page); dial moves, ● opens, centre key backs out.
+/// Setting: nine tiles, eight groups and ABOUT. A group opens its own tiles, a tile opens its values.
+/// Dial moves, ● opens, centre key goes one step back.
 struct SettingsGridOverlay: View {
     @ObservedObject var cam: CameraModel
 
     var body: some View {
-        let tiles = CameraModel.settingsPages[max(0, min(CameraModel.settingsPages.count - 1, cam.settingsPage))]
+        let tiles = cam.settingsTiles
+        let home = cam.settingsPage == 0
         ZStack {
             Color(white: 0.03)
             VStack(spacing: 8) {
                 HStack {
-                    DotText(segments: [DotSegment(text: "SETTINGS")], rows: 9).frame(width: 130, height: 20)
+                    DotText(segments: [DotSegment(text: home ? "SETTINGS" : CameraModel.settingsGroups[cam.settingsPage - 1].name)], rows: 9)
+                        .frame(width: home ? 130 : 100, height: 20)
                     Spacer()
-                    HStack(spacing: 6) {
-                        Text("PAGE \(cam.settingsPage + 1)/\(CameraModel.settingsPages.count)")
-                        ForEach(0..<CameraModel.settingsPages.count, id: \.self) { p in
-                            Circle().fill(cam.settingsPage == p ? Theme.accent : Color(white: 0.35)).frame(width: 6, height: 6)
+                    if home {
+                        Text("V" + CameraModel.version).font(Theme.dot(10)).foregroundStyle(Color(white: 0.6)).frame(height: 28)
+                    } else {
+                        HStack(spacing: 5) {
+                            ForEach(1...CameraModel.settingsGroups.count, id: \.self) { p in
+                                Circle().fill(cam.settingsPage == p ? Theme.accent : Color(white: 0.35)).frame(width: 5, height: 5)
+                            }
                         }
+                        BackWord { cam.settingsHome(); Haptics.tap() }
                     }
-                    .font(Theme.dot(10))
-                    .foregroundStyle(Color(white: 0.6))
-                    .contentShape(Rectangle())
-                    .onTapGesture { cam.settingsPage = (cam.settingsPage + 1) % CameraModel.settingsPages.count; cam.settingsEditing = false; Haptics.tick() }
                 }
+                .frame(height: 24)
                 Grid(horizontalSpacing: 8, verticalSpacing: 8) {
                     ForEach(0..<3, id: \.self) { r in
                         GridRow {
                             ForEach(0..<3, id: \.self) { c in
-                                tile(tiles[r * 3 + c], index: r * 3 + c)
+                                let i = r * 3 + c
+                                if tiles.indices.contains(i) { tile(tiles[i], i, home) } else { EmptyTile() }
                             }
                         }
                     }
@@ -35,40 +40,28 @@ struct SettingsGridOverlay: View {
             }
             .padding(12)
         }
-        // swipe left / right = next / previous page
+        // swipe left / right = next / previous group
         .simultaneousGesture(DragGesture(minimumDistance: 30).onEnded { v in
-            guard abs(v.translation.width) > abs(v.translation.height) * 1.5 else { return }
-            let n = CameraModel.settingsPages.count
-            cam.settingsPage = (cam.settingsPage + (v.translation.width < 0 ? 1 : n - 1)) % n
-            cam.settingsEditing = false
+            guard cam.settingsPage > 0, abs(v.translation.width) > abs(v.translation.height) * 1.5 else { return }
+            let n = CameraModel.settingsGroups.count
+            cam.settingsPage = (cam.settingsPage - 1 + (v.translation.width < 0 ? 1 : n - 1)) % n + 1
+            cam.settingsSel = 0
             Haptics.tick()
         })
     }
 
-    private func tile(_ t: String, index: Int) -> some View {
-        let sel = index == cam.settingsSel
-        let editing = sel && cam.settingsEditing
-        return VStack(alignment: .leading, spacing: 2) {
-            Text(CameraModel.tileTitles[t] ?? t)
-                .font(Theme.dot(9))
-                .tracking(1.2)
-                .foregroundStyle(Color(white: 0.55))
-            Spacer(minLength: 0)
-            GlitchText(key: "tile." + t, text: cam.tileValue(t), accent: sel)
-                .frame(height: 22)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            Spacer(minLength: 0)
-            Text(editing ? "DIAL  ADJUST   ·   CENTER  DONE" : (CameraModel.tileHints[t] ?? ""))
-                .font(Theme.dot(8))
-                .foregroundStyle(editing ? Theme.accent : Color(white: 0.42))
-                .lineLimit(1).minimumScaleFactor(0.6)
+    @ViewBuilder private func tile(_ t: String, _ i: Int, _ home: Bool) -> some View {
+        let sel = i == cam.settingsSel
+        if home {
+            SetTile(key: "home\(i)", title: t == "ABOUT" ? "B•CAM" : "\(i + 1)", value: t, hint: CameraModel.settingsGroups[i].hint, on: sel)
+                .onTapGesture { cam.tapTile(i) }
+        } else if t == "RESET" {
+            SetTile(key: t, title: CameraModel.tileTitles[t] ?? t, value: cam.tileValue(t), hint: CameraModel.tileHints[t] ?? "", on: sel)
+                .onTapGesture { cam.settingsSel = i; cam.askReset() }
+                .simultaneousGesture(LongPressGesture(minimumDuration: 0.8).onEnded { _ in cam.settingsSel = i; cam.resetAll(); Haptics.stop() })
+        } else {
+            SetTile(key: t, title: CameraModel.tileTitles[t] ?? t, value: cam.tileValue(t), hint: CameraModel.tileHints[t] ?? "", on: sel)
+                .onTapGesture { cam.tapTile(i) }
         }
-        .padding(.horizontal, 10).padding(.vertical, 8)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-        .background(sel ? Color(red: 0.1, green: 0.04, blue: 0.04) : Color(white: 0.07))
-        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(sel ? Theme.accent : Color(white: 0.17), lineWidth: sel ? 2 : 1))
-        .clipShape(RoundedRectangle(cornerRadius: 6))
-        .contentShape(Rectangle())
-        .onTapGesture { cam.tapTile(index) }
     }
 }

@@ -47,7 +47,7 @@ final class CameraSound {
         n["fav"] = c.favLooks.count; n["items"] = c.quickItems.count; n["lock"] = c.afLocked ? 1 : 0
         n["focal"] = Int((log2(Double(max(1, c.focalNow))) * 10).rounded())
         n["full"] = c.galleryFull ? 1 : 0; n["zoom"] = Int(c.galleryZoom.rounded()); n["photo"] = c.gallerySel
-        n["tile"] = c.settingsSel; n["page"] = c.settingsPage; n["pick"] = c.optionSel; n["row"] = c.quickSel; n["mode"] = c.mode; n["tab"] = c.phoneTab; n["layer"] = c.gripSetupLayer
+        n["tile"] = c.settingsSel; n["knob"] = c.gripSel; n["page"] = c.settingsPage; n["pick"] = c.optionSel; n["row"] = c.quickSel; n["mode"] = c.mode; n["tab"] = c.phoneTab; n["layer"] = c.gripSetupLayer
         s.now = n
         return s
     }
@@ -112,6 +112,6 @@ final class CameraSound {
         if d.contains("page") { a.safe("page\(v("page") % 6)"); return }
         if d.contains("layer") { a.safe("tab\(v("layer") % 4)"); return }
         if d.contains("tab") { a.safe("point\(v("tab") % 5)"); return }
-        for k in ["pick", "row", "mode", "tile"] where d.contains(k) { a.safeStep("step", Double(v(k) % 12) / 11.5); return }
+        for k in ["pick", "row", "mode", "tile", "knob"] where d.contains(k) { a.safeStep("step", Double(v(k) % 12) / 11.5); return }
     }
 }

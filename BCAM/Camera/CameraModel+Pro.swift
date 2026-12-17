@@ -10,7 +10,7 @@ extension CameraModel {
     static let vresNames = ["4K", "1080P"]
     static let fpsValues = [24, 30, 60]
     static let onOff = ["OFF", "ON"]
-    static let actionTiles: Set<String> = ["GRIP", "LUT+", "3DIMPORT", "GALLERY", "RESET", "ABOUT", "NAME"]
+    static let actionTiles: Set<String> = ["GRIP", "LEARN", "LUT+", "3DIMPORT", "GALLERY", "RESET", "ABOUT", "NAME"]
     static let pillNames = ["DASH", "TEXT", "CLOCK", "SHOTS"]
 
     // MARK: - option sub-menu (small ••• list and big grid both open this)
@@ -25,6 +25,11 @@ extension CameraModel {
 
     func closeOptions() { optionMode = nil }
 
+    func optionTitle(_ m: String) -> String {
+        if m == "KNOB" { return ["", "FN + ", "HALF + "][max(0, min(2, gripSetupLayer))] + knobName(gripKnob) }
+        return m == "MYGRIP" ? "MY GRIP" : (Self.tileTitles[m] ?? m)
+    }
+
     func commitOption() {
         guard let m = optionMode else { return }
         pick(m, optionSel)
@@ -36,6 +41,8 @@ extension CameraModel {
     func optionList(_ m: String) -> [String] {
         switch m {
         case "MODE": return Self.modeNames
+        case "KNOB": return knobOptions
+        case "MYGRIP": return deviceOptions.map { $0.name }
         case "MIST": return Mist.names
         case "3DVIEWS": return Wiggle.viewNames
         case "3DDEPTH": return StereoPair.depthNames
@@ -77,6 +84,10 @@ extension CameraModel {
     func currentOption(_ m: String) -> Int {
         switch m {
         case "MODE": return captureMode
+        case "KNOB":
+            guard grip.knobs.indices.contains(gripKnob) else { return 0 }
+            return grip.knobs[gripKnob].map[max(0, min(2, gripSetupLayer))]
+        case "MYGRIP": return deviceOptions.firstIndex { $0.id == gripID } ?? 0
         case "MIST": return mistIdx
         case "3DVIEWS": return stereoViews
         case "3DDEPTH": return stereoDepth
@@ -122,6 +133,8 @@ extension CameraModel {
         let wasManual = manualActive
         switch m {
         case "MODE": if captureMode != i { setCaptureMode(i); animateModeKey() }
+        case "KNOB": pickKnobOption(i)
+        case "MYGRIP": pickDeviceOption(i)
         case "MIST": mistIdx = i; updatePreviewLook()
         case "3DVIEWS": stereoViews = i
         case "3DDEPTH": stereoDepth = i
@@ -542,13 +555,13 @@ extension CameraModel {
     /// Top display: what the strip is changing (for a moment), otherwise the usual readout.
     var topDisplay: String {
         if Date() < stripUntil { return stripTarget == "ZOOM" ? focalText : label(stripTarget) }
-        if galleryOpen || settingsOpen || menuOpen { return topText }
+        if galleryOpen || settingsOpen || gripSetupOpen || menuOpen { return topText }
         return program + " " + topText          // P / S / M first (swipe the display to change)
     }
 
     /// ● key: PHOTO → VIDEO → 3D → 3DCAM (in sub-menus / gallery / settings it still selects).
     func modeKey() {
-        if optionMode != nil || galleryOpen || settingsOpen { nextMode(); return }
+        if optionMode != nil || galleryOpen || settingsOpen || gripSetupOpen { nextMode(); return }
         if menuOpen { activateQuick(quickSel); return }
         guard !isRecording else { Haptics.tick(); return }
         setCaptureMode((captureMode + 1) % 4)
