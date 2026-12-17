@@ -80,15 +80,16 @@ private struct EditStage: View {
         let u = m.undoStack.isEmpty, r = m.redoStack.isEmpty
         // x (or y) of each key
         let at: [CGPoint] = land
-            ? [0, 1, 2, 3, 4].map { CGPoint(x: 17, y: 8 + CGFloat($0) * (H - 112) / 4.2) }
-            : [8, 62, 108, W * 0.45, W * 0.45 + 52].map { CGPoint(x: $0, y: 42) }
+            ? [0, 1, 2, 3, 4, 5].map { CGPoint(x: 17, y: 6 + CGFloat($0) * (H - 108) / 5.05) }
+            : [0, 1, 2, 3, 4, 5].map { CGPoint(x: 6 + CGFloat($0) * min(47, (W - 137) / 5), y: 42) }
         return ZStack(alignment: .topLeading) {
             EditKey(icon: EIcon.x, dim: false, skin: ESkin(m.ground), label: "Close") { m.close() }.offset(x: at[0].x, y: at[0].y)
             EditKey(icon: EIcon.undo, dim: u, skin: ESkin(m.ground), label: "Undo") { m.undo() }.offset(x: at[1].x, y: at[1].y)
             EditKey(icon: EIcon.redo, dim: r, skin: ESkin(m.ground), label: "Redo") { m.redo() }.offset(x: at[2].x, y: at[2].y)
-            GroundKey(m: m).offset(x: at[3].x, y: at[3].y)
+            EditKey(icon: EIcon.photo, dim: false, skin: ESkin(m.ground), label: "Another photo") { m.choose() }.offset(x: at[3].x, y: at[3].y)
+            GroundKey(m: m).offset(x: at[4].x, y: at[4].y)
             CompareKey(m: m, land: land)
-                .offset(x: at[4].x, y: at[4].y)
+                .offset(x: at[5].x, y: at[5].y)
             SaveKey(skin: ESkin(m.ground)) { if m.ready { m.page = .save; m.hidden = false; m.runGlitch("ask"); m.refresh() } }
                 .offset(x: land ? 5 : W - 83, y: land ? H - 52 : 42)
         }
@@ -138,7 +139,7 @@ private struct CompareKey: View {
             px.draw(ctx, at: CGPoint(x: (s.width - 13.5) / 2, y: (s.height - 13.5) / 2))
         }
         .frame(width: 44, height: 44)
-        .contentShape(Rectangle().inset(by: -6))
+        .contentShape(Rectangle().inset(by: -2))
         .gesture(DragGesture(minimumDistance: 0)
             .updating($touching) { _, s, _ in s = true }
             .onChanged { v in

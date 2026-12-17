@@ -78,6 +78,7 @@ struct MetalKey<Label: View>: View {
     var action: () -> Void
     @ViewBuilder var label: () -> Label
     @State private var pressed = false
+    @GestureState private var touching = false
 
     var body: some View {
         GeometryReader { g in
@@ -106,9 +107,11 @@ struct MetalKey<Label: View>: View {
         .contentShape(Capsule())
         .gesture(
             DragGesture(minimumDistance: 0)
+                .updating($touching) { _, s, _ in s = true }
                 .onChanged { _ in if !pressed { pressed = true; Haptics.tap(); Sounds.shared.safe("press"); onDown?() } }
                 .onEnded { _ in pressed = false; action() }
         )
+        .onChange(of: touching) { _, on in if !on { pressed = false } }
     }
 }
 

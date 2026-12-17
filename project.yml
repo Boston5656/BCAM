@@ -29,8 +29,8 @@ targets:
       path: BCAM/Info.plist
       properties:
         CFBundleDisplayName: "B•CAM"
-        CFBundleShortVersionString: "1.6.1"
-        CFBundleVersion: "55"
+        CFBundleShortVersionString: "1.7.0"
+        CFBundleVersion: "56"
         UILaunchScreen:
           UIColorName: LaunchBlack
         UISupportedInterfaceOrientations: [UIInterfaceOrientationLandscapeRight, UIInterfaceOrientationPortrait]
@@ -40,11 +40,12 @@ targets:
           UIApplicationSupportsMultipleScenes: false
         UIStatusBarHidden: true
         UIViewControllerBasedStatusBarAppearance: false
-        NSCameraUsageDescription: "B•CAM ใช้กล้องเพื่อถ่ายภาพ"
+        NSCameraUsageDescription: "ใช้ถ่ายภาพและวิดีโอ กล้องเปิดเฉพาะหน้าถ่ายภาพ"
         NSMotionUsageDescription: "B•CAM ใช้การเอียงเครื่องเพื่อดูภาพ 3D"
-        NSMicrophoneUsageDescription: "B•CAM ใช้ไมค์ตอนถ่ายวิดีโอ"
-        NSPhotoLibraryAddUsageDescription: "B•CAM บันทึกรูปลงคลังภาพ"
-        NSPhotoLibraryUsageDescription: "B•CAM แสดงรูปที่ถ่ายจากแอพใน Gallery และแชร์/ลบได้"
+        NSMicrophoneUsageDescription: "ใช้อัดเสียงตอนถ่ายวิดีโอเท่านั้น"
+        NSPhotoLibraryAddUsageDescription: "ใช้บันทึกรูปและวิดีโอที่ถ่าย"
+        NSPhotoLibraryUsageDescription: "ใช้บันทึก แสดง แต่ง และลบรูปที่คุณเลือก ถ้าอนุญาตทั้งหมด แอพจะมองเห็นทุกรูปในเครื่อง หรือจะให้เฉพาะบางรูปก็ได้"
+        NSLocationWhenInUseUsageDescription: "ใช้ใส่พิกัดลงในรูปที่ถ่าย เพื่อให้หาเจอในแผนที่ ทำงานเฉพาะตอนเปิดหน้าถ่ายภาพ คนที่ได้ไฟล์รูปอาจเห็นพิกัดนี้"
         LSSupportsOpeningDocumentsInPlace: true
         UIFileSharingEnabled: true
         UIAppFonts: [Doto.ttf]
@@ -59,7 +60,7 @@ targets:
             CFBundleTypeRole: Viewer
             LSHandlerRank: Alternate
             LSItemContentTypes: [com.boston.bcam.cube]
-        NSBluetoothAlwaysUsageDescription: "B•CAM เชื่อมต่อกริป Retro Bar เพื่อใช้ปุ่มและวงล้อ"
+        NSBluetoothAlwaysUsageDescription: "ใช้เชื่อมต่อกริป Retro Bar ถ้าไม่มีกริป ไม่ต้องอนุญาตก็ได้"
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.boston.bcam

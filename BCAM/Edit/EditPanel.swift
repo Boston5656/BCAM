@@ -46,10 +46,10 @@ struct EPanel {
             histogram()
             body.text("SAVE", 0, 3, EPix.on); body.text("ORIGINAL IS KEPT EITHER WAY", 0, 14, EPix.mid); y = 28
             flow([("SAVE COPY", true, { [m] in m.save(replace: false) }), ("REPLACE", false, { [m] in m.save(replace: true) }),
-                  ("+ PRESET", false, { [m] in m.addPreset() }), ("CANCEL", false, { [m] in m.page = .tools; Sounds.shared.safe("unfold") })])
+                  ("EXPORT", false, { [m] in m.export() }), ("+ PRESET", false, { [m] in m.addPreset() }), ("CANCEL", false, { [m] in m.page = .tools; Sounds.shared.safe("unfold") })])
         case .leave:
             body.text("LEAVE WITHOUT SAVING?", 0, 3, EPix.on); y = 16
-            flow([("KEEP EDITING", true, { [m] in m.page = .tools; Sounds.shared.safe("unfold") }), ("SAVE", false, { [m] in m.page = .save; Sounds.shared.safe("ask") }), ("DISCARD", false, { [m] in m.discard() })])
+            flow([("KEEP EDITING", true, { [m] in m.stay() }), ("SAVE", false, { [m] in m.page = .save; Sounds.shared.safe("ask") }), ("DISCARD", false, { [m] in m.discard() })])
         case .tools:
             if m.group != .curve { histogram() }
             header()

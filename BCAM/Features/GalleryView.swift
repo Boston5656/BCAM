@@ -5,7 +5,7 @@ struct BottomStrip: View {
     @ObservedObject var cam: CameraModel
     var short = false
     var body: some View {
-        if cam.galleryOpen && cam.galleryFull { GalleryBar(cam: cam) }
+        if cam.galleryOpen && (cam.galleryFull || cam.selecting) { GalleryBar(cam: cam) }
         else { LEDBar(hist: cam.hist, name: cam.ledName, info: cam.galleryInfo, note: cam.toast, short: short) }
     }
 }
@@ -55,11 +55,22 @@ struct GalleryBar: View {
         }
     }
 
+    private func pressMany(_ z: Zone) {
+        Haptics.tap()
+        switch z {
+        case .back: cam.selecting = false; Sounds.shared.safe("fold")
+        case .edit: cam.choosePreset()
+        case .share: cam.openExport(cam.pickedShots)
+        case .bin: cam.deletePicked()
+        }
+    }
+
     private func press(_ z: Zone) {
+        if cam.selecting { pressMany(z); return }
         switch z {
         case .back: cam.galleryZoom = 1; cam.galleryFull = false; Haptics.tap()
         case .edit: if let r = shot { if cam.canEdit(r) { cam.openEdit(r) } else { Sounds.shared.safe("no"); cam.say("PHOTOS ONLY") } }
-        case .share: if let r = shot { Haptics.tap(); Sounds.shared.safe("ask"); cam.shareShot(r) }
+        case .share: if let r = shot { Haptics.tap(); cam.shareShot(r) }
         case .bin: if let r = shot { Haptics.tap(); Sounds.shared.safe("warn"); cam.deleteShot(r) }        // iOS asks before anything is deleted
         }
     }
@@ -78,10 +89,13 @@ struct GalleryBar: View {
         }
         func ink(_ z: Zone) -> Color { held == z ? Theme.accent : Theme.lit }
         func mid(_ z: Zone) -> Int { (z.rawValue * 2 + 1) * cols / 8 }
-        let can = shot.map { cam.canEdit($0) } ?? false
-        px.text7("BACK", mid(.back) - 11, 4, ink(.back))
-        px.text7("EDIT", mid(.edit) - 11, 4, can ? ink(.edit) : Color(white: 0.26))
-        px.text7("SHARE", mid(.share) - 14, 4, ink(.share))
+        let many = cam.selecting, any = !cam.picked.isEmpty, tight = cols < 160
+        let can = many ? any : (shot.map { cam.canEdit($0) } ?? false)
+        let names = many ? (tight ? ["BACK", "LOOK", "SEND"] : ["CANCEL", "PRESET", "EXPORT"]) : ["BACK", "EDIT", "SHARE"]
+        for (z, n) in zip([Zone.back, .edit, .share], names) {
+            let dim = (z == .edit && !can) || (many && z == .share && !any)
+            px.text7(n, mid(z) - DotPix.w7(n) / 2, 4, dim ? Color(white: 0.26) : ink(z))
+        }
         px.bitmap(Self.bin, mid(.bin) - 4, 3, held == .bin ? Theme.lit : Theme.red)
         for k in 1...3 { for y in 2..<(rows - 2) { px.set(k * cols / 4, y, Color(white: 0.30)) } }
         px.draw(ctx, size, shape: .rect, pad: 0)
@@ -125,12 +139,21 @@ struct GalleryOverlay: View {
 
     private func grid(_ items: [ShotRecord], _ sel: Int) -> some View {
         VStack(spacing: 8) {
-            HStack {
-                DotText(segments: [DotSegment(text: "GALLERY")], rows: 9).frame(width: 120, height: 20)
-                Spacer()
-                DotText(segments: [DotSegment(text: items.isEmpty ? "0/0" : "\(sel + 1)/\(items.count)")], rows: 9)
-                    .frame(width: 110, height: 18)
+            HStack(spacing: 10) {
+                DotText(segments: [DotSegment(text: cam.selecting ? "\(cam.picked.count) PICKED" : (items.isEmpty ? "GALLERY" : "\(sel + 1)/\(items.count)"))], rows: 9)
+                    .frame(maxWidth: 130).frame(height: 20)
+                Spacer(minLength: 0)
+                if cam.selecting {
+                    small(cam.picked.count == items.count ? "NONE" : "ALL") {
+                        cam.picked = cam.picked.count == items.count ? [] : Set(items.map { $0.id })
+                    }
+                    small("DONE") { cam.selecting = false }
+                } else {
+                    small("+ PHOTOS") { cam.pickPhotos(forEdit: false) }
+                    if !items.isEmpty { small("SELECT") { cam.selecting = true } }
+                }
             }
+            .frame(height: 28)
             if items.isEmpty {
                 Spacer()
                 Text("NO PHOTOS YET").font(.system(size: 13, weight: .semibold)).foregroundStyle(Color(white: 0.6))
@@ -140,6 +163,14 @@ struct GalleryOverlay: View {
             }
         }
         .padding(12)
+    }
+
+    private func small(_ s: String, _ go: @escaping () -> Void) -> some View {
+        Text(s).font(Theme.dot(11)).foregroundStyle(Theme.lit).lineLimit(1).fixedSize()
+            .padding(.horizontal, 10).frame(height: 26)
+            .overlay(Capsule().strokeBorder(Theme.lit.opacity(0.4), lineWidth: 1))
+            .contentShape(Rectangle().inset(by: -8))
+            .onTapGesture { Haptics.tap(); Sounds.shared.safe("tap"); go() }
     }
 
     private func pager(_ items: [ShotRecord], _ sel: Int, _ size: CGSize) -> some View {
@@ -191,9 +222,11 @@ struct GalleryOverlay: View {
     }
 
     private func cell(_ r: ShotRecord, idx: Int, sel: Int) -> some View {
-        AssetThumb(id: r.id, size: 360)
+        let on = cam.selecting && cam.picked.contains(r.id)
+        return AssetThumb(id: r.id, size: 360)
+            .opacity(cam.selecting && !on ? 0.5 : 1)
             .overlay(alignment: .bottomLeading) {
-                Text(String(format: "%04d", r.number))
+                Text(r.lib == true ? "PHOTOS" : String(format: "%04d", r.number))
                     .font(Theme.dot(10))
                     .foregroundStyle(.white)
                     .padding(.horizontal, 4).padding(.vertical, 1)
@@ -206,10 +239,21 @@ struct GalleryOverlay: View {
                         .padding(.horizontal, 4).padding(.vertical, 1).background(Color.black.opacity(0.7)).padding(4)
                 }
             }
+            .overlay(alignment: .topLeading) {
+                if cam.selecting {
+                    ZStack {
+                        Circle().fill(on ? Theme.lit : Color.black.opacity(0.55))
+                        Circle().strokeBorder(Theme.lit, lineWidth: 1.5)
+                        if on { Image(systemName: "checkmark").font(.system(size: 10, weight: .black)).foregroundStyle(.black) }
+                    }
+                    .frame(width: 20, height: 20).padding(5)
+                }
+            }
             .clipShape(RoundedRectangle(cornerRadius: 6))
-            .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(idx == sel ? Theme.accent : Color(white: 0.18), lineWidth: idx == sel ? 2 : 1))
+            .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(on ? Theme.lit : (idx == sel ? Theme.accent : Color(white: 0.18)), lineWidth: on || idx == sel ? 2 : 1))
             .contentShape(Rectangle())
             .onTapGesture {
+                if cam.selecting { cam.toggle(r); return }
                 cam.gallerySel = idx; cam.galleryFull = true          // one tap opens the photo
                 Haptics.tick()
             }

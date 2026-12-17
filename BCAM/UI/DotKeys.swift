@@ -227,7 +227,9 @@ struct Dial: View {
     var onCenterDown: () -> Void = {}
     var onCenter: () -> Void
     @State private var acc: Double = 0
-    @State private var lastA: Double?
+    private enum Way { case round, up, side }
+    @State private var way: Way?
+    @State private var lastP: CGPoint?
     @State private var lastStep = Date.distantPast
     @State private var water = WaterState()
 
@@ -254,30 +256,44 @@ struct Dial: View {
             }
             .frame(width: s, height: s)
             .position(x: g.size.width / 2, y: g.size.height / 2)
-            .contentShape(Circle())
-            .highPriorityGesture(                       // ring drags win over the centre key; a plain tap still reaches it
-                DragGesture(minimumDistance: 2)
-                    .onChanged { v in
-                        let c = CGPoint(x: g.size.width / 2, y: g.size.height / 2)
-                        let r = hypot(v.location.x - c.x, v.location.y - c.y)
-                        guard r > s * 0.16 else { lastA = nil; return }
-                        let a = atan2(v.location.y - c.y, v.location.x - c.x) * 180 / .pi
-                        if let l = lastA {
-                            var d = a - l
-                            if d > 180 { d -= 360 }
-                            if d < -180 { d += 360 }
-                            acc += d
-                            while acc >= 13 { acc -= 13; turn(1) }
-                            while acc <= -13 { acc += 13; turn(-1) }
-                        }
-                        lastA = a
-                    }
-                    .onEnded { _ in lastA = nil; acc = 0 }
+            .contentShape(Circle().inset(by: -10))              // a finger half beside it counts
+            .highPriorityGesture(                       // drags win over the centre key; a plain tap still reaches it
+                DragGesture(minimumDistance: 4)
+                    .onChanged { v in follow(v, CGPoint(x: g.size.width / 2, y: g.size.height / 2), s) }
+                    .onEnded { _ in way = nil; lastP = nil; acc = 0 }
             )
         }
         .onChange(of: fraction) { _, _ in lastStep = Date() }   // grip knobs fill the water too
         .onAppear { Meter.shared.startMotion() }
         .onDisappear { Meter.shared.stopMotion() }
+    }
+
+    /// Round the ring like a real dial, or straight across it (also from the centre): up or right = more.
+    private func follow(_ v: DragGesture.Value, _ c: CGPoint, _ s: CGFloat) {
+        let p = v.location
+        guard let w = way, let l = lastP else {
+            let a = v.startLocation, r = hypot(a.x - c.x, a.y - c.y)
+            let dx = p.x - a.x, dy = p.y - a.y, far = max(0.1, hypot(dx, dy))
+            let along = r > 1 ? (-(a.y - c.y) * dx + (a.x - c.x) * dy) / (r * far) : 0          // +1 = clockwise round the ring, 0 = straight in or out
+            if r > s * 0.19, abs(along) > 0.5 { way = .round; turn(along > 0 ? 1 : -1) }             // the first step comes at once
+            else if abs(dy) >= abs(dx) { way = .up; turn(dy < 0 ? 1 : -1) }
+            else { way = .side; turn(dx > 0 ? 1 : -1) }
+            acc = 0; lastP = p
+            return
+        }
+        lastP = p
+        switch w {
+        case .up: acc += Double((l.y - p.y) / 10)
+        case .side: acc += Double((p.x - l.x) / 10)
+        case .round:
+            guard hypot(p.x - c.x, p.y - c.y) > s * 0.1 else { return }
+            var d = (atan2(p.y - c.y, p.x - c.x) - atan2(l.y - c.y, l.x - c.x)) * 180 / .pi
+            if d > 180 { d -= 360 }
+            if d < -180 { d += 360 }
+            acc += d / 12
+        }
+        while acc >= 1 { acc -= 1; turn(1) }
+        while acc <= -1 { acc += 1; turn(-1) }
     }
 
     private func turn(_ d: Int) {

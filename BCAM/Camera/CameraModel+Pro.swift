@@ -69,7 +69,7 @@ extension CameraModel {
         case "WMARK": return WatermarkStyle.allCases.map { $0.label }
         case "VRES": return Self.vresNames
         case "FPS": return Self.fpsValues.map { "\($0) FPS" }
-        case "KEEP", "FLIP", "SOUND", "FAVONLY": return Self.onOff
+        case "KEEP", "FLIP", "SOUND", "FAVONLY", "GPS": return Self.onOff
         default: return []
         }
     }
@@ -109,6 +109,7 @@ extension CameraModel {
         case "KEEP": return keepOriginal ? 1 : 0
         case "FLIP": return flipFront ? 1 : 0
         case "SOUND": return Sounds.shared.enabled ? 1 : 0
+        case "GPS": return Locator.shared.on && Locator.shared.allowed ? 1 : 0
         case "FAVONLY": return favOnly ? 1 : 0
         default: return 0
         }
@@ -161,6 +162,9 @@ extension CameraModel {
         case "KEEP": keepOriginal = i == 1
         case "FLIP": if flipFront != (i == 1) { stepMode("FLIP", 1) }
         case "SOUND": Sounds.shared.enabled = i == 1
+        case "GPS":
+            Locator.shared.on = i == 1
+            if i == 1, !Locator.shared.allowed { if Locator.shared.status == .notDetermined { Locator.shared.ask() } else { permsOpen = true } }
         case "FAVONLY": favOnly = i == 1
         default: break
         }
@@ -362,6 +366,7 @@ extension CameraModel {
             let w = Int(img.extent.width), h = Int(img.extent.height)
             let url = FileManager.default.temporaryDirectory.appendingPathComponent("BCAM_\(Int(Date().timeIntervalSince1970)).mov")
             guard let wr = try? AVAssetWriter(outputURL: url, fileType: .mov) else { writerState = 0; return }
+            if let l = Locator.shared.current { wr.metadata = [Locator.movie(l)] }
             let vi = AVAssetWriterInput(mediaType: .video, outputSettings: [
                 AVVideoCodecKey: AVVideoCodecType.hevc, AVVideoWidthKey: w, AVVideoHeightKey: h])
             vi.expectsMediaDataInRealTime = true
@@ -408,6 +413,7 @@ extension CameraModel {
         let number = shots + 1
         let lookName = looks.indices.contains(lookIdx) ? looks[lookIdx].name : "STD"
         let meta = "VIDEO • " + Self.vresNames[max(0, min(1, vresIdx))] + " \(Self.fpsValues[max(0, min(2, fpsIdx))])P"
+        let place = Locator.shared.current
         wr.finishWriting {
             self.videoQ.async {
                 self.assetWriter = nil; self.videoInput = nil; self.audioWriterInput = nil; self.pixelAdaptor = nil
@@ -418,6 +424,7 @@ extension CameraModel {
             PHPhotoLibrary.shared().performChanges({
                 let req = PHAssetCreationRequest.forAsset()
                 req.addResource(with: .video, fileURL: url, options: nil)
+                req.location = place
                 newID = req.placeholderForCreatedAsset?.localIdentifier
             }, completionHandler: { ok, _ in
                 try? FileManager.default.removeItem(at: url)

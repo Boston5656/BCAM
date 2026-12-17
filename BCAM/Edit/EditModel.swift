@@ -69,7 +69,11 @@ final class EditModel: ObservableObject {
     @Published var intro = true
     @Published var presets: [EditRecipe] = []
     @Published var presetSel: Int?
-    private static var clipboard: EditRecipe?
+    static var clipboard: EditRecipe?
+    private var wantsPick = false                       // another photo was asked for while this one has unsaved changes
+    static var storedPresets: [EditRecipe] {
+        UserDefaults.standard.data(forKey: "bcam.presets").flatMap { try? JSONDecoder().decode([EditRecipe].self, from: $0) } ?? []
+    }
 
     private var full: CIImage?                          // untouched original, full size
     private var small: CIImage?                         // the same at screen size
@@ -192,11 +196,7 @@ final class EditModel: ObservableObject {
 
     private static func markScale(_ r: EditRecipe) -> CGFloat { 0.55 + CGFloat(r["MKS", 50]) / 100 * 0.9 }
 
-    private func markInfo(look: String?) -> WatermarkInfo {
-        let df = DateFormatter(); df.locale = Locale(identifier: "en_US_POSIX"); df.dateFormat = "yyyy.MM.dd HH:mm"
-        let name = look.flatMap { id in looks.first { $0.id == id }?.name } ?? shot.look
-        return WatermarkInfo(line1: shot.meta, look: name, date: df.string(from: shot.date))
-    }
+    private func markInfo(look: String?) -> WatermarkInfo { Self.info(shot, recipe, looks, shot.lib == true ? full?.properties ?? [:] : [:]) }
 
     private static func histogram(_ img: CIImage, _ ctx: CIContext) -> [Float] {
         let n = 96, e = img.extent
@@ -399,29 +399,67 @@ final class EditModel: ObservableObject {
     func close() {
         if dirty { if case .leave = page { return }; page = .leave; hidden = false; runGlitch("warn"); refresh() } else { discard() }
     }
-    func discard() { Sounds.shared.safe("close"); cam?.closeEdit() }
+    /// Another photo from the library.
+    func choose() {
+        if dirty { wantsPick = true; page = .leave; hidden = false; runGlitch("warn"); refresh() } else { cam?.pickPhotos(forEdit: true) }
+    }
+    func stay() { wantsPick = false; page = .tools; Sounds.shared.safe("unfold") }
+
+    /// EXPORT: the picture as it is now, without saving it to Photos first.
+    func export() {
+        guard let cam, let src = full else { return }
+        let r = recipe, list = looks, s = shot, ctx = cam.ciContext
+        let there = (src.properties[kCGImagePropertyGPSDictionary as String] as? [String: Any]) != nil
+        let name = s.lib == true ? "BCAM_EDIT" : String(format: "BCAM_%04d_EDIT", s.number)
+        cam.export = ExportJob([ExportItem(name: name, hasPlace: there, make: { Self.finished(src, r, s, list, ctx) })])
+        Sounds.shared.safe("ask")
+    }
+
+    /// The whole edit at full size, upright, with the photo's own details.
+    static func finished(_ src: CIImage, _ r: EditRecipe, _ shot: ShotRecord, _ list: [Look], _ ctx: CIContext) -> (CIImage, [String: Any]) {
+        var props = src.properties
+        props[kCGImagePropertyOrientation as String] = 1
+        if var tiff = props[kCGImagePropertyTIFFDictionary as String] as? [String: Any] {
+            tiff[kCGImagePropertyTIFFOrientation as String] = 1
+            props[kCGImagePropertyTIFFDictionary as String] = tiff
+        }
+        var img = EditEngine.style(EditEngine.geometry(src, r, crop: true), r, looks: list, fine: true)
+        if r.mark > 0, let cg = ctx.createCGImage(img, from: img.extent.integral, format: .RGBA8, colorSpace: EditEngine.space),
+           let m = Watermark.render(cg, style: WatermarkStyle(rawValue: r.mark) ?? .off, info: info(shot, r, list, src.properties), scale: markScale(r)) { img = CIImage(cgImage: m) }
+        return (img.settingProperties(props), props)
+    }
+
+    private static func info(_ shot: ShotRecord, _ r: EditRecipe, _ list: [Look], _ props: [String: Any]) -> WatermarkInfo {
+        let df = DateFormatter(); df.locale = Locale(identifier: "en_US_POSIX"); df.dateFormat = "yyyy.MM.dd HH:mm"
+        let name = r.look.flatMap { id in list.first { $0.id == id }?.name } ?? shot.look
+        var line = shot.meta
+        if shot.lib == true {                                            // not our photo: read what its camera wrote
+            let ex = props[kCGImagePropertyExifDictionary as String] as? [String: Any] ?? [:]
+            var l: [String] = []
+            if let t = ex[kCGImagePropertyExifExposureTime as String] as? Double, t > 0 { l.append(CameraModel.shutterLabel(t)) }
+            if let i = (ex[kCGImagePropertyExifISOSpeedRatings as String] as? [Int])?.first { l.append("ISO\(i)") }
+            if let f = ex[kCGImagePropertyExifFNumber as String] as? Double { l.append("F" + String(format: "%.1f", f)) }
+            line = l.joined(separator: " • ")
+        }
+        return WatermarkInfo(line1: line, look: name, date: df.string(from: shot.date))
+    }
+
+    func discard() {
+        if wantsPick { wantsPick = false; page = .tools; cam?.pickPhotos(forEdit: true); return }
+        Sounds.shared.safe("close"); cam?.closeEdit() }
     func stop() { closed = true }
 
     /// `replace`: the photo itself is changed, the untouched original stays inside it (Photos › Revert, or open EDIT again).
     func save(replace: Bool) {
         guard let cam, let src = full, let input else { return }
         page = .note("SAVING")
-        let r = recipe, list = looks, info = markInfo(look: r.look), id = shot.id
+        let r = recipe, list = looks, shot = self.shot, id = shot.id
         let name = r.look.flatMap { i in list.first { $0.id == i }?.name } ?? shot.look
         let number = cam.shots + 1, meta = shot.meta, heif = cam.fileIdx == 0
         // big pictures need the memory: full quality context that keeps nothing
         cam.processQ.async {
             let ctx = cam.ciContext
-            var props = src.properties
-            props[kCGImagePropertyOrientation as String] = 1
-            if var tiff = props[kCGImagePropertyTIFFDictionary as String] as? [String: Any] {
-                tiff[kCGImagePropertyTIFFOrientation as String] = 1
-                props[kCGImagePropertyTIFFDictionary as String] = tiff
-            }
-            var img = EditEngine.style(EditEngine.geometry(src, r, crop: true), r, looks: list, fine: true)
-            if r.mark > 0, let cg = ctx.createCGImage(img, from: img.extent.integral, format: .RGBA8, colorSpace: EditEngine.space),
-               let m = Watermark.render(cg, style: WatermarkStyle(rawValue: r.mark) ?? .off, info: info, scale: Self.markScale(r)) { img = CIImage(cgImage: m) }
-            img = img.settingProperties(props)
+            let (img, _) = Self.finished(src, r, shot, list, ctx)
             let quality = [CIImageRepresentationOption(rawValue: kCGImageDestinationLossyCompressionQuality as String): 0.95]
 
             func done(_ ok: Bool, _ newID: String?) {
@@ -447,10 +485,12 @@ final class EditModel: ObservableObject {
             let data = heif ? ctx.heifRepresentation(of: img, format: .RGBA8, colorSpace: EditEngine.space, options: quality)
                             : ctx.jpegRepresentation(of: img, colorSpace: EditEngine.space, options: quality)
             guard let data else { done(false, nil); return }
+            let place = GalleryStore.asset(id)?.location
             var newID: String?
             PHPhotoLibrary.shared().performChanges({
                 let req = PHAssetCreationRequest.forAsset()
                 req.addResource(with: .photo, data: data, options: nil)
+                req.location = place
                 newID = req.placeholderForCreatedAsset?.localIdentifier
             }) { ok, _ in done(ok && newID != nil, newID) }
         }

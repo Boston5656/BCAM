@@ -12,8 +12,9 @@ final class RetroBar: NSObject, ObservableObject {
     private let codeChar = CBUUID(string: "FFE1")
     private let knownServices = [CBUUID(string: "FFE0"), CBUUID(string: "FD00"), CBUUID(string: "FAE0"), CBUUID(string: "1812")]
 
-    override init() {
-        super.init()
+    /// Asks for Bluetooth the first time.
+    func start() {
+        guard central == nil else { return }
         central = CBCentralManager(delegate: self, queue: .main)
     }
 

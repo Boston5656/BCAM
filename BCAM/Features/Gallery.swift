@@ -11,7 +11,8 @@ struct ShotRecord: Codable, Identifiable, Equatable {
     var look: String
     var stereo: String? = nil       // folder with both eyes + depth (3D pictures)
     var cam: Bool? = nil            // 3DCAM loop
-    var imported: Bool { stereo != nil && look == "ORIGINAL" }
+    var lib: Bool? = nil            // chosen from the photo library, not taken with B•CAM
+    var imported: Bool { lib == true || (stereo != nil && look == "ORIGINAL") }
 }
 
 /// Index of B•CAM shots, newest first. Stored in the app's Documents folder.
@@ -36,6 +37,15 @@ final class GalleryStore: ObservableObject {
             self.items.insert(r, at: 0)
             self.persist()
         }
+    }
+
+    /// main: photos from the library, in the order they were chosen.
+    func addLibrary(_ ids: [String]) {
+        let have = Set(items.map { $0.id })
+        let new = ids.filter { !have.contains($0) }.map { ShotRecord(id: $0, number: 0, date: Self.asset($0)?.creationDate ?? Date(), meta: "PHOTOS", look: "ORIGINAL", lib: true) }
+        guard !new.isEmpty else { return }
+        items.insert(contentsOf: new, at: 0)
+        persist()
     }
 
     /// main: the photo itself was edited.

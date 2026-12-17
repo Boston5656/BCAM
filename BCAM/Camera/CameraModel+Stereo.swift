@@ -160,11 +160,13 @@ extension CameraModel {
         guard let url = gif ? Wiggle.gif(pair, views: views, speed: speed, ctx: ciContext) : Wiggle.video(pair, views: views, speed: speed, ctx: ciContext) else {
             StereoStore.delete(name); return false
         }
+        let place = Locator.shared.current
         let thumb = pair.mainPicture.turned(pair.info.turn ?? 0).cgImage.map { UIImage(cgImage: $0) }
         var newID: String?
         PHPhotoLibrary.shared().performChanges({
             let req = PHAssetCreationRequest.forAsset()
             req.addResource(with: gif ? .photo : .video, fileURL: url, options: nil)
+            req.location = place
             newID = req.placeholderForCreatedAsset?.localIdentifier
         }, completionHandler: { ok, _ in
             try? FileManager.default.removeItem(at: url)
@@ -182,6 +184,9 @@ extension CameraModel {
     /// processQ: spatial photo → Photos, eyes + depth → app.
     private func storeStereo(_ pair: StereoPair, exif: [CFString: Any], number: Int, meta: String, look: String) -> Bool {
         guard let name = StereoStore.save(pair) else { return false }
+        let place = Locator.shared.current
+        var exif = exif
+        if let l = place { exif[kCGImagePropertyGPSDictionary] = Locator.exif(l) }
         var out = pair
         if pair.info.circle > 0 {
             for k in [\StereoPair.left, \StereoPair.right] {
@@ -197,6 +202,7 @@ extension CameraModel {
         PHPhotoLibrary.shared().performChanges({
             let req = PHAssetCreationRequest.forAsset()
             req.addResource(with: .photo, data: data, options: nil)
+            req.location = place
             newID = req.placeholderForCreatedAsset?.localIdentifier
         }, completionHandler: { ok, _ in
             if ok, let id = newID {

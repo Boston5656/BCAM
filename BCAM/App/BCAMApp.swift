@@ -40,6 +40,7 @@ struct RootView: View {
     @StateObject private var cam = CameraModel()
     @StateObject private var grip = RetroBar()
     @State private var sound = CameraSound()
+    @State private var asking = !Permit.asked                 // first start: what we need and why, before anything runs
     @State private var showSplash = true
     @Environment(\.scenePhase) private var phase
     @State private var crash = UserDefaults.standard.string(forKey: "bcam.crash")
@@ -48,18 +49,28 @@ struct RootView: View {
         ZStack {
             Color.black.ignoresSafeArea()
             Group {
-                if let e = cam.edit { EditScreen(m: e) }
+                if let e = cam.edit { EditScreen(m: e).id(ObjectIdentifier(e)) }
                 else if cam.uiMode == "PHONE" { PhoneScreen(cam: cam) } else { CameraScreen(cam: cam, grip: grip) }
             }
                 .id(cam.skinTick)                     // rebuild with the new body / dot colours
                 .opacity(showSplash ? 0 : 1)
             if cam.screenFlashOn { Color.white.ignoresSafeArea().allowsHitTesting(false) }
+            if let j = cam.export { ExportPage(cam: cam, job: j).transition(.opacity).zIndex(4) }
+            if cam.permsOpen { PermissionPage(grip: grip, first: false) { cam.permsOpen = false; Sounds.shared.safe("fold") }.zIndex(5) }
+            if asking {
+                PermissionPage(grip: grip) {
+                    Permit.asked = true
+                    withAnimation(.easeOut(duration: 0.3)) { asking = false }
+                    begin()
+                }
+                .transition(.opacity).zIndex(6)
+            }
             if showSplash {
                 SplashView {
                     guard showSplash else { return }
                     withAnimation(.easeOut(duration: 0.45)) { showSplash = false }
                 }
-                .transition(.opacity)
+                .transition(.opacity).zIndex(7)
             }
             if let c = crash, !showSplash {
                 VStack(alignment: .leading, spacing: 6) {
@@ -73,6 +84,7 @@ struct RootView: View {
                 .background(Color.red.opacity(0.85))
                 .clipShape(RoundedRectangle(cornerRadius: 8))
                 .onTapGesture { UserDefaults.standard.removeObject(forKey: "bcam.crash"); crash = nil }
+                .zIndex(8)
             }
         }
         // Volume buttons / Camera Control (and the grip shutter, which sends volume keys)
@@ -80,14 +92,20 @@ struct RootView: View {
             if event.phase == .ended { cam.shoot() }
         }
         .onOpenURL { url in cam.importLUTs([url]) }
-        .onChange(of: phase) { if phase == .active { cam.reloadLooks() } }
-        .onAppear {
-            cam.start()
-            sound.attach(cam)
-            Feel.shared.wake()
-            let c = cam
-            grip.onCode = { [weak c] code in c?.handleGrip(code) }
+        .onChange(of: phase) {
+            if phase == .active { cam.reloadLooks() }
+            if !asking { Locator.shared.sync(phase == .active && !cam.cameraResting) }
         }
+        .onAppear { if !asking { begin() } }
+    }
+
+    private func begin() {
+        cam.start()
+        grip.start()
+        sound.attach(cam)
+        Feel.shared.wake()
+        let c = cam
+        grip.onCode = { [weak c] code in c?.handleGrip(code) }
     }
 }
 
