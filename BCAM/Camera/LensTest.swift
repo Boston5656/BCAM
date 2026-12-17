@@ -32,7 +32,19 @@ final class LensTest: ObservableObject {
         UIApplication.shared.isIdleTimerDisabled = true
         cam.sessionQ.async {                                        // the app's own camera lets go first
             if cam.session.isRunning { cam.session.stopRunning() }
-            self.q.async { self.run() }
+            self.q.async {
+                let all = AVCaptureDevice.DiscoverySession(deviceTypes: Self.order + [.builtInTripleCamera, .builtInDualWideCamera, .builtInDualCamera], mediaType: .video, position: .back).devices
+                let before = all.map { ($0, $0.activeFormat) }
+                self.run()
+                for (d, f) in before where d.activeFormat != f {            // every lens as we found it
+                    if (try? d.lockForConfiguration()) != nil { d.activeFormat = f; d.unlockForConfiguration() }
+                }
+                cam.sessionQ.async { if let d = cam.device { cam.configure(d) } }        // and the camera set up afresh
+                DispatchQueue.main.async {
+                    self.running = false; self.done = true
+                    UIApplication.shared.isIdleTimerDisabled = false
+                }
+            }
         }
     }
     func cancel() { lock.lock(); stop = true; lock.unlock() }
@@ -55,10 +67,6 @@ final class LensTest: ObservableObject {
             if !cancelled { system() }
             if !cancelled { multi(lenses) }
             if !cancelled { oneByOne(lenses) }
-        }
-        DispatchQueue.main.async {
-            self.running = false; self.done = true
-            UIApplication.shared.isIdleTimerDisabled = false
         }
     }
 
