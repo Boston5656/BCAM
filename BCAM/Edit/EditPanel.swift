@@ -4,7 +4,7 @@ struct EHit {
     enum Kind {
         case key(() -> Void)
         case slider(EditParam, String, CGFloat)      // parameter, where its value lives, length of the line
-        case curve(CGFloat)                          // height of the graph
+        case curve(CGFloat, CGFloat)                 // height of the graph, free room left and right of it
         case wheel(Int, CGFloat)                     // zone, reach of the marker
     }
     let rect: CGRect
@@ -191,41 +191,43 @@ struct EPanel {
         let m = self.m, md = m.mode[.curve] ?? 0
         tabs(EditGroup.curve.modes, md) { m.mode[.curve] = $0; m.runGlitch("tab\($0)"); Haptics.tick() }
         let rows = max(60, Int((room / Q).rounded(.down)) - y - 3 - 20 - row - 2), n = C, top = y
+        // the line keeps clear of the edges, so a finger can land all round the first and the last point
+        let mx = 14, my = 9, pw = n - mx * 2, ph = rows - my * 2, left = mx, up = top + my
         let graph = CGRect(x: 0, y: CGFloat(top) * Q, width: CGFloat(n) * Q, height: CGFloat(rows) * Q)
         plates.append(graph)
-        hits.append(EHit(rect: graph, kind: .curve(graph.height)))
+        hits.append(EHit(rect: graph, kind: .curve(CGFloat(ph) * Q, CGFloat(mx) * Q)))
         let grid = body.ink(Color(white: 0.29)), haze = body.ink(Color(white: 0.19)), edge = body.ink(Color(white: 0.30))
         // how the light is spread, behind the line
         let h = m.hist
-        for x in 0..<n {
-            let b = Double(x) / Double(n - 1) * 47, i = Int(b), z = Float(b - Double(i))
-            let v = h[i] * (1 - z) + h[min(47, i + 1)] * z, t = Int(v * Float(rows) * 0.8)
-            if x % 2 == 0 { for j in stride(from: 2, to: max(2, t), by: 2) { body.set(x, top + rows - 1 - j, haze) } }
-            body.set(x, top + rows - 1 - t, edge)
+        for x in 0..<pw {
+            let b = Double(x) / Double(pw - 1) * 47, i = Int(b), z = Float(b - Double(i))
+            let v = h[i] * (1 - z) + h[min(47, i + 1)] * z, t = Int(v * Float(ph) * 0.8)
+            if x % 2 == 0 { for j in stride(from: 2, to: max(2, t), by: 2) { body.set(left + x, up + ph - 1 - j, haze) } }
+            body.set(left + x, up + ph - 1 - t, edge)
         }
         for i in 0...4 {
-            let gx = i * (n - 1) / 4, gy = top + i * (rows - 1) / 4
-            for j in stride(from: 0, to: rows, by: 4) { body.set(gx, top + j, grid) }
-            for j in stride(from: 0, to: n, by: 4) { body.set(j, gy, grid) }
+            let gx = left + i * (pw - 1) / 4, gy = up + i * (ph - 1) / 4
+            for j in stride(from: 0, to: ph, by: 4) { body.set(gx, up + j, grid) }
+            for j in stride(from: 0, to: pw, by: 4) { body.set(left + j, gy, grid) }
         }
         let line: Color = [skin.led, Self.chips[0], Self.chips[3], Self.chips[5]][md]
         let shades = (1...5).map { body.ink(line.opacity(Double($0) / 5)) }
-        let pts = m.recipe.curve(md), top0 = Double(rows - 1)
+        let pts = m.recipe.curve(md), top0 = Double(ph - 1)
         func at(_ u: Double) -> Double { (1 - Double(bc_edit_curve(pts, Float(max(0, min(1, u)))))) * top0 }
         // every dot is lit by how close it sits to the true curve, so no steps show
-        let e = 1 / Double(n - 1)
-        for x in 0..<n {
+        let e = 1 / Double(pw - 1)
+        for x in 0..<pw {
             let u = Double(x) * e, v = at(u), slope = (at(u + e) - at(u - e)) / (min(1, u + e) - max(0, u - e)) * e
             let k = (1 + slope * slope).squareRoot(), reach = Int((2.2 * k).rounded(.up))
-            for r in max(0, Int(v) - reach)...max(0, min(rows - 1, Int(v) + 1 + reach)) {
+            for r in max(-3, Int(v) - reach)...min(ph + 2, Int(v) + 1 + reach) {
                 let a = Int((max(0, min(1, 1.75 - abs(Double(r) - v) / k)) * 5).rounded())
-                if a > 0 { body.set(x, top + r, shades[a - 1]) }
+                if a > 0 { body.set(left + x, up + r, shades[a - 1]) }
             }
         }
         let white = body.ink(Color(white: 0.96))
         for i in 0..<5 {
-            let on = i == m.point, R = on ? 6 : 3
-            let cx = max(R, min(n - 1 - R, i * (n - 1) / 4)), cy = max(R, min(rows - 1 - R, Int(at(Double(i) / 4).rounded())))
+            let on = i == m.point, R = on ? 7 : 4
+            let cx = left + i * (pw - 1) / 4, cy = my + Int(at(Double(i) / 4).rounded())
             for dy in -(R + 2)...(R + 2) { for dx in -(R + 2)...(R + 2) {
                 let z = Double(dx * dx + dy * dy).squareRoot(), px = cx + dx, py = cy + dy
                 if px < 0 || py < 0 || px >= n || py >= rows || z > Double(R) + 1.4 { continue }
@@ -335,7 +337,7 @@ struct EditPanelView: View {
         ZStack(alignment: .topLeading) {
             Canvas { ctx, sz in p.draw(ctx, sz, scroll: s) }
                 .frame(width: size.width, height: size.height)
-                .contentShape(Path(CGRect(x: land ? -2 : 0, y: land ? -14 : -4, width: size.width + (land ? 20 : 12), height: size.height + (land ? 14 : 4))))       // never over the photo
+                .contentShape(Path(CGRect(x: m.group == .curve ? -11 : (land ? -2 : 0), y: land ? -14 : -4, width: size.width + (land ? 20 : 12) + (m.group == .curve ? 11 : 0), height: size.height + (land ? 14 : 4))))       // never over the photo
                 .gesture(DragGesture(minimumDistance: 0)
                     .updating($touching) { _, st, _ in st = true }
                     .onChanged { v in move(v, p, s, maxScroll) }
@@ -357,11 +359,11 @@ struct EditPanelView: View {
             f.down = true; f.scroll0 = s
             let at = v.startLocation
             if at.y < EPanel.headH { f.hit = p.headHits.last { $0.rect.contains(at) } }
-            else { let q = CGPoint(x: at.x, y: at.y - EPanel.headH + s); f.hit = p.hits.last { $0.rect.contains(q) } }
+            else { let q = CGPoint(x: at.x, y: at.y - EPanel.headH + s); f.hit = p.hits.last { $0.rect.contains(q) } ?? p.hits.last { $0.rect.insetBy(dx: -18, dy: -3).contains(q) } }        // a little beside it counts too
             switch f.hit?.kind {
             case .slider(let pr, let k, _): f.v0 = m.recipe[k, pr.def]
-            case .curve:
-                let i = max(0, min(4, Int((v.startLocation.x / size.width * 4).rounded())))
+            case .curve(_, let side):
+                let i = max(0, min(4, Int(((v.startLocation.x - side) / max(1, size.width - side * 2) * 4).rounded())))
                 if m.point != i { m.point = i; Haptics.tick(); Sounds.shared.safe("point\(i)") }
                 f.v0 = m.recipe[m.key(EditGroup.curve.params[i])]
             case .wheel(let z, _):
@@ -393,7 +395,7 @@ struct EditPanelView: View {
             Haptics.glide(weight(away, Double(abs(n - old)) / Double(pr.hi - pr.lo)))
             if n != pr.def, n != pr.lo, n != pr.hi, (n - pr.lo) / part != (old - pr.lo) / part { Sounds.shared.safeStep("step", Double(n - pr.lo) / Double(pr.hi - pr.lo)) }
             m.change { $0[k, pr.def] = n }
-        case .curve(let h):
+        case .curve(let h, _):
             let k = m.key(EditGroup.curve.params[m.point]), n = max(-100, min(100, f.v0 - Int((d.height / h * 200).rounded())))
             guard n != m.recipe[k] else { return }
             let old = m.recipe[k]
