@@ -194,7 +194,8 @@ struct TrioFrames: View {
                 ctx.fill(dots, with: .color(ink))
                 // name: inside the big frame, next to the small one
                 var px = EPix(EPix.w(f.label), 7, ESkin(.black))
-                px.text(f.label, 0, 0, ink)
+                let tone = px.ink(ink)
+                px.text(f.label, 0, 0, tone)
                 let q: CGFloat = 1.3, pw = CGFloat(px.cols) * q, ph = 7 * q
                 let at = i == 0 ? CGPoint(x: box.minX + 9, y: box.minY + 8) : CGPoint(x: box.maxX + 9, y: box.midY - ph / 2)
                 ctx.fill(Path(roundedRect: CGRect(x: at.x - 4, y: at.y - 3, width: pw + 8, height: ph + 6), cornerRadius: (ph + 6) / 2), with: .color(.black.opacity(0.55)))
