@@ -83,7 +83,7 @@ extension CameraModel {
     /// Shutter pressed on a full page → back to the camera first (no photo is taken).
     func backToCamera() -> Bool {
         if restShown { endRest(); return true }
-        if edit != nil || export != nil || permsOpen || lesson != nil { return true }                  // shutter / volume keys do nothing while a photo is being edited
+        if edit != nil || export != nil || permsOpen || testOpen || lesson != nil { return true }                  // shutter / volume keys do nothing while a photo is being edited
         guard cameraResting else { return false }
         galleryOpen = false; settingsOpen = false; gripSetupOpen = false; optionMode = nil
         Haptics.tap()

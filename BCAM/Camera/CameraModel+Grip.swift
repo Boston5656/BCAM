@@ -99,7 +99,7 @@ extension CameraModel {
     // MARK: signals
 
     func gripSignal(_ s: String) {
-        guard edit == nil, export == nil, !permsOpen else { return }
+        guard edit == nil, export == nil, !permsOpen, !testOpen else { return }
         if lesson != nil { hear(s); return }
         let full = s == grip.full, half = s == grip.half
         if restShown { if full || half { endRest() }; return }

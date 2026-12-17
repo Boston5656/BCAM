@@ -5,7 +5,7 @@ import SwiftUI
 
 extension CameraModel {
     func startRest() {
-        guard !restShown, edit == nil, export == nil, !permsOpen else { return }
+        guard !restShown, edit == nil, export == nil, !permsOpen, !testOpen else { return }
         guard !isRecording else { say("STOP RECORDING FIRST"); Sounds.shared.safe("no"); return }
         countdownEnd = nil
         menuOpen = false; galleryOpen = false; settingsOpen = false; optionMode = nil; lensCaseOpen = false; gripSetupOpen = false
@@ -66,7 +66,7 @@ struct RestKey: View {
             for (j, r) in Self.icon.enumerated() { for (i, k) in r.enumerated() where k == "#" { px.set(4 + i, 4 + j, c) } }
         }
         .allowsHitTesting(false)
-        .background(IslandTouch(allowed: { !cam.restShown && cam.edit == nil && cam.export == nil && !cam.permsOpen },
+        .background(IslandTouch(allowed: { !cam.restShown && cam.edit == nil && cam.export == nil && !cam.permsOpen && !cam.testOpen },
                                 press: { d in held = d; if d { Haptics.tap(); Sounds.shared.safe("press") } },
                                 action: { cam.startRest() }))
         .accessibilityLabel("Rest")
