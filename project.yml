@@ -29,8 +29,8 @@ targets:
       path: BCAM/Info.plist
       properties:
         CFBundleDisplayName: "B•CAM"
-        CFBundleShortVersionString: "1.7.0"
-        CFBundleVersion: "56"
+        CFBundleShortVersionString: "1.8.0"
+        CFBundleVersion: "57"
         UILaunchScreen:
           UIColorName: LaunchBlack
         UISupportedInterfaceOrientations: [UIInterfaceOrientationLandscapeRight, UIInterfaceOrientationPortrait]

@@ -51,8 +51,10 @@ struct EPanel {
             body.text("LEAVE WITHOUT SAVING?", 0, 3, EPix.on); y = 16
             flow([("KEEP EDITING", true, { [m] in m.stay() }), ("SAVE", false, { [m] in m.page = .save; Sounds.shared.safe("ask") }), ("DISCARD", false, { [m] in m.discard() })])
         case .tools:
-            if m.group != .curve { histogram() }
-            header()
+            if m.group == .mask { maskHeader() } else {
+                if m.group != .curve { histogram() }
+                header()
+            }
             tools(height - Self.headH)
         }
     }
@@ -174,6 +176,7 @@ struct EPanel {
                 keys.append((r.0, !free && m.recipe.ratio == i, { m.step("ratio\(i % 5)") { $0.squareUp(); $0.ratio = i } }))
             }
             flow(keys)
+        case .mask: maskTools()
         case .preset:
             y += 2
             var keys: [(String, Bool, () -> Void)] = [("+ NEW", false, { m.addPreset() }), ("COPY", false, { m.copyEdit() }), ("PASTE", false, { m.pasteEdit() })]
@@ -183,6 +186,92 @@ struct EPanel {
         default:
             for p in ps { slider(p, m.key(p)) }
         }
+    }
+
+    // MARK: masks
+
+    /// A kind of mask as a small gradient of dots. `fine`: brightness, otherwise lit or not.
+    private static func strength(_ k: EditMask.Kind, _ x: Double, _ y: Double) -> Double {
+        func s(_ t: Double) -> Double { let q = max(0, min(1, t)); return q * q * (3 - 2 * q) }
+        switch k {
+        case .linear: return s((y + 0.75) / 1.5)
+        case .radial: return s((1 - hypot(x / 0.82, y / 0.92)) / 0.75)
+        case .cone:
+            let a = abs(atan2(x, y + 1.05)), r = hypot(x, y + 1.05)
+            return s((1 - a / 0.62) / 0.6) * s((1 - r / 2.15) / 0.35)
+        case .brush: return abs(x) < 0.9 ? s((1 - abs(y - sin(x * 3.2) * 0.38) / 0.42) / 0.6) : 0
+        case .person:
+            let head = s((1 - hypot(x, (y + 0.42) * 0.95) / 0.36) / 0.25), chest = s((1 - hypot(x / 0.78, (y - 0.98) / 0.9)) / 0.2)
+            return max(head, chest)
+        }
+    }
+
+    private mutating func maskHeader() {
+        let m = self.m, list = m.recipe.masks ?? []
+        guard !list.isEmpty else { head.text("NEW MASK", 0, 5, EPix.on); return }
+        let show = EPix.w("SHOW") + 12, room = C - show - 6
+        let w = min(23, room / (list.count + 1) - 3)
+        var x = 0
+        func chip(_ on: Bool, _ p: inout EPanel, _ go: @escaping () -> Void) {
+            if on { p.head.pill(x, 1, w, 17) } else { p.head.ring(x, 1, w, 17, EPix.low) }
+            p.headHits.append(EHit(rect: CGRect(x: CGFloat(x) * EPix.q - 2, y: -14, width: CGFloat(w) * EPix.q + 4, height: 46), kind: .key(go)))
+        }
+        for (i, k) in list.enumerated() {
+            let on = i == m.maskSel && !m.maskPick
+            chip(on, &self) { m.chooseMask(i) }
+            let side = min(13, w - 4), ox = x + (w - side) / 2
+            for j in 0..<side { for q in 0..<side {
+                let px: Double = Double(q) / Double(side - 1) * 2 - 1, py: Double = Double(j) / Double(side - 1) * 2 - 1
+                let a = Self.strength(k.kind, px, py)
+                if a > 0.62 || (a > 0.22 && (q + j) % 2 == 0) { head.set(ox + q, 3 + j + (13 - side) / 2, on ? EPix.none : EPix.on) }
+            } }
+            x += w + 3
+        }
+        let on = m.maskPick
+        chip(on, &self) { m.newMask() }
+        for i in -3...3 { head.set(x + w / 2 + i, 9, on ? EPix.none : EPix.on); head.set(x + w / 2, 9 + i, on ? EPix.none : EPix.on) }
+        let sx = C - show
+        if m.maskShow { head.pill(sx, 2, show, 15) } else { head.ring(sx, 2, show, 15, EPix.mid) }
+        head.text("SHOW", sx + 6, 6, m.maskShow ? EPix.none : EPix.on)
+        headHits.append(EHit(rect: CGRect(x: CGFloat(sx) * EPix.q - 4, y: -14, width: CGFloat(show) * EPix.q + 22, height: 46), kind: .key {
+            m.maskShow.toggle(); Haptics.tick(); Sounds.shared.safe(m.maskShow ? "before" : "after")
+        }))
+    }
+
+    private mutating func maskTools() {
+        let m = self.m
+        guard let k = m.mask, !m.maskPick else { pickMask(); return }
+        y += 2
+        tabs(EditMask.tabs, m.maskTab) { m.maskTab = $0; m.runGlitch("tab\($0)"); Haptics.tick() }
+        let ps = EditMask.sliders(m.maskTab, k, m.maskSel)
+        nameW = (ps.map { EPix.w($0.name) }.max() ?? 0) + 7
+        for p in ps { slider(p, p.key) }
+        guard m.maskTab == 0 else { return }
+        y += 3
+        let i = m.maskSel
+        flow([("INVERT", k.inv, { m.step("flip") { $0.masks?[i].inv.toggle() } }), ("COPY", false, { m.copyMask() }), ("DELETE", false, { m.deleteMask() })])
+    }
+
+    private mutating func pickMask() {
+        let m = self.m, kinds = EditMask.Kind.allCases, cols = land ? 3 : 5
+        let cw = C / cols, w = cw - 5, h = land ? 42 : 44
+        var shades: [UInt8] = []
+        for s in 1...8 { let o: Double = 0.16 + Double(s) / 8 * 0.84; shades.append(body.ink(skin.on.opacity(o))) }
+        for (n, k) in kinds.enumerated() {
+            let x0 = (n % cols) * cw, y0 = 5 + (n / cols) * (h + 20), armed = m.maskArm == k, half = Double(h - 3) / 2
+            for j in 0..<(h - 2) { for i in 0..<(w - 4) {
+                let px: Double = (Double(i) - Double(w - 5) / 2) / half, py: Double = (Double(j) - half) / half
+                let a = Self.strength(k, px, py)
+                if a > 0.05 { body.set(x0 + 2 + i, y0 + j, shades[max(0, min(7, Int((a * 8).rounded(.up)) - 1))]) }
+            } }
+            if armed {
+                for i in 0..<w { body.set(x0 + i, y0 - 4, EPix.on); body.set(x0 + i, y0 + h + 13, EPix.on) }
+                for j in -3..<(h + 13) { body.set(x0, y0 + j, EPix.on); body.set(x0 + w - 1, y0 + j, EPix.on) }
+            }
+            body.text(k.name, x0 + (w - EPix.w(k.name)) / 2, y0 + h + 3, armed ? EPix.on : EPix.mid)
+            hits.append(EHit(rect: CGRect(x: CGFloat(x0) * Q - 2, y: CGFloat(y0 - 5) * Q, width: CGFloat(cw) * Q, height: CGFloat(h + 20) * Q), kind: .key { m.armMask(k) }))
+        }
+        y = 5 + ((kinds.count + cols - 1) / cols) * (h + 20)
     }
 
     // MARK: curve
@@ -341,12 +430,12 @@ struct EditPanelView: View {
                 .gesture(DragGesture(minimumDistance: 0)
                     .updating($touching) { _, st, _ in st = true }
                     .onChanged { v in move(v, p, s, maxScroll) }
-                    .onEnded { v in lift(v); f.reset() })
+                    .onEnded { v in lift(v); f.reset(); if m.maskHold { m.maskHold = false } })
             if let t = p.thumbsTop { ThumbStrip(m: m, land: land).frame(width: size.width + 8, height: max(0, room - t)).offset(x: -4, y: EPanel.headH + t) }
         }
         .frame(width: size.width, height: size.height, alignment: .topLeading)
         .onChange(of: m.group) { scroll = 0 }
-        .onChange(of: touching) { _, on in if !on { DispatchQueue.main.async { if !touching { f.reset() } } } }
+        .onChange(of: touching) { _, on in if !on { DispatchQueue.main.async { if !touching { f.reset(); if m.maskHold { m.maskHold = false } } } } }
     }
 
     /// The further from the middle and the faster, the heavier.
@@ -361,7 +450,9 @@ struct EditPanelView: View {
             if at.y < EPanel.headH { f.hit = p.headHits.last { $0.rect.contains(at) } }
             else { let q = CGPoint(x: at.x, y: at.y - EPanel.headH + s); f.hit = p.hits.last { $0.rect.contains(q) } ?? p.hits.last { $0.rect.insetBy(dx: -18, dy: -3).contains(q) } }        // a little beside it counts too
             switch f.hit?.kind {
-            case .slider(let pr, let k, _): f.v0 = m.recipe[k, pr.def]
+            case .slider(let pr, let k, _):
+                f.v0 = m.recipe[k, pr.def]
+                if k.hasSuffix(":EDGE") || k.hasSuffix(":SIZE") { m.maskHold = true }
             case .curve(_, let side):
                 let i = max(0, min(4, Int(((v.startLocation.x - side) / max(1, size.width - side * 2) * 4).rounded())))
                 if m.point != i { m.point = i; Haptics.tick(); Sounds.shared.safe("point\(i)") }

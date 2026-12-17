@@ -3,7 +3,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 enum EditGroup: String, CaseIterable {
-    case light = "LIGHTING", color = "COLOR", curve = "CURVE", mix = "COLOR MIX", grade = "GRADING", detail = "DETAIL", effect = "EFFECTS",
+    case light = "LIGHTING", color = "COLOR", curve = "CURVE", mix = "COLOR MIX", grade = "GRADING", mask = "MASK", detail = "DETAIL", effect = "EFFECTS",
          look = "LUT", filter = "FILTER", fx = "FX", crop = "CROP", mark = "WATERMARK", preset = "PRESETS"
 
     var params: [EditParam] {
@@ -20,8 +20,13 @@ enum EditGroup: String, CaseIterable {
         case .fx: return [EditParam("AMOUNT", "FXA", lo: 0, def: 100)]
         case .crop: return [EditParam("ANGLE", "ANG", lo: -450, hi: 450, div: 10)]
         case .mark: return [EditParam("SIZE", "MKS", lo: 0, def: 50)]
-        case .preset: return []
+        case .preset, .mask: return []
         }
+    }
+    /// Every tool keeps its own sound.
+    var sound: String {
+        if self == .mask { return "menu13" }
+        return "menu\(Self.allCases.filter { $0 != .mask }.firstIndex(of: self) ?? 0)"
     }
     var modes: [String] {
         switch self {
@@ -61,6 +66,16 @@ final class EditModel: ObservableObject {
     @Published private(set) var before: CGImage?        // the photo without the edit, always ready
     @Published var comparing = false                    // BEFORE instead of the result
     @Published var split = false                        // both at once
+    @Published var maskSel = 0
+    @Published var maskTab = 0
+    @Published var maskPick = true                      // choosing the kind of a new mask
+    @Published var maskArm: EditMask.Kind?              // the next drag on the photo makes this one
+    @Published var maskShow = false
+    @Published var maskHold = false                     // being moved right now: show where it works
+    @Published var maskTip: CGPoint?                    // brush under the finger
+    private(set) var person: PersonMask?
+    var sourceSize: CGSize { small?.extent.size ?? CGSize(width: 1, height: 1) }
+    var sourceRatio: Double { Double(sourceSize.width / max(1, sourceSize.height)) }
     private var beforeKey: [Double] = []                // q
     private var peekAt = Date.distantPast, peekID = 0
     @Published var glitch = 0
@@ -132,10 +147,28 @@ final class EditModel: ObservableObject {
         DispatchQueue.main.async {
             guard !self.closed else { return }
             self.full = big; self.small = sm
+            self.maskPick = self.recipe.masks == nil
             self.refresh()
+            if self.recipe.masks?.contains(where: { $0.kind == .person }) == true { self.findPerson { _ in self.refresh() } }
             self.makeThumbs()
         }
     }
+
+    /// Lets iOS look for people (on the phone itself).
+    func findPerson(_ done: @escaping (Bool) -> Void) {
+        guard let s = small else { done(false); return }
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let p = PersonMask.find(s)
+            DispatchQueue.main.async {
+                guard let self, !self.closed else { return }
+                self.person = p
+                done((p?.share ?? 0) > 0.004)
+            }
+        }
+    }
+
+    /// Forgets the step that was just begun.
+    func takeBack() { if let r = undoStack.popLast() { recipe = r; maskSel = min(maskSel, max(0, (r.masks?.count ?? 1) - 1)); refresh() } }
 
     private func makeThumbs() {
         guard let s = small else { return }
@@ -170,13 +203,13 @@ final class EditModel: ObservableObject {
         var plain = EditRecipe()
         plain.ratio = r.ratio; plain.rot = r.rot; plain.flip = r.flip; plain.cx = r.cx; plain.cy = r.cy; plain.size = r.size; plain.fw = r.fw; plain.fh = r.fh; plain["ANG"] = r["ANG"]
         let key: [Double] = [Double(r.ratio), Double(r.rot), r.flip ? 1 : 0, r.cx, r.cy, r.size, Double(r["ANG"]), crop ? 1 : 0, r.fw ?? -1, r.fh ?? -1]
-        let info = markInfo(look: r.look)
+        let info = markInfo(look: r.look), marked = !masking, person = self.person
         q.async {
             let shaped = EditEngine.geometry(s, r, crop: crop)
-            let styled = EditEngine.style(shaped, r, looks: list, fine: false)
+            let styled = EditEngine.style(shaped, r, looks: list, fine: false, frame: MaskFrame(source: s.extent.size, crop: crop), person: person)
             var cg = self.ctx.createCGImage(styled, from: styled.extent.integral, format: .RGBA8, colorSpace: EditEngine.space)
             let h = Self.histogram(styled, self.ctx)
-            if crop, r.mark > 0, let c = cg { cg = Watermark.render(c, style: WatermarkStyle(rawValue: r.mark) ?? .off, info: info, scale: Self.markScale(r)) ?? c }
+            if crop, marked, r.mark > 0, let c = cg { cg = Watermark.render(c, style: WatermarkStyle(rawValue: r.mark) ?? .off, info: info, scale: Self.markScale(r)) ?? c }
             var old: CGImage?
             if key != self.beforeKey {                  // only when the shape changes
                 self.beforeKey = key
@@ -263,8 +296,10 @@ final class EditModel: ObservableObject {
         Haptics.tick(); Sounds.shared.safe(sound)
     }
 
-    func undo() { guard let r = undoStack.popLast() else { return }; redoStack.append(recipe); recipe = r; refresh(); Haptics.tick(); Sounds.shared.safe("undo") }
-    func redo() { guard let r = redoStack.popLast() else { return }; undoStack.append(recipe); recipe = r; refresh(); Haptics.tick(); Sounds.shared.safe("redo") }
+    func undo() { guard let r = undoStack.popLast() else { return }; redoStack.append(recipe); recipe = r; refresh(); Haptics.tick(); Sounds.shared.safe("undo"); masksChanged() }
+    func redo() { guard let r = redoStack.popLast() else { return }; undoStack.append(recipe); recipe = r; refresh(); Haptics.tick(); Sounds.shared.safe("redo"); masksChanged() }
+
+    private func masksChanged() { maskSel = min(maskSel, max(0, (recipe.masks?.count ?? 1) - 1)); maskArm = nil; if recipe.masks == nil { maskPick = true } else if group == .mask { maskPick = false } }
 
     func key(_ p: EditParam) -> String {
         switch group {
@@ -276,7 +311,9 @@ final class EditModel: ObservableObject {
 
     func open(_ g: EditGroup) {
         if case .tools = page, g == group { hidden.toggle(); if hidden { Sounds.shared.safe("fold") } else { runGlitch("unfold") } }
-        else { group = g; hidden = false; page = .tools; runGlitch("menu\(EditGroup.allCases.firstIndex(of: g) ?? 0)") }
+        else { group = g; hidden = false; page = .tools; runGlitch(g.sound)
+            if g == .mask { maskPick = recipe.masks == nil; maskArm = nil; maskSel = min(maskSel, max(0, (recipe.masks?.count ?? 1) - 1)) }
+        }
         Haptics.tick()
         refresh()
     }
@@ -293,6 +330,7 @@ final class EditModel: ObservableObject {
         case .fx: return r.fx > 0
         case .crop: return r.cropped || r.rot != 0 || r.flip || r["ANG"] != 0
         case .mark: return r.mark > 0
+        case .mask: return r.masks != nil
         case .preset: return false
         default: return g.params.contains { r.v[$0.key] != nil }
         }
@@ -310,6 +348,7 @@ final class EditModel: ObservableObject {
             case .crop: r.squareUp(); r.rot = 0; r.flip = false; r.v["ANG"] = nil
             case .mark: r.mark = 0; r.v["MKS"] = nil
             case .preset: r = EditRecipe()
+            case .mask: r.masks = nil
             default: for p in self.group.params { r.v[p.key] = nil }
             }
         }
@@ -411,19 +450,19 @@ final class EditModel: ObservableObject {
         let r = recipe, list = looks, s = shot, ctx = cam.ciContext
         let there = (src.properties[kCGImagePropertyGPSDictionary as String] as? [String: Any]) != nil
         let name = s.lib == true ? "BCAM_EDIT" : String(format: "BCAM_%04d_EDIT", s.number)
-        cam.export = ExportJob([ExportItem(name: name, hasPlace: there, make: { Self.finished(src, r, s, list, ctx) })])
+        cam.export = ExportJob([ExportItem(name: name, hasPlace: there, make: { [person] in Self.finished(src, r, s, list, ctx, person: person) })])
         Sounds.shared.safe("ask")
     }
 
     /// The whole edit at full size, upright, with the photo's own details.
-    static func finished(_ src: CIImage, _ r: EditRecipe, _ shot: ShotRecord, _ list: [Look], _ ctx: CIContext) -> (CIImage, [String: Any]) {
+    static func finished(_ src: CIImage, _ r: EditRecipe, _ shot: ShotRecord, _ list: [Look], _ ctx: CIContext, person: PersonMask? = nil) -> (CIImage, [String: Any]) {
         var props = src.properties
         props[kCGImagePropertyOrientation as String] = 1
         if var tiff = props[kCGImagePropertyTIFFDictionary as String] as? [String: Any] {
             tiff[kCGImagePropertyTIFFOrientation as String] = 1
             props[kCGImagePropertyTIFFDictionary as String] = tiff
         }
-        var img = EditEngine.style(EditEngine.geometry(src, r, crop: true), r, looks: list, fine: true)
+        var img = EditEngine.style(EditEngine.geometry(src, r, crop: true), r, looks: list, fine: true, frame: MaskFrame(source: src.extent.size, crop: true), person: person)
         if r.mark > 0, let cg = ctx.createCGImage(img, from: img.extent.integral, format: .RGBA8, colorSpace: EditEngine.space),
            let m = Watermark.render(cg, style: WatermarkStyle(rawValue: r.mark) ?? .off, info: info(shot, r, list, src.properties), scale: markScale(r)) { img = CIImage(cgImage: m) }
         return (img.settingProperties(props), props)
@@ -453,13 +492,13 @@ final class EditModel: ObservableObject {
     func save(replace: Bool) {
         guard let cam, let src = full, let input else { return }
         page = .note("SAVING")
-        let r = recipe, list = looks, shot = self.shot, id = shot.id
+        let r = recipe, list = looks, shot = self.shot, id = shot.id, person = self.person
         let name = r.look.flatMap { i in list.first { $0.id == i }?.name } ?? shot.look
         let number = cam.shots + 1, meta = shot.meta, heif = cam.fileIdx == 0
         // big pictures need the memory: full quality context that keeps nothing
         cam.processQ.async {
             let ctx = cam.ciContext
-            let (img, _) = Self.finished(src, r, shot, list, ctx)
+            let (img, _) = Self.finished(src, r, shot, list, ctx, person: person)
             let quality = [CIImageRepresentationOption(rawValue: kCGImageDestinationLossyCompressionQuality as String): 0.95]
 
             func done(_ ok: Bool, _ newID: String?) {

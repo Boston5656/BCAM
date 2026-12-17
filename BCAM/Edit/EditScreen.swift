@@ -216,6 +216,8 @@ private struct EditPhoto: View {
     @GestureState private var touching = false
     @State private var press = 0                                // finger down, not moved yet
     @State private var pressed = false
+    @State private var hand = MaskHand()
+    @GestureState private var onMask = false
 
     private struct Fit { var w: CGFloat, h: CGFloat, mx: CGFloat, my: CGFloat }
 
@@ -249,10 +251,14 @@ private struct EditPhoto: View {
                     let shown = was ? (m.before ?? pic) : pic
                     let box = crop ? cropBox : size
                     let f = fit(shown, box, z)
-                    pane(shown, box, z, crop: crop, tag: was ? "BEFORE" : nil)
+                    let masks = m.masking
+                    let map = maskMap(pic, f, z)
+                    pane(shown, box, z, crop: crop, tag: was ? "BEFORE" : (masks ? m.maskArm.map { $0 == .brush ? "PAINT ON THE PHOTO" : "DRAG ON THE PHOTO" } : nil))
                         .frame(width: size.width, height: size.height)
+                        .overlay { if masks { MaskLayer(m: m, map: map).clipped() } }
                         .contentShape(Rectangle())
-                        .gesture(crop ? nil : look(f.mx, f.my))
+                        .gesture(crop || masks ? nil : look(f.mx, f.my))
+                        .gesture(masks ? onMasks(map, f.mx, f.my) : nil)
                         .gesture(crop ? frameDrag(CGSize(width: f.w, height: f.h)) : nil)
                 }
             } else if !m.intro {
@@ -266,6 +272,7 @@ private struct EditPhoto: View {
         .onChange(of: m.group) { _, g in if g == .crop { zoom = 1; pan = .zero; pan0 = .zero } }
         .onChange(of: m.split) { zoom = 1; pan = .zero; pan0 = .zero }
         .onChange(of: touching) { _, on in if !on { letGo() } }
+        .onChange(of: onMask) { _, on in if !on { DispatchQueue.main.async { if !onMask { hand.end(m) } } } }
     }
 
     private func pane(_ pic: CGImage, _ box: CGSize, _ z: CGFloat, crop: Bool, tag: String?) -> some View {
@@ -290,6 +297,34 @@ private struct EditPhoto: View {
     private func letGo() {
         press += 1; pressed = false
         m.peek(false)
+    }
+
+    private func maskMap(_ pic: CGImage, _ f: Fit, _ z: CGFloat) -> MaskMap {
+        let w = f.w * z, h = f.h * z
+        let x = (size.width - w) / 2 + max(-f.mx, min(f.mx, pan.width)), y = (size.height - h) / 2 + max(-f.my, min(f.my, pan.height))
+        return MaskMap(m.sourceSize, m.recipe, shaped: CGSize(width: pic.width, height: pic.height), at: CGRect(x: x, y: y, width: w, height: h), box: size)
+    }
+
+    /// MASK: one finger places, moves and paints (or moves the zoomed photo where there is nothing to grab), two fingers zoom.
+    private func onMasks(_ map: MaskMap, _ mx: CGFloat, _ my: CGFloat) -> some Gesture {
+        MagnificationGesture()
+            .onChanged { v in
+                if zoom0 == nil { zoom0 = zoom; hand.cancel(m) }
+                zoom = max(1, min(6, (zoom0 ?? 1) * v))
+            }
+            .onEnded { _ in zoom0 = nil; if zoom < 1.05 { withAnimation(.easeOut(duration: 0.15)) { zoom = 1; pan = .zero }; pan0 = .zero } }
+            .simultaneously(with: DragGesture(minimumDistance: 0)
+                .updating($onMask) { _, s, _ in s = true }
+                .onChanged { v in
+                    guard zoom0 == nil else { return }
+                    if !hand.down { if v.translation == .zero || hypot(v.translation.width, v.translation.height) < 12 { hand.start(v.startLocation, m, map) } else { return } }
+                    if hand.panning { if zoom > 1 { pan = CGSize(width: pan0.width + v.translation.width, height: pan0.height + v.translation.height) } }
+                    else { hand.drag(v.location, m, map) }
+                }
+                .onEnded { _ in
+                    pan = CGSize(width: max(-mx, min(mx, pan.width)), height: max(-my, min(my, pan.height))); pan0 = pan
+                    hand.end(m)
+                })
     }
 
     /// Pinch to look closer, drag to move, double-tap in and out.

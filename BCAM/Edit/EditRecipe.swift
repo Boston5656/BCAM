@@ -13,11 +13,28 @@ struct EditRecipe: Codable, Equatable {
     var flip = false
     var cx = 0.5, cy = 0.5, size = 1.0  // crop frame: centre and size (1 = as large as fits)
     var fw: Double? = nil, fh: Double? = nil    // FREE frame: part of the width and height (nil = one of the ratios)
+    var masks: [EditMask]? = nil
     var lock: Bool? = nil                       // FREE frame keeps its shape
 
     subscript(_ k: String, _ d: Int = 0) -> Int {
-        get { v[k] ?? d }
-        set { if newValue == d { v[k] = nil } else { v[k] = newValue } }
+        get {
+            if k.first == "@" {
+                guard let (i, q) = Self.part(k), let l = masks, l.indices.contains(i) else { return d }
+                return l[i][q, d]
+            }
+            return v[k] ?? d
+        }
+        set {
+            if k.first == "@" { if let (i, q) = Self.part(k), masks?.indices.contains(i) == true { masks?[i][q, d] = newValue }; return }
+            if newValue == d { v[k] = nil } else { v[k] = newValue }
+        }
+    }
+
+    /// "@2:EXP" = slider EXP of mask 2
+    private static func part(_ k: String) -> (Int, String)? {
+        let p = k.dropFirst().split(separator: ":", maxSplits: 1)
+        guard p.count == 2, let i = Int(p[0]) else { return nil }
+        return (i, String(p[1]))
     }
 
     static let ratios: [(String, Double)] = [("ORIGINAL", 0), ("1:1", 1), ("5:4", 5.0 / 4), ("4:3", 4.0 / 3), ("3:2", 1.5), ("16:10", 1.6), ("16:9", 16.0 / 9),
@@ -74,7 +91,7 @@ struct EditRecipe: Codable, Equatable {
     /// The same edit without what belongs to one picture only (for presets and COPY).
     var style: EditRecipe {
         var r = self
-        r.squareUp(); r.rot = 0; r.flip = false; r.v["ANG"] = nil
+        r.squareUp(); r.rot = 0; r.flip = false; r.v["ANG"] = nil; r.masks = nil
         return r
     }
 
@@ -117,6 +134,7 @@ struct EditParam {
 
     func text(_ v: Int) -> String {
         let sign = v > 0 && lo < 0 ? "+" : ""
+        if v == 0, key.hasSuffix(":EDGE") { return "HARD" }
         if div == 1 { return sign + "\(v)" }
         return sign + String(format: div >= 20 ? "%.2f" : "%.1f", Double(v) / Double(div))
     }
@@ -162,7 +180,7 @@ enum EditEngine {
     // MARK: everything else
 
     /// `img` has its final shape and starts at 0,0.
-    static func style(_ img: CIImage, _ r: EditRecipe, looks: [Look], fine: Bool) -> CIImage {
+    static func style(_ img: CIImage, _ r: EditRecipe, looks: [Look], fine: Bool, frame: MaskFrame? = nil, person: PersonMask? = nil) -> CIImage {
         let e = img.extent
         let long = max(e.width, e.height)
         var p = img
@@ -230,6 +248,8 @@ enum EditEngine {
             }
             p = linear(q)
         }
+
+        if let frame { p = masked(p.cropped(to: e), r, frame, person, fine: fine) }
 
         // the camera's own things, in the camera's order: filter on the lens, film, effect
         if r.mist > 0 { p = mix(p, Mist.apply(p.cropped(to: e), level: r.mist), Double(r["FILA", 100]) / 100, e) }
