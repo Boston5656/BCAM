@@ -103,6 +103,7 @@ struct EditHack: View {
         let cw = Self.q * 6, ch = Self.q * 9
         let cols = Int(size.width / cw) + 1, rows = Int(size.height / ch) + 1
         let pool = Glitch.pool
+        let gw: CGFloat = Self.q * 5, gh: CGFloat = Self.q * 7
         var lit: [Character: GraphicsContext.ResolvedImage] = [:], hot: [Character: GraphicsContext.ResolvedImage] = [:]
         var black = Path()
         var todo: [(Int, Int, Int, Bool)] = []               // row · from · to · red
@@ -110,7 +111,8 @@ struct EditHack: View {
             let born = Self.rnd(r, 7) * 0.85                 // when this row is taken
             guard p > born else { continue }
             let grow = min(1, (p - born) / 0.3)
-            let len = max(3, Int(Double(cols) * grow * (0.35 + 0.65 * Self.rnd(r, 3))))
+            let share: Double = grow * (0.35 + 0.65 * Self.rnd(r, 3))
+            let len: Int = max(3, Int(Double(cols) * share))
             let from = Int(Double(max(0, cols - len)) * Self.rnd(r, 11))
             black.addRect(CGRect(x: CGFloat(from) * cw - 3, y: CGFloat(r) * ch, width: CGFloat(len) * cw + 4, height: ch))
             todo.append((r, from, min(cols, from + len), Self.rnd(r, 19) < 0.14))
@@ -119,14 +121,16 @@ struct EditHack: View {
         for (r, a, b, isRed) in todo {
             for x in a..<max(a, b) {
                 if Self.rnd(x + r * 71, tick / 3) < 0.10 { continue }
-                let g = pool[abs(tick &* 7 &+ x &* 13 &+ r &* 29 &+ x &* r) % pool.count]
+                let seed: Int = tick * 7 + x * 13 + r * 29 + x * r
+                let g: Character = pool[seed % pool.count]
                 let img: GraphicsContext.ResolvedImage
                 if isRed {
                     if let i = hot[g] { img = i } else { img = ctx.resolve(Self.glyph(g, true)); hot[g] = img }
                 } else {
                     if let i = lit[g] { img = i } else { img = ctx.resolve(Self.glyph(g, false)); lit[g] = img }
                 }
-                ctx.draw(img, in: CGRect(x: CGFloat(x) * cw, y: CGFloat(r) * ch + Self.q, width: Self.q * 5, height: Self.q * 7))
+                let px: CGFloat = CGFloat(x) * cw, py: CGFloat = CGFloat(r) * ch + Self.q
+                ctx.draw(img, in: CGRect(x: px, y: py, width: gw, height: gh))
             }
         }
     }
@@ -138,10 +142,12 @@ struct EditHack: View {
         if let i = glyphs[key] { return i }
         let f = UIGraphicsImageRendererFormat.preferred(); f.opaque = false
         let g = Font7.glyph(ch)
+        let dot: CGFloat = q * 0.92
         let img = Image(uiImage: UIGraphicsImageRenderer(size: CGSize(width: q * 5, height: q * 7), format: f).image { c in
             c.cgContext.setFillColor(color.cgColor)
             for j in 0..<7 { for k in 0..<5 where g[j * 5 + k] {
-                c.cgContext.fillEllipse(in: CGRect(x: (CGFloat(k) + 0.04) * q, y: (CGFloat(j) + 0.04) * q, width: q * 0.92, height: q * 0.92))
+                let dx: CGFloat = (CGFloat(k) + 0.04) * q, dy: CGFloat = (CGFloat(j) + 0.04) * q
+                c.cgContext.fillEllipse(in: CGRect(x: dx, y: dy, width: dot, height: dot))
             } }
         })
         glyphs[key] = img
