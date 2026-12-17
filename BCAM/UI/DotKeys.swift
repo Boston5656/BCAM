@@ -187,7 +187,7 @@ struct ScreenKey: View {
         .contentShape(Rectangle())          // whole key box counts as a press (round edges were easy to miss)
         .gesture(
             DragGesture(minimumDistance: 0)
-                .onChanged { _ in if !pressed { pressed = true; Haptics.tap(); onDown?() } }
+                .onChanged { _ in if !pressed { pressed = true; Haptics.tap(); Sounds.shared.safe("press"); onDown?() } }
                 .onEnded { v in
                     pressed = false
                     if let onSwipe, v.translation.width < -16, abs(v.translation.width) > abs(v.translation.height) { onSwipe() } else { action() }
@@ -282,7 +282,7 @@ struct Dial: View {
 
     private func turn(_ d: Int) {
         lastStep = Date()
-        onStep(d); Haptics.tick(); Sounds.shared.playTick()
+        onStep(d); Haptics.tap()                              // the sound comes from what it changes (CameraSound)
     }
 
     private func draw(_ ctx: GraphicsContext, _ size: CGSize, _ now: Date) {

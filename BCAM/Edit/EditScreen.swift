@@ -218,6 +218,9 @@ private struct EditPhoto: View {
 
     private struct Fit { var w: CGFloat, h: CGFloat, mx: CGFloat, my: CGFloat }
 
+    /// While cropping the picture keeps clear of the edges: a finger on a side or a corner needs room all round.
+    private var cropBox: CGSize { CGSize(width: max(20, size.width - (land ? 44 : 36)), height: max(20, size.height - (land ? 20 : 44))) }
+
     private func fit(_ pic: CGImage, _ box: CGSize, _ z: CGFloat) -> Fit {
         let a = CGFloat(pic.width) / CGFloat(pic.height)
         let w = min(box.width, box.height * a), h = w / a
@@ -243,8 +246,10 @@ private struct EditPhoto: View {
                 } else {
                     let was = m.comparing && !crop
                     let shown = was ? (m.before ?? pic) : pic
-                    let f = fit(shown, size, z)
-                    pane(shown, size, z, crop: crop, tag: was ? "BEFORE" : nil)
+                    let box = crop ? cropBox : size
+                    let f = fit(shown, box, z)
+                    pane(shown, box, z, crop: crop, tag: was ? "BEFORE" : nil)
+                        .frame(width: size.width, height: size.height)
                         .contentShape(Rectangle())
                         .gesture(crop ? nil : look(f.mx, f.my))
                         .gesture(crop ? frameDrag(CGSize(width: f.w, height: f.h)) : nil)
@@ -339,8 +344,10 @@ private struct EditPhoto: View {
 
     private func crop(_ f: CGRect, _ s: CGSize, sound: Bool) {
         let part = Double(f.width / s.width + f.height / s.height) / 2, n = Int(part * 40)
-        if sound, n != notch { notch = n; Haptics.glide(); Sounds.shared.safeStep("step", part) }
+        if sound, n != notch { notch = n; Sounds.shared.safeStep("step", part) }
+        let before = m.recipe
         m.change { $0.place(f, in: s) }
+        if m.recipe != before { Haptics.glide(sound ? 0.4 + 0.5 * part : 0.42) }
     }
 
     private func shape(_ f: CGRect) -> String {

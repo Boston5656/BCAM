@@ -106,7 +106,7 @@ struct MetalKey<Label: View>: View {
         .contentShape(Capsule())
         .gesture(
             DragGesture(minimumDistance: 0)
-                .onChanged { _ in if !pressed { pressed = true; Haptics.tap(); onDown?() } }
+                .onChanged { _ in if !pressed { pressed = true; Haptics.tap(); Sounds.shared.safe("press"); onDown?() } }
                 .onEnded { _ in pressed = false; action() }
         )
     }

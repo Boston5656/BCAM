@@ -480,7 +480,7 @@ extension CameraModel {
         if timerSecs > 0 && !videoMode && !isRecording {
             let end = Date().addingTimeInterval(TimeInterval(timerSecs))
             countdownEnd = end
-            for k in 0..<timerSecs { DispatchQueue.main.asyncAfter(deadline: .now() + Double(k)) { if self.countdownEnd == end { Haptics.tick(); Sounds.shared.playTick() } } }
+            for k in 0..<timerSecs { DispatchQueue.main.asyncAfter(deadline: .now() + Double(k)) { if self.countdownEnd == end { Haptics.tap(); Sounds.shared.safe("count") } } }
             DispatchQueue.main.asyncAfter(deadline: .now() + Double(timerSecs)) {
                 guard self.countdownEnd == end else { return }
                 self.countdownEnd = nil; self.shotAt = Date(); self.shoot()

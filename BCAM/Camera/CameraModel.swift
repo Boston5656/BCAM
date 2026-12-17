@@ -141,7 +141,7 @@ final class CameraModel: NSObject, ObservableObject {
     @Published var circleBG = UserDefaults.standard.integer(forKey: "bcam.circleBG") { didSet { UserDefaults.standard.set(circleBG, forKey: "bcam.circleBG") } }
     @Published var vresIdx = 0
     @Published var fpsIdx = 1
-    @Published var isRecording = false { didSet { restCheck() } }
+    @Published var isRecording = false { didSet { Sounds.shared.recording = isRecording; restCheck() } }
     @Published var uiMode = UserDefaults.standard.string(forKey: "bcam.ui") ?? "CAMERA" {
         didSet { UserDefaults.standard.set(uiMode, forKey: "bcam.ui"); if uiMode != "PHONE" { phonePortrait = false }; applyOrientation(); applyPhoneAngle() } }
     /// PHONE mode held upright → preview frames are turned to portrait (set by PhoneScreen from its size).

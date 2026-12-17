@@ -311,7 +311,7 @@ final class EFinger {
     var kept = false            // undo step stored for this movement
     private var tapKey = "", tapAt = Date.distantPast
 
-    func reset() { hit = nil; down = false; axis = 0; kept = false }
+    func reset() { if axis == 1 { Feel.shared.release() }; hit = nil; down = false; axis = 0; kept = false }
     func isDouble(_ k: String) -> Bool {
         let d = k == tapKey && Date().timeIntervalSince(tapAt) < 0.4
         tapKey = d ? "" : k; tapAt = Date()
@@ -335,7 +335,7 @@ struct EditPanelView: View {
         ZStack(alignment: .topLeading) {
             Canvas { ctx, sz in p.draw(ctx, sz, scroll: s) }
                 .frame(width: size.width, height: size.height)
-                .contentShape(Rectangle().inset(by: -14))
+                .contentShape(Path(CGRect(x: land ? -2 : 0, y: land ? -14 : -4, width: size.width + (land ? 20 : 12), height: size.height + (land ? 14 : 4))))       // never over the photo
                 .gesture(DragGesture(minimumDistance: 0)
                     .updating($touching) { _, st, _ in st = true }
                     .onChanged { v in move(v, p, s, maxScroll) }
@@ -346,6 +346,9 @@ struct EditPanelView: View {
         .onChange(of: m.group) { scroll = 0 }
         .onChange(of: touching) { _, on in if !on { DispatchQueue.main.async { if !touching { f.reset() } } } }
     }
+
+    /// The further from the middle and the faster, the heavier.
+    private func weight(_ away: Double, _ speed: Double) -> Double { 0.34 + 0.46 * min(1, away) + min(0.2, speed * 8) }
 
     private func keep() { if !f.kept { f.kept = true; m.checkpoint() } }
 
@@ -384,23 +387,28 @@ struct EditPanelView: View {
             guard n != old else { return }
             keep()
             let part = max(1, (pr.hi - pr.lo) / 50)
-            if n == pr.def || (n > pr.def) != (old > pr.def) && old != pr.def { Haptics.soft(); Sounds.shared.safe("zero") }        // felt when passing the middle
-            else if n == pr.lo || n == pr.hi { Haptics.soft(0.8); Sounds.shared.safe("end") }
-            else if (n - pr.lo) / part != (old - pr.lo) / part { Haptics.glide(); Sounds.shared.safeStep("step", Double(n - pr.lo) / Double(pr.hi - pr.lo)) }
+            if n == pr.def || (n > pr.def) != (old > pr.def) && old != pr.def { Haptics.middle(); Sounds.shared.safe("zero") }        // felt when passing the middle
+            else if n == pr.lo || n == pr.hi { Haptics.stop(); Sounds.shared.safe("end") }
+            let away = pr.lo < 0 ? abs(Double(n)) / Double(pr.hi) : Double(n - pr.lo) / Double(pr.hi - pr.lo)
+            Haptics.glide(weight(away, Double(abs(n - old)) / Double(pr.hi - pr.lo)))
+            if n != pr.def, n != pr.lo, n != pr.hi, (n - pr.lo) / part != (old - pr.lo) / part { Sounds.shared.safeStep("step", Double(n - pr.lo) / Double(pr.hi - pr.lo)) }
             m.change { $0[k, pr.def] = n }
         case .curve(let h):
             let k = m.key(EditGroup.curve.params[m.point]), n = max(-100, min(100, f.v0 - Int((d.height / h * 200).rounded())))
             guard n != m.recipe[k] else { return }
             let old = m.recipe[k]
-            if n == 0 { Haptics.soft(); Sounds.shared.safe("zero") }
-            else if (n + 100) / 5 != (old + 100) / 5 { Haptics.glide(); Sounds.shared.safeStep("line", Double(n + 100) / 200) }
+            Haptics.glide(weight(abs(Double(n)) / 100, Double(abs(n - old)) / 200))
+            if n == 0 { Haptics.middle(); Sounds.shared.safe("zero") }
+            else if (n + 100) / 5 != (old + 100) / 5 { Sounds.shared.safeStep("line", Double(n + 100) / 200) }
             keep(); m.change { $0[k] = n }
         case .wheel(let z, let reach):
             let a = Double(f.a0) * .pi / 180, r = Double(f.v0) / 100
             let x = cos(a) * r + Double(d.width / reach), y = sin(a) * r - Double(d.height / reach)
             let sat = Int((min(1, hypot(x, y)) * 100).rounded()), hue = (Int((atan2(y, x) * 180 / .pi).rounded()) + 360) % 360
             let os = m.recipe["\(z)GS"], oh = m.recipe["\(z)GH"]
-            if hue / 30 != oh / 30 || sat / 10 != os / 10 { Haptics.glide(); Sounds.shared.safeStep("hue", Double(hue) / 360) }
+            Haptics.glide(weight(Double(sat) / 100, 0.004))
+            if sat == 100, os < 100 { Haptics.stop() }
+            if hue / 30 != oh / 30 || sat / 10 != os / 10 { Sounds.shared.safeStep("hue", Double(hue) / 360) }
             keep(); m.change { $0["\(z)GS"] = sat; $0["\(z)GH"] = sat == 0 ? 0 : hue }
         default: break
         }

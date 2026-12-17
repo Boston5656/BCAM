@@ -58,9 +58,9 @@ struct GalleryBar: View {
     private func press(_ z: Zone) {
         switch z {
         case .back: cam.galleryZoom = 1; cam.galleryFull = false; Haptics.tap()
-        case .edit: if let r = shot { if cam.canEdit(r) { cam.openEdit(r) } else { cam.say("PHOTOS ONLY") } }
-        case .share: if let r = shot { Haptics.tap(); cam.shareShot(r) }
-        case .bin: if let r = shot { Haptics.tap(); cam.deleteShot(r) }        // iOS asks before anything is deleted
+        case .edit: if let r = shot { if cam.canEdit(r) { cam.openEdit(r) } else { Sounds.shared.safe("no"); cam.say("PHOTOS ONLY") } }
+        case .share: if let r = shot { Haptics.tap(); Sounds.shared.safe("ask"); cam.shareShot(r) }
+        case .bin: if let r = shot { Haptics.tap(); Sounds.shared.safe("warn"); cam.deleteShot(r) }        // iOS asks before anything is deleted
         }
     }
 

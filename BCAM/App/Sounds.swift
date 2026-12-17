@@ -19,6 +19,7 @@ final class Sounds {
         let s = AVAudioSession.sharedInstance()
         try? s.setCategory(.playback, mode: .default, options: [.mixWithOthers])
         try? s.setActive(true)
+        try? s.setAllowHapticsAndSystemSoundsDuringRecording(true)        // otherwise iOS switches every vibration off in VIDEO mode
         shutter = load("shutter", volume: 1)
         focus = load("focus", volume: 0.5)
         ticks = (0..<4).compactMap { _ in load("tick", volume: 0.45) }
@@ -32,27 +33,26 @@ final class Sounds {
         return p
     }
 
-    // MARK: SAFELIGHT
+    // MARK: SAFELIGHT and the camera pages
 
-    // about 120 small sounds, sl_<name>.wav: every tool, key and slider has its own
+    // about 200 small sounds, sl_<name>.wav: every tool, key and slider has its own
     private var bank: [String: AVAudioPlayer] = [:]
     private var safeAsked = false
     private var lastStep = Date.distantPast
+    var recording = false                                // the microphone is open: no key sounds in the film
     private static let safeVolume: Float = 0.8
 
-    /// Called when EDIT opens; everything but the opening itself is read in the background.
+    /// Read in the background when the app starts.
     func prepareSafe() {
         guard enabled, !safeAsked else { return }
         safeAsked = true
-        _ = player("open")
-        bank["open"]?.prepareToPlay()
         DispatchQueue.global(qos: .userInitiated).async {
             var d: [String: AVAudioPlayer] = [:]
             for u in Bundle.main.urls(forResourcesWithExtension: "wav", subdirectory: nil) ?? [] {
                 let n = u.deletingPathExtension().lastPathComponent
-                guard n.hasPrefix("sl_"), n != "sl_open", let p = try? AVAudioPlayer(contentsOf: u) else { continue }
+                guard n.hasPrefix("sl_"), let p = try? AVAudioPlayer(contentsOf: u) else { continue }
                 let key = String(n.dropFirst(3))
-                if key.hasPrefix("step") { p.prepareToPlay() }
+                if key.hasPrefix("step") || key == "open" || key == "press" { p.prepareToPlay() }
                 d[key] = p
             }
             DispatchQueue.main.async { self.bank.merge(d) { old, _ in old } }
@@ -67,7 +67,7 @@ final class Sounds {
     }
 
     func safe(_ k: String, from: TimeInterval = 0) {
-        guard enabled, let p = player(k) else { return }
+        guard enabled, !recording, let p = player(k) else { return }
         p.volume = Self.safeVolume
         p.currentTime = from
         p.play()

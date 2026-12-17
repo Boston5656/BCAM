@@ -34,7 +34,7 @@ struct LensCaseView: View {
                         .onEnded { v in
                             let d = v.translation.width, far = abs(d) > w * 0.15 || abs(v.predictedEndTranslation.width) > w * 0.5
                             let n = far ? max(0, min(pages - 1, page + (d < 0 ? 1 : -1))) : page
-                            if n != page { Haptics.tick() }
+                            if n != page { Haptics.tick(); Sounds.shared.safe("page\(n % 6)") }
                             withAnimation(.easeOut(duration: 0.22)) { page = n; dragX = 0 }
                         })
                 }

@@ -39,6 +39,7 @@ struct BCAMApp: App {
 struct RootView: View {
     @StateObject private var cam = CameraModel()
     @StateObject private var grip = RetroBar()
+    @State private var sound = CameraSound()
     @State private var showSplash = true
     @Environment(\.scenePhase) private var phase
     @State private var crash = UserDefaults.standard.string(forKey: "bcam.crash")
@@ -82,24 +83,22 @@ struct RootView: View {
         .onChange(of: phase) { if phase == .active { cam.reloadLooks() } }
         .onAppear {
             cam.start()
+            sound.attach(cam)
+            Feel.shared.wake()
             let c = cam
             grip.onCode = { [weak c] code in c?.handleGrip(code) }
         }
     }
 }
 
+/// Every vibration of the app. Deep and round, in four weights; the shutter keeps its crisp snap.
 enum Haptics {
-    private static let light = UIImpactFeedbackGenerator(style: .light)
     private static let rigid = UIImpactFeedbackGenerator(style: .rigid)
-    static func tick() { light.impactOccurred(intensity: 0.6) }
-    static func tap() { light.impactOccurred() }
-    private static let cushion = UIImpactFeedbackGenerator(style: .soft)
-    private static var cushionAt = Date.distantPast
-    /// Sliders: a soft purr instead of hard ticks.
-    static func glide() {
-        guard Date().timeIntervalSince(cushionAt) > 0.045 else { return }
-        cushionAt = Date(); cushion.impactOccurred(intensity: 0.32); cushion.prepare()
-    }
-    static func soft(_ i: CGFloat = 0.65) { cushionAt = Date(); cushion.impactOccurred(intensity: i) }
+    static func tick() { Feel.shared.bump(1) }
+    static func tap() { Feel.shared.bump(2) }
+    static func middle() { Feel.shared.bump(3) }
+    static func stop() { Feel.shared.bump(4) }
     static func shutter() { rigid.impactOccurred() }
+    /// A finger is moving something: 0…1 = how heavy it feels right now.
+    static func glide(_ power: Double) { Feel.shared.drag(power) }
 }
