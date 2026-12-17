@@ -49,11 +49,13 @@ struct RootView: View {
         ZStack {
             Color.black.ignoresSafeArea()
             Group {
-                if let e = cam.edit { EditScreen(m: e).id(ObjectIdentifier(e)) }
+                if cam.restClosed { Color.black }                  // the case is shut: nothing is drawn behind it
+                else if let e = cam.edit { EditScreen(m: e).id(ObjectIdentifier(e)) }
                 else if cam.uiMode == "PHONE" { PhoneScreen(cam: cam) } else { CameraScreen(cam: cam, grip: grip) }
             }
                 .id(cam.skinTick)                     // rebuild with the new body / dot colours
                 .opacity(showSplash ? 0 : 1)
+            if cam.restShown { RestScreen(cam: cam).transition(.identity).zIndex(3) }
             if cam.screenFlashOn { Color.white.ignoresSafeArea().allowsHitTesting(false) }
             if let j = cam.export { ExportPage(cam: cam, job: j).transition(.opacity).zIndex(4) }
             if cam.permsOpen { PermissionPage(grip: grip, first: false) { cam.permsOpen = false; Sounds.shared.safe("fold") }.zIndex(5) }
@@ -104,6 +106,7 @@ struct RootView: View {
         grip.start()
         sound.attach(cam)
         Feel.shared.wake()
+        cam.watchHeat()
         let c = cam
         grip.onCode = { [weak c] code in c?.handleGrip(code) }
     }

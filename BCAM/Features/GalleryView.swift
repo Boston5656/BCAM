@@ -149,6 +149,13 @@ struct GalleryOverlay: View {
                     }
                     small("DONE") { cam.selecting = false }
                 } else {
+                    if items.indices.contains(sel) {
+                        small("SAFELIGHT") {                                  // the framed photo goes straight to EDIT
+                            let r = items[sel]
+                            guard cam.canEdit(r) else { Sounds.shared.safe("no"); cam.say("PHOTOS ONLY"); return }
+                            cam.galleryFull = true; cam.openEdit(r)
+                        }
+                    }
                     small("+ PHOTOS") { cam.pickPhotos(forEdit: false) }
                     if !items.isEmpty { small("SELECT") { cam.selecting = true } }
                 }

@@ -82,6 +82,17 @@ final class Feel {
         try? rumble?.stop(atTime: CHHapticTimeImmediate)
     }
 
+    /// A soft lid closing: swells, gives way, one small rounded step after it.
+    func cushion() {
+        guard wake() else { spare.impactOccurred(intensity: 0.9); return }
+        func part(_ at: Double, _ long: Double, _ power: Float) -> CHHapticEvent {
+            CHHapticEvent(eventType: .hapticContinuous, parameters: [CHHapticEventParameter(parameterID: .hapticIntensity, value: power), CHHapticEventParameter(parameterID: .hapticSharpness, value: 0),
+                                                                     CHHapticEventParameter(parameterID: .attackTime, value: 0.015), CHHapticEventParameter(parameterID: .releaseTime, value: 0.12)], relativeTime: at, duration: long)
+        }
+        guard let p = try? CHHapticPattern(events: [part(0, 0.07, 1), part(0.15, 0.03, 0.4)], parameters: []), let r = try? engine?.makePlayer(with: p) else { return }
+        try? r.start(atTime: CHHapticTimeImmediate)
+    }
+
     /// 1 light · 2 key · 3 middle of a slider · 4 end stop
     func bump(_ level: Int) {
         let l = max(1, min(4, level))

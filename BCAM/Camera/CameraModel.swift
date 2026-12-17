@@ -190,6 +190,11 @@ final class CameraModel: NSObject, ObservableObject {
     @Published var galleryOpen = false { didSet { restCheck() } }
     @Published var galleryFull = false
     @Published var edit: EditModel? { didSet { restCheck() } }      // SAFELIGHT page; the camera is off while it is open
+    @Published var restOn = false { didSet { if restOn != oldValue { restCheck() } } }       // REST: the camera is off …
+    @Published var restShown = false                                // … and the case is on the screen (also while it opens)
+    @Published var restLeaving = false
+    @Published var restClosed = false                               // nothing of the camera page is visible
+    @Published var hot = false                                      // iOS: the phone is getting too warm
     @Published var export: ExportJob?                               // EXPORT page
     @Published var permsOpen = false                                // what iOS allows
     @Published var selecting = false { didSet { if !selecting { picked = [] } } }
@@ -857,6 +862,7 @@ final class CameraModel: NSObject, ObservableObject {
 
     func handleGrip(_ code: UInt8) {
         guard edit == nil, export == nil, !permsOpen else { return }
+        if restShown { if code == 0x01 || code == 0x18 { endRest() }; return }
         switch code {
         case 0x10: gripTurn(0, -1)
         case 0x11: gripTurn(0, 1)

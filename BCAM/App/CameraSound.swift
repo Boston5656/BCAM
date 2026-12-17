@@ -32,7 +32,7 @@ final class CameraSound {
 
     private func look(_ c: CameraModel) -> Snap {
         var s = Snap()
-        s.edit = c.edit != nil
+        s.edit = c.edit != nil || c.restShown
         var n: [String: Int] = [:]
         n["gallery"] = c.galleryOpen ? 1 : 0; n["settings"] = c.settingsOpen ? 1 : 0; n["case"] = c.lensCaseOpen ? 1 : 0
         n["quick"] = c.menuOpen ? 1 : 0; n["grip"] = c.gripSetupOpen ? 1 : 0
