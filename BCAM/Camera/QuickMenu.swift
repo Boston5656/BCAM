@@ -15,9 +15,9 @@ extension CameraModel {
     static let quickDefault = ["MODE", "EV", "SHUTTER", "ISO", "WB", "LOOK", "FX", "MIST", "FLASH", "RATIO", "TIMER"]
     /// Everything that may be put in the quick menu.
     static let quickPool = modes + ["MIST", "TIMER", "3DVIEWS", "3DSPEED", "3DDEPTH", "CIRCLEBG", "SLIDER", "SHUTFX", "PILL", "BODY", "DOTS"]
-    static let quickPages = ["UI", "SETTINGS", "GALLERY", "GRIP SETUP"]
+    static let quickPages = ["UI", "SETTINGS", "GALLERY", "GRIP SETUP", "REST"]
 
-    /// The user's own rows first, then the four fixed ones.
+    /// The user's own rows first, then the fixed ones.
     var quickRows: [QuickRow] {
         let own = quickItems.map { QuickRow(id: $0, title: Self.tileTitles[$0] ?? $0, value: tileValue($0), kind: .option) }
         let fixed = Self.quickPages.map { p in
@@ -61,6 +61,7 @@ extension CameraModel {
         case "UI": pick("UI", uiMode == "PHONE" ? 0 : 1); Haptics.tap()
         case "SETTINGS": openSettings()
         case "GALLERY": openGallery()
+        case "REST": startRest()
         default: gripSetupOpen = true; Haptics.tap()
         }
     }

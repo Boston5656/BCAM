@@ -93,6 +93,7 @@ struct RootView: View {
         .onCameraCaptureEvent { event in
             if event.phase == .ended { cam.shoot() }
         }
+        .onChange(of: showSplash || asking, initial: true) { _, v in IslandTouch.blocked = v }
         .onOpenURL { url in cam.importLUTs([url]) }
         .onChange(of: phase) {
             if phase == .active { cam.reloadLooks() }

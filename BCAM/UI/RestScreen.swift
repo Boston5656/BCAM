@@ -58,13 +58,19 @@ extension CameraModel {
 struct RestKey: View {
     @ObservedObject var cam: CameraModel
     let screen: CGSize
+    @State private var held = false
     private static let icon = ["#########", "#.......#", "#.......#", "####....#", "...###..#", "##...####", "#.###....", "#...#####", "#########"]
     var body: some View {
-        ScreenKey(cols: 17, rows: 17, live: cam.hot, fps: 12, action: { cam.startRest() }) { px, t in
+        ScreenKey(cols: 17, rows: 17, live: cam.hot, fps: 12, held: held, action: {}) { px, t in
             let c = cam.hot ? (Int(t.timeIntervalSinceReferenceDate * 2) % 2 == 0 ? Theme.red : Theme.lit) : Theme.lit
             for (j, r) in Self.icon.enumerated() { for (i, k) in r.enumerated() where k == "#" { px.set(4 + i, 4 + j, c) } }
         }
+        .allowsHitTesting(false)
+        .background(IslandTouch(allowed: { !cam.restShown && cam.edit == nil && cam.export == nil && !cam.permsOpen },
+                                press: { d in held = d; if d { Haptics.tap(); Sounds.shared.safe("press") } },
+                                action: { cam.startRest() }))
         .accessibilityLabel("Rest")
+        .accessibilityAction { cam.startRest() }
         .onChange(of: screen, initial: true) { _, s in RestArt.prepare(s) }        // the case is drawn before it is needed
     }
 }

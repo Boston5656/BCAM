@@ -154,6 +154,7 @@ struct ScreenKey: View {
     var cols = 21, rows = 21
     var live = false
     var fps: Double = 30
+    var held = false                        // pressed from outside
     var onDown: (() -> Void)? = nil
     /// Finger dragged right → left across the key: runs this instead of `action`.
     var onSwipe: (() -> Void)? = nil
@@ -162,7 +163,8 @@ struct ScreenKey: View {
     @State private var pressed = false
 
     var body: some View {
-        GeometryReader { g in
+        let pressed = pressed || held
+        return GeometryReader { g in
             let ar = aspect ?? (wide ? 1.7 : 1)
             let h = min(g.size.height, g.size.width / ar)
             ZStack {
