@@ -8,7 +8,8 @@ struct EditScreen: View {
         ZStack {
             BodyBackground()
             GeometryReader { g in page(g.size) }
-            if m.intro { EditIntro { m.endIntro() }.transition(.opacity).zIndex(2) }
+            if let h = m.hack { EditHack(shot: h) { m.endHack() }.transition(.identity).zIndex(3) }
+            else if m.intro { EditIntro { m.endIntro() }.transition(.asymmetric(insertion: .identity, removal: .opacity)).zIndex(2) }
         }
         .ignoresSafeArea()
     }
@@ -18,7 +19,8 @@ struct EditScreen: View {
         let barH: CGFloat = 42
         let left: CGFloat = land ? max(56, s.width * 0.066) : 10
         let bottom: CGFloat = land ? 8 : 22
-        let bar = CGRect(x: left, y: s.height - bottom - barH, width: s.width - left - 10, height: barH)
+        let right: CGFloat = land ? 20 : 10                         // room for the thumb next to the edge of the phone
+        let bar = CGRect(x: left, y: s.height - bottom - barH, width: s.width - left - right, height: barH)
         let screen = CGRect(x: left, y: 10, width: bar.width, height: bar.minY - 8 - 10)
         return ZStack(alignment: .topLeading) {
             EditStage(m: m, size: screen.size, land: land)
@@ -54,13 +56,13 @@ private struct EditStage: View {
         let panel: CGRect
         if land {
             let w: CGFloat = curve ? min(370, W * 0.48) : 262
-            panel = CGRect(x: W - 12 - w, y: 7, width: w, height: H - 14)
+            panel = CGRect(x: W - 20 - w, y: 14, width: w, height: H - 22)
         } else {
             let h: CGFloat = curve ? min(376, H * 0.5) : 174
-            panel = CGRect(x: 12, y: H - 10 - h, width: W - 24, height: h)
+            panel = CGRect(x: 17, y: H - 12 - h, width: W - 34, height: h)
         }
         let photo: CGRect
-        if land { photo = CGRect(x: 78, y: 7, width: (showPanel ? panel.minX - 14 : W - 12) - 78, height: H - 14) }
+        if land { photo = CGRect(x: 76, y: 7, width: (showPanel ? panel.minX - 12 : W - 12) - 76, height: H - 14) }
         else { photo = CGRect(x: 4, y: 88, width: W - 8, height: (showPanel ? panel.minY - 6 : H - 14) - 88) }
         return ZStack(alignment: .topLeading) {
             EditPhoto(m: m, size: photo.size)
@@ -88,7 +90,7 @@ private struct EditStage: View {
             EditKey(icon: EIcon.compare, dim: false, skin: ESkin(m.ground), label: "Hold to see the photo before", hold: { m.comparing = $0 }) {}
                 .offset(x: at[4].x, y: at[4].y)
             SaveKey(skin: ESkin(m.ground)) { if m.ready { m.page = .save; m.hidden = false; m.runGlitch(); m.refresh() } }
-                .offset(x: land ? 5 : W - 76, y: land ? H - 52 : 42)
+                .offset(x: land ? 5 : W - 83, y: land ? H - 52 : 42)
         }
     }
 }
@@ -310,7 +312,9 @@ private struct EditBar: View {
                         if g == m.group {
                             px.pill(x, 2, w, 24)
                             px.icon(EIcon.of(g), x + 10, 9, EPix.none)
+                            px.run = m.glitch
                             px.text(g.rawValue, x + 24, 10, EPix.none)
+                            px.run = 0
                         } else {
                             let t = m.touched(g), c = x + w / 2
                             px.icon(EIcon.of(g), c - 4, 9, t ? EPix.on : EPix.mid)
@@ -354,7 +358,7 @@ struct EditIntro: View {
     var onDone: () -> Void
     @State private var start = Date()
     private static let text = Array("B•CAM - SAFELIGHT MODE セーフライト")
-    private static let end = 1.6
+    private static let end = 1.75
     private let still = UIAccessibility.isReduceMotionEnabled
 
     var body: some View {
@@ -377,12 +381,12 @@ struct EditIntro: View {
         var px = EPix(n * 6, 9, ESkin(.black))
         let white = px.ink(Color(white: 0.96)), grey = px.ink(Color(white: 0.70)), dark = px.ink(Color(white: 0.49)), run = px.ink(Color(white: 0.85)),
             red = px.ink(Theme.red), off = px.ink(Color(white: 0.22))
-        let blink = e > 1.01 && e < 1.10 && Int((e - 1.01) / 0.045) % 2 == 0
+        let blink = e > 1.26 && e < 1.35 && Int((e - 1.26) / 0.045) % 2 == 0
         let tick = Int(e / 0.045)
         for (i, ch) in Self.text.enumerated() {
-            let at = Double(i) * 0.022
+            let at = Double(i) * 0.008
             if e < at { continue }
-            let locked = e >= at + 0.19 || ch == " "
+            let locked = still || ch == " " || e >= 0.34 + Double(i) * 0.026
             let v = Int(ch.unicodeScalars.first?.value ?? 0)
             let g = locked ? ch : Glitch.pool[abs(tick * 7 + i * 13 + v) % Glitch.pool.count]
             let ink: UInt8 = !locked ? run : (ch == "•" ? red : (blink ? off : (i < 5 ? white : (i < 23 ? grey : dark))))

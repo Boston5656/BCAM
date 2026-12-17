@@ -60,6 +60,8 @@ final class EditModel: ObservableObject {
     @Published var hidden = false                       // tools folded away, picture large
     @Published var comparing = false { didSet { if comparing != oldValue { refresh() } } }
     @Published var glitch = 0
+    private var glitchRun = 0
+    @Published var hack: HackShot?                      // the page EDIT was pressed on, while it is being torn down
     @Published var intro = true
     @Published var presets: [EditRecipe] = []
     @Published var presetSel: Int?
@@ -220,7 +222,10 @@ final class EditModel: ObservableObject {
     }
 
     func step(_ f: (inout EditRecipe) -> Void) {
-        checkpoint(); change(f); Haptics.tick()
+        var r = recipe
+        f(&r)
+        if r != recipe { checkpoint(); recipe = r; refresh() }          // the same choice again is not an undo step
+        Haptics.tick()
     }
 
     func undo() { guard let r = undoStack.popLast() else { return }; redoStack.append(recipe); recipe = r; refresh(); Haptics.tick() }
@@ -310,16 +315,23 @@ final class EditModel: ObservableObject {
 
     func runGlitch() {
         guard !UIAccessibility.isReduceMotionEnabled else { glitch = 0; return }
-        glitch = 6
-        tickGlitch()
+        glitch = EPix.runFrames
+        glitchRun += 1
+        tickGlitch(glitchRun)
     }
 
-    private func tickGlitch() {
+    private func tickGlitch(_ id: Int) {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.042) { [weak self] in
-            guard let self, self.glitch > 0 else { return }
+            guard let self, id == self.glitchRun, self.glitch > 0 else { return }
             self.glitch -= 1
-            if self.glitch > 0 { self.tickGlitch() }
+            if self.glitch > 0 { self.tickGlitch(id) }
         }
+    }
+
+    func endHack() {
+        guard hack != nil else { return }
+        hack = nil
+        cam?.letEditTurn()
     }
 
     func endIntro() {
@@ -422,11 +434,19 @@ extension CameraModel {
     func openEdit(_ r: ShotRecord) {
         guard edit == nil, canEdit(r), !isRecording else { return }
         Haptics.tap()
-        AppDelegate.mask = [.portrait, .landscapeRight]             // EDIT works both ways, also from CAMERA mode
+        let e = EditModel(shot: r, cam: self)
+        if !UIAccessibility.isReduceMotionEnabled { e.hack = HackShot.take() }
+        edit = e
+        if e.hack == nil { letEditTurn() }
+    }
+
+    /// EDIT works both ways, also from CAMERA mode (only after the torn page is gone, it must not turn half way).
+    func letEditTurn() {
+        guard edit != nil else { return }
+        AppDelegate.mask = [.portrait, .landscapeRight]
         for case let scene as UIWindowScene in UIApplication.shared.connectedScenes {
             scene.windows.first?.rootViewController?.setNeedsUpdateOfSupportedInterfaceOrientations()
         }
-        edit = EditModel(shot: r, cam: self)
     }
 
     func closeEdit() {

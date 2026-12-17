@@ -39,6 +39,7 @@ struct EPanel {
         C = Int(width / EPix.q); row = land ? 18 : 16
         head = EPix(C, 20, skin)
         body = EPix(C, 260, skin)
+        head.run = m.glitch; body.run = m.glitch
         switch m.page {
         case .note(let s): body.text(s, 0, 4, EPix.on); y = 16
         case .save:
@@ -54,7 +55,6 @@ struct EPanel {
             header()
             tools(height - Self.headH)
         }
-        head.glitch(m.glitch); body.glitch(m.glitch)
     }
 
     // MARK: pieces
@@ -69,10 +69,10 @@ struct EPanel {
     private mutating func header() {
         var right = C
         func add(_ p: inout EPanel, _ s: String, _ solid: Bool, _ go: @escaping () -> Void) {
-            let w = EPix.w(s) + 12, x = right - w
-            if solid { p.head.pill(x, 2, w, 13) } else { p.head.ring(x, 2, w, 13, EPix.mid) }
-            p.head.text(s, x + 6, 5, solid ? EPix.none : EPix.on)
-            p.headHits.append(EHit(rect: CGRect(x: CGFloat(x) * EPix.q - 3, y: -6, width: CGFloat(w) * EPix.q + 6, height: 38), kind: .key(go)))
+            let w = EPix.w(s) + 14, x = right - w
+            if solid { p.head.pill(x, 1, w, 15) } else { p.head.ring(x, 1, w, 15, EPix.mid) }
+            p.head.text(s, x + 7, 5, solid ? EPix.none : EPix.on)
+            p.headHits.append(EHit(rect: CGRect(x: CGFloat(x) * EPix.q - 4, y: -14, width: CGFloat(w) * EPix.q + (right == p.C ? 20 : 8), height: 46), kind: .key(go)))
             right = x - 5
         }
         let m = self.m
@@ -149,7 +149,7 @@ struct EPanel {
         case .curve: curve(room)
         case .grade: grade()
         case .mix:
-            tabs(g.modes, m.mode[g] ?? 0) { m.mode[g] = $0; Haptics.tick() }
+            tabs(g.modes, m.mode[g] ?? 0) { m.mode[g] = $0; m.runGlitch(); Haptics.tick() }
             for p in ps { slider(p, m.key(p)) }
         case .look:
             slider(ps[0], ps[0].key)
@@ -184,7 +184,7 @@ struct EPanel {
 
     private mutating func curve(_ room: CGFloat) {
         let m = self.m, md = m.mode[.curve] ?? 0
-        tabs(EditGroup.curve.modes, md) { m.mode[.curve] = $0; Haptics.tick() }
+        tabs(EditGroup.curve.modes, md) { m.mode[.curve] = $0; m.runGlitch(); Haptics.tick() }
         let rows = max(60, Int((room / Q).rounded(.down)) - y - 3 - 20 - row - 2), n = C, top = y
         let graph = CGRect(x: 0, y: CGFloat(top) * Q, width: CGFloat(n) * Q, height: CGFloat(rows) * Q)
         plates.append(graph)
@@ -249,13 +249,13 @@ struct EPanel {
         let d: CGFloat = land ? 82 : 98, gap = (W - d * 3) / 2
         let names = land ? ["SHADOW", "MID", "HIGH"] : ["SHADOW", "MIDTONE", "HIGHLIGHT"]
         for z in 0..<3 {
-            let r = CGRect(x: CGFloat(z) * (d + gap), y: 0, width: d, height: d)
+            let r = CGRect(x: CGFloat(z) * (d + gap), y: 4.5, width: d, height: d)
             discs.append((z, r))
             hits.append(EHit(rect: r.insetBy(dx: -4, dy: 0), kind: .wheel(z, d / CGFloat(EWheel.n) * (CGFloat(EWheel.n - 1) / 2 - 5))))
             let w = EPix.w(names[z]), x = max(0, min(C - w, Int((r.midX / Q).rounded()) - w / 2))
-            body.text(names[z], x, Int((d / Q).rounded(.up)) + 3, z == cur ? EPix.on : EPix.mid)
+            body.text(names[z], x, Int((d / Q).rounded(.up)) + 6, z == cur ? EPix.on : EPix.mid)
         }
-        y = Int((d / Q).rounded(.up)) + 13
+        y = Int((d / Q).rounded(.up)) + 16
         for p in EditGroup.grade.params { slider(p, m.key(p)) }
     }
 
@@ -330,7 +330,7 @@ struct EditPanelView: View {
         ZStack(alignment: .topLeading) {
             Canvas { ctx, sz in p.draw(ctx, sz, scroll: s) }
                 .frame(width: size.width, height: size.height)
-                .contentShape(Rectangle())
+                .contentShape(Rectangle().inset(by: -14))
                 .gesture(DragGesture(minimumDistance: 0)
                     .updating($touching) { _, st, _ in st = true }
                     .onChanged { v in move(v, p, s, maxScroll) }

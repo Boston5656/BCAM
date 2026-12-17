@@ -7,6 +7,8 @@ struct EPix {
     private(set) var cols: Int, rows: Int
     var a: [UInt8]
     var inks: [Color]
+    static let runFrames = 14            // × 42 ms
+    var run = 0                          // > 0: letters run and lock in left → right, like a changed value on the camera page
 
     init(_ cols: Int, _ rows: Int, _ s: ESkin) {
         self.cols = max(1, cols); self.rows = max(1, rows)
@@ -28,7 +30,13 @@ struct EPix {
 
     mutating func text(_ s: String, _ x: Int, _ y: Int, _ i: UInt8) {
         var cx = x
-        for ch in s {
+        let e = (Self.runFrames - run) * 42, late = 60 + (y / 7) % 3 * 30
+        for (n, c) in s.enumerated() {
+            var ch = c
+            if run > 0, c != " ", e <= late + min(n, 9) * 45 {
+                let v = Int(c.unicodeScalars.first?.value ?? 0)
+                ch = Glitch.pool[abs(run * 7 + n * 13 + y * 5 + v) % Glitch.pool.count]
+            }
             let g = Font7.glyph(ch)
             for j in 0..<7 { for k in 0..<5 where g[j * 5 + k] { set(cx + k, y + j, i) } }
             cx += 6
@@ -59,26 +67,6 @@ struct EPix {
         for j in 0..<h { for k in 0..<w where inside(k, j) {
             if !(inside(k - 1, j) && inside(k + 1, j) && inside(k, j - 1) && inside(k, j + 1)) { set(x + k, y + j, i) }
         } }
-    }
-
-    /// Rows slip sideways, dots drop out, some flare white. `n` 6 … 1.
-    mutating func glitch(_ n: Int) {
-        guard n > 0 else { return }
-        let flare = ink(.white)
-        func rnd(_ v: Double) -> Double { let s = sin(v * 91.7 + Double(n) * 37.3) * 43758.5; return s - s.rounded(.down) }
-        var o = [UInt8](repeating: 0, count: a.count)
-        let N = Double(n)
-        for y in 0..<rows {
-            let band = Double(y / 5), slip = rnd(band + 3) < 0.16 + N * 0.1 ? Int(((rnd(band * 5 + 9) - 0.5) * N * 7).rounded()) : 0
-            let white = rnd(band * 2 + 50) < N * 0.035
-            for x in 0..<cols {
-                let v = a[y * cols + x]
-                if v == 0 || rnd(Double(x) * 3.1 + Double(y) * 7.7) < N * 0.045 { continue }
-                let nx = x + slip
-                if nx >= 0, nx < cols { o[y * cols + nx] = white ? flare : v }
-            }
-        }
-        a = o
     }
 
     func draw(_ ctx: GraphicsContext, at o: CGPoint = .zero, pitch q: CGFloat = EPix.q) {
