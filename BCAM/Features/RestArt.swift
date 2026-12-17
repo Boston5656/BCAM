@@ -193,44 +193,13 @@ struct RestArt {
                        bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue), provider: d, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
     }
 
-    // MARK: a photo made of dots
+    // MARK: photo
 
-    static let pitch: CGFloat = 3
-
-    /// Background. `led` = one colour, otherwise the photo's own.
-    static func dots(_ img: CGImage, _ box: CGSize, led: UIColor?, scale: CGFloat) -> UIImage? {
-        let cols = Int((box.width / pitch).rounded(.up)), rows = Int((box.height / pitch).rounded(.up))
-        guard cols > 4, rows > 4, img.width > 0, img.height > 0 else { return nil }
-        var d = [UInt8](repeating: 0, count: cols * rows * 4)
-        let ok: Bool = d.withUnsafeMutableBytes { b in
-            guard let c = CGContext(data: b.baseAddress, width: cols, height: rows, bitsPerComponent: 8, bytesPerRow: cols * 4, space: CGColorSpaceCreateDeviceRGB(),
-                                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
-            let k = max(CGFloat(cols) / CGFloat(img.width), CGFloat(rows) / CGFloat(img.height)), w = CGFloat(img.width) * k, h = CGFloat(img.height) * k
-            c.interpolationQuality = .high
-            c.draw(img, in: CGRect(x: (CGFloat(cols) - w) / 2, y: (CGFloat(rows) - h) / 2, width: w, height: h))
-            return true
-        }
-        guard ok else { return nil }
-        var lum = [Float](repeating: 0, count: cols * rows)
-        for i in 0..<lum.count { lum[i] = (Float(d[i * 4]) * 0.3 + Float(d[i * 4 + 1]) * 0.59 + Float(d[i * 4 + 2]) * 0.11) / 255 }
-        let top = max(0.04, lum.sorted()[Int(Float(lum.count - 1) * 0.985)])
+    /// Background: upright, filling the window, exactly as many pixels as it needs.
+    static func fit(_ img: UIImage, _ box: CGSize, scale: CGFloat) -> UIImage? {
+        guard box.width > 4, box.height > 4, img.size.width > 0, img.size.height > 0 else { return nil }
         let f = UIGraphicsImageRendererFormat.preferred(); f.scale = scale; f.opaque = true
-        return UIGraphicsImageRenderer(size: CGSize(width: CGFloat(cols) * pitch, height: CGFloat(rows) * pitch), format: f).image { r in
-            let c = r.cgContext
-            c.setFillColor(gray(0.008)); c.fill(CGRect(x: 0, y: 0, width: CGFloat(cols) * pitch, height: CGFloat(rows) * pitch))
-            for j in 0..<rows { for i in 0..<cols {
-                let n = j * cols + i, v = pow(min(1, lum[n] / top), 0.72)
-                if v < 0.02 { continue }
-                let radius: CGFloat
-                if let led { c.setFillColor(led.withAlphaComponent(CGFloat(0.25 + 0.75 * v)).cgColor); radius = CGFloat(0.25 + 1.2 * v) }
-                else {
-                    let up = CGFloat(lum[n] > 0.004 ? min(4, max(v, 0.2) / lum[n] * 1.06) : 1) / 255
-                    c.setFillColor(red: min(1, CGFloat(d[n * 4]) * up), green: min(1, CGFloat(d[n * 4 + 1]) * up), blue: min(1, CGFloat(d[n * 4 + 2]) * up), alpha: 1)
-                    radius = CGFloat(0.72 + 0.66 * v)
-                }
-                let x = (CGFloat(i) + 0.5) * pitch, y = (CGFloat(j) + 0.5) * pitch
-                c.fillEllipse(in: CGRect(x: x - radius, y: y - radius, width: radius * 2, height: radius * 2))
-            } }
-        }
+        let k = max(box.width / img.size.width, box.height / img.size.height), w = img.size.width * k, h = img.size.height * k
+        return UIGraphicsImageRenderer(size: box, format: f).image { _ in img.draw(in: CGRect(x: (box.width - w) / 2, y: (box.height - h) / 2, width: w, height: h)) }
     }
 }

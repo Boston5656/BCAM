@@ -38,12 +38,17 @@ struct IslandTouch: UIViewRepresentable {
         }
         func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
 
+        private var sideways: Bool { window.map { $0.bounds.width > $0.bounds.height } ?? false }
+
         @objc private func moved(_ r: UILongPressGestureRecognizer) {
             switch r.state {
-            case .began: owner?.press(true)
+            case .began:
+                owner?.press(true)
+                // held sideways the key is under the edge of the hand and iOS may take the touch away before it ends: go at once
+                if sideways { DispatchQueue.main.asyncAfter(deadline: .now() + 0.09) { [weak self] in self?.owner?.press(false); self?.owner?.action() } }
             case .ended:
                 owner?.press(false)
-                if near(r.location(in: nil), 30) { owner?.action() }
+                if !sideways, near(r.location(in: nil), 30) { owner?.action() }
             case .cancelled, .failed: owner?.press(false)
             default: break
             }

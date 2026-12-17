@@ -1,7 +1,7 @@
 import Photos
 import SwiftUI
 
-// REST: the camera is off, two shells close over it and the photos taken go round as dots.
+// REST: the camera is off, two shells close over it and the photos taken go round in its window.
 
 extension CameraModel {
     func startRest() {
@@ -75,20 +75,20 @@ struct RestKey: View {
     }
 }
 
-/// The photos on the rest screen, each turned into dots once.
+/// The photos on the rest screen.
 final class RestShow: ObservableObject {
     @Published private(set) var now: UIImage?
     @Published private(set) var old: UIImage?
     @Published private(set) var since = Date()
     private(set) var id: String?
     private var list: [String] = [], at = 0
-    private var box = CGSize.zero, mono = false, scale: CGFloat = 3
+    private var box = CGSize.zero, scale: CGFloat = 3
     private var ticket = 0, running = false
     private let q = DispatchQueue(label: "bcam.rest", qos: .utility)
 
-    func start(_ box: CGSize, mono: Bool) {
-        let same = running && box == self.box && mono == self.mono
-        self.box = box; self.mono = mono; scale = UIScreen.main.scale
+    func start(_ box: CGSize) {
+        let same = running && box == self.box
+        self.box = box; scale = UIScreen.main.scale
         if same { return }
         running = true
         if list.isEmpty { list = GalleryStore.shared.items.prefix(80).map { $0.id } }
@@ -103,19 +103,14 @@ final class RestShow: ObservableObject {
         ticket += 1
         guard running, !list.isEmpty, tries < 6 else { return }
         at = ((at + d) % list.count + list.count) % list.count
-        let t = ticket, id = list[at], box = box, scale = scale, led: UIColor? = mono ? UIColor(Theme.lit) : nil
+        let t = ticket, id = list[at], box = box, scale = scale
         guard let a = GalleryStore.asset(id) else { load(d == 0 ? 1 : d, tries: tries + 1); return }
         let o = PHImageRequestOptions()
         o.deliveryMode = .highQualityFormat; o.isNetworkAccessAllowed = true; o.resizeMode = .fast
-        PHImageManager.default().requestImage(for: a, targetSize: CGSize(width: 420, height: 420), contentMode: .aspectFill, options: o) { [weak self] img, _ in
+        PHImageManager.default().requestImage(for: a, targetSize: CGSize(width: box.width * scale, height: box.height * scale), contentMode: .aspectFill, options: o) { [weak self] img, _ in
             guard let self else { return }
             self.q.async {
-                // upright first: a CGImage alone forgets how the phone was held
-                let up: CGImage? = img.flatMap { i in
-                    let f = UIGraphicsImageRendererFormat.default(); f.scale = 1
-                    return UIGraphicsImageRenderer(size: i.size, format: f).image { _ in i.draw(at: .zero) }.cgImage
-                }
-                let pic = up.flatMap { RestArt.dots($0, box, led: led, scale: scale) }
+                let pic = img.flatMap { RestArt.fit($0, box, scale: scale) }
                 DispatchQueue.main.async {
                     guard t == self.ticket, self.running else { return }
                     guard let pic else { self.load(d == 0 ? 1 : d, tries: tries + 1); return }
@@ -137,7 +132,6 @@ struct RestScreen: View {
     @State private var lit = false
     @State private var run = 0
     @State private var metal = RestMetal.now
-    @State private var mono = UserDefaults.standard.bool(forKey: "bcam.rest.mono")
     @State private var down: Int?                                   // key under the finger
     @State private var held = 0
     @State private var pressed = false
@@ -178,7 +172,7 @@ struct RestScreen: View {
             .frame(width: g.size.width, height: g.size.height)
             .contentShape(Rectangle())
             .gesture(touch(geo))
-            .onChange(of: g.size) { if lit { show.start(geo.window.size, mono: mono) } }
+            .onChange(of: g.size) { if lit { show.start(geo.window.size) } }
             .onChange(of: cam.restLeaving) { _, v in if v { open() } }
             .onChange(of: touching) { _, t in if !t { pressed = false; done = false; down = nil; held += 1 } }
             .onAppear { close(geo) }
@@ -204,7 +198,7 @@ struct RestScreen: View {
             moving = false
             cam.restClosed = true
             withAnimation(.easeOut(duration: 0.5)) { lit = true }
-            show.start(geo.window.size, mono: mono)
+            show.start(geo.window.size)
             letters()
             wake()
         }
@@ -334,11 +328,6 @@ struct RestScreen: View {
                 }
                 guard hypot(d.width, d.height) < 12 else { return }
                 if let k { if k == 0 { cam.endRest() } else { cam.restToEdit(show.id) }; return }
-                if geo.window.contains(v.location) {
-                    mono.toggle(); UserDefaults.standard.set(mono, forKey: "bcam.rest.mono")
-                    Haptics.tick(); Sounds.shared.safe(mono ? "split1" : "split0")
-                    show.start(geo.window.size, mono: mono)
-                }
             }
     }
 
@@ -349,43 +338,32 @@ struct RestScreen: View {
     }
 }
 
-/// One photo gives way to the next, dot by dot.
+/// The next photo comes up softly over the last one.
 private struct RestPhoto: View {
     @ObservedObject var show: RestShow
     let empty: Bool
-    @State private var busy = false
-    private static let length = 1.2
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !busy)) { tl in
-            Canvas { ctx, size in
-                guard let now = show.now else {
-                    if empty {
-                        var px = EPix(EPix.w("NO PHOTOS YET"), 7, ESkin(.black)); px.text("NO PHOTOS YET", 0, 0, EPix.mid)
-                        let q = min(2, size.width * 0.8 / CGFloat(px.cols))
-                        px.draw(ctx, at: CGPoint(x: (size.width - CGFloat(px.cols) * q) / 2, y: size.height * 0.4), pitch: q)
-                    }
-                    return
+        ZStack {
+            Color(white: 0.008)
+            if let old = show.old { Image(uiImage: old).resizable() }
+            if let now = show.now { Rise(image: now).id(show.since) }
+            else if empty {
+                Canvas { ctx, size in
+                    var px = EPix(EPix.w("NO PHOTOS YET"), 7, ESkin(.black)); px.text("NO PHOTOS YET", 0, 0, EPix.mid)
+                    let q = min(2, size.width * 0.8 / CGFloat(px.cols))
+                    px.draw(ctx, at: CGPoint(x: (size.width - CGFloat(px.cols) * q) / 2, y: size.height * 0.4), pitch: q)
                 }
-                let e = busy ? tl.date.timeIntervalSince(show.since) / Self.length : 1
-                if e >= 1 { ctx.draw(Image(uiImage: now), in: CGRect(origin: .zero, size: now.size)); return }
-                // two dots form a cell, every cell has its moment
-                let c = RestArt.pitch * 2, cols = Int(size.width / c) + 1, rows = Int(size.height / c) + 1
-                var out = Path(), still = Path()
-                for j in 0..<rows { for i in 0..<cols {
-                    let n = sin(Double(i) * 12.9898 + Double(j) * 78.233) * 43758.5453, r = n - n.rounded(.down)
-                    let at = (Double(i) / Double(cols) * 0.55 + Double(j) / Double(rows) * 0.45) * 0.62 + r * 0.22
-                    let box = CGRect(x: CGFloat(i) * c, y: CGFloat(j) * c, width: c, height: c)
-                    if e > at + 0.14 { out.addRect(box) } else if e < at { still.addRect(box) }                       // dark for a moment in between
-                } }
-                if let old = show.old { var a = ctx; a.clip(to: still); a.draw(Image(uiImage: old), in: CGRect(origin: .zero, size: old.size)) }
-                var b = ctx; b.clip(to: out); b.draw(Image(uiImage: now), in: CGRect(origin: .zero, size: now.size))
             }
         }
-        .background(Color(white: 0.008))
-        .onChange(of: show.since) { _, s in
-            busy = true
-            DispatchQueue.main.asyncAfter(deadline: .now() + Self.length + 0.1) { if show.since == s { busy = false } }
+    }
+
+    private struct Rise: View {
+        let image: UIImage
+        @State private var up = false
+        var body: some View {
+            Image(uiImage: image).resizable().opacity(up ? 1 : 0)
+                .onAppear { withAnimation(.easeInOut(duration: 0.9)) { up = true } }
         }
     }
 }
