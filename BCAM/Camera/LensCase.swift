@@ -63,6 +63,7 @@ extension CameraModel {
     /// Zoom factor kept inside the camera's range and the mounted lens.
     func clampZoom(_ z: CGFloat) -> CGFloat {
         if stereoMode { return zoomBase }                 // 3D needs both lenses: always 24 mm
+        if trioMode { return 1 }                          // TRIO looks through the widest lens
         var v = max(1, min(zoomBase * 40, z))
         if !isFrontLens, let L = mountedLens {
             v = max(L.a / 24 * zoomBase, min(L.b / 24 * zoomBase, v))
@@ -94,10 +95,11 @@ extension CameraModel {
         Haptics.tick()
     }
 
-    var mpNow: Int { LensProfile.mp(focalNow) }
+    var mpNow: Int { trioMode ? (trioBig ? 48 : 12) : LensProfile.mp(focalNow) }
     /// "70-200 · 85MM 4MP" / "35MM 23MP"
     var lensHeader: String {
         if isFrontLens { return "FRONT" }
+        if trioMode { return "TRIO 3 X \(mpNow)MP" }
         let f = "\(Int(focalNow.rounded()))MM \(mpNow)MP"
         return lensName.map { "\($0) · " + f } ?? f
     }

@@ -19,7 +19,7 @@ struct ShotJob {
     let heif: Bool
     let wm: WatermarkStyle
     let keepOriginal: Bool
-    let number: Int
+    var number: Int
     let fx: Int
     var lens: String? = nil
     var focal = 0
@@ -30,6 +30,7 @@ struct ShotJob {
     var swap = false
     var cam = false                 // 3DCAM
     var mist = 0
+    var trio = false                // three lenses, one photo each
     var place: CLLocation? = nil    // only with GPS switched on and allowed
 }
 
@@ -51,7 +52,7 @@ final class CameraModel: NSObject, ObservableObject {
     static let tileTitles = ["EV": "EXPOSURE", "WB": "WHITE BAL", "LOOK": "LOOK / LUT", "WMARK": "WATERMARK", "KEEP": "KEEP ORIGINAL",
                              "LUT+": "IMPORT LUT", "GRIP": "GRIP", "GALLERY": "GALLERY", "FAVONLY": "LUT LIST", "VRES": "VIDEO RES", "FPS": "VIDEO FPS", "FX": "EFFECT", "MODE": "MODE", "NAME": "LED NAME", "PILL": "— KEY", "BODY": "BODY", "DOTS": "DOT COLOUR", "SLIDER": "SCROLL STRIP", "UI": "UI MODE", "SHUTFX": "SHUTTER FX", "TIMER": "SELF-TIMER", "QUICK": "QUICK MENU", "MIST": "FILTER", "3DVIEWS": "3DCAM VIEWS", "3DDEPTH": "3D TILT", "3DSPEED": "3DCAM SPEED", "3DOUT": "3DCAM FILE", "3DIMPORT": "IMPORT 3D", "3DSWAP": "3D EYES", "CIRCLEBG": "CIRCLE EDGE", "LEARN": "ANOTHER GRIP", "LENSTEST": "LENS TEST", "ABOUT": "VERSION", "PERMS": "PERMISSIONS", "GPS": "GPS IN PHOTOS"]
     static let tileHints = ["EV": "RING", "SHUTTER": "LEFT KNOB", "ISO": "RIGHT KNOB", "LOOK": "ALL LUTS", "GRIP": "WHAT EACH KNOB DOES ›", "LEARN": "CHOOSE · TEACH ›", "LENSTEST": "WHAT THIS PHONE CAN DO ›",
-                            "LUT+": ".CUBE · .PNG", "GALLERY": "PHOTOS ›", "WMARK": "WATERMARK", "KEEP": "SAVE CLEAN COPY", "FAVONLY": "★ ONLY", "FLASH": "LED / SCREEN", "RESET": "EXPOSURE · LOOK · FRAME", "MODE": "PHOTO · VIDEO · 3D · 3DCAM", "NAME": "BOTTOM BAR", "PILL": "KEY FACE", "BODY": "SILVER / BLACK / WHITE", "DOTS": "ALL DISPLAYS", "SLIDER": "STRIP CONTROLS", "ABOUT": "LENS · SENSOR", "UI": "CAMERA / PHONE", "SHUTFX": "PHONE KEY", "TIMER": "OFF · 3S · 10S", "FX": "VHS · COMPACT · 8BIT", "QUICK": "CHOOSE ITEMS", "3DDEPTH": "HOW FAR IT MOVES", "3DSPEED": "LOOP", "3DVIEWS": "2 = REAL PHOTOS ONLY", "MIST": "BLACK MIST · WHITE MIST", "3DOUT": "VIDEO / GIF", "3DIMPORT": "IPHONE SPATIAL PHOTO", "3DSWAP": "IF DEPTH LOOKS INSIDE OUT", "CIRCLEBG": "RATIO › CIRCLE", "PERMS": "WHAT IOS ALLOWS ›", "GPS": "PHOTOS MAP", "RATIO": "SHAPE"]
+                            "LUT+": ".CUBE · .PNG", "GALLERY": "PHOTOS ›", "WMARK": "WATERMARK", "KEEP": "SAVE CLEAN COPY", "FAVONLY": "★ ONLY", "FLASH": "LED / SCREEN", "RESET": "EXPOSURE · LOOK · FRAME", "MODE": "PHOTO · VIDEO · 3D · TRIO", "NAME": "BOTTOM BAR", "PILL": "KEY FACE", "BODY": "SILVER / BLACK / WHITE", "DOTS": "ALL DISPLAYS", "SLIDER": "STRIP CONTROLS", "ABOUT": "LENS · SENSOR", "UI": "CAMERA / PHONE", "SHUTFX": "PHONE KEY", "TIMER": "OFF · 3S · 10S", "FX": "VHS · COMPACT · 8BIT", "QUICK": "CHOOSE ITEMS", "3DDEPTH": "HOW FAR IT MOVES", "3DSPEED": "LOOP", "3DVIEWS": "2 = REAL PHOTOS ONLY", "MIST": "BLACK MIST · WHITE MIST", "3DOUT": "VIDEO / GIF", "3DIMPORT": "IPHONE SPATIAL PHOTO", "3DSWAP": "IF DEPTH LOOKS INSIDE OUT", "CIRCLEBG": "RATIO › CIRCLE", "PERMS": "WHAT IOS ALLOWS ›", "GPS": "PHOTOS MAP", "RATIO": "SHAPE"]
     static let evValues: [Float] = (-9...9).map { Float((Double($0) / 3.0 * 10).rounded() / 10) }
     static let wbValues = [0] + Array(stride(from: 2300, through: 10000, by: 100))
     static let ratios: [(Int, Int)] = [(16, 9), (4, 3), (3, 2), (1, 1), (21, 9), (5, 4), (16, 10), (185, 100), (239, 100), (143, 100), (3, 4), (9, 16), (1, 1)]
@@ -145,6 +146,11 @@ final class CameraModel: NSObject, ObservableObject {
     @Published var mistIdx = max(0, min(Mist.names.count - 1, UserDefaults.standard.integer(forKey: "bcam.mist"))) { didSet { UserDefaults.standard.set(mistIdx, forKey: "bcam.mist") } }
     var mistLevel = 0                                   // videoQ
     var stereoDevice: AVCaptureDevice?
+    @Published var trioMode = false
+    @Published var trioBig = UserDefaults.standard.bool(forKey: "bcam.trioBig")      // 48MP one by one instead of 12MP at once
+    @Published var trioBusy = false                                 // the 48MP photos are being taken
+    var trioDevice: AVCaptureDevice?
+    var trioPairOn = false, trioRun: TrioRun?, trioGot: [Int64: Int] = [:]           // sessionQ only
     var stereoZoomBack: CGFloat = 2
     var stereoParts: [Int64: [(Data, Bool)]] = [:]      // sessionQ only: (photo, from the ultra wide?)
     var exporting = false
@@ -335,6 +341,7 @@ final class CameraModel: NSObject, ObservableObject {
     func selectLens(_ i: Int) {
         guard lenses.indices.contains(i) else { return }
         if stereoMode { say("3D • 24MM ONLY"); return }
+        if trioMode { say("TRIO • ALL 3 LENSES"); return }
         let o = lenses[i]
         lensIdx = i
         zoomBase = o.base
@@ -348,6 +355,7 @@ final class CameraModel: NSObject, ObservableObject {
         if stereoMode, let d = stereoDevice {
             return (d, d.virtualDeviceSwitchOverVideoZoomFactors.first.map { CGFloat(truncating: $0) } ?? 2)     // where the main lens takes over
         }
+        if trioMode, let r = trioRoute() { return r }
         guard lenses.indices.contains(lensIdx) else { return nil }
         let o = lenses[lensIdx]
         if o.device.position == .front || !routePhysical || backPhysical.isEmpty { return (o.device, zoom) }
@@ -366,7 +374,8 @@ final class CameraModel: NSObject, ObservableObject {
         let same = activeDevice === d
         if !same { routeDevice = d; renderer.beginHop() }
         sessionQ.async {
-            if self.device !== d { self.configure(d) }
+            if self.trioRun != nil { return }                        // the 48MP photos come first, the route is set again after them
+            if self.device !== d || self.trioPairOn != (self.trioMode && !self.trioBig) { self.configure(d) }
             guard let cur = self.device, (try? cur.lockForConfiguration()) != nil else { return }
             defer { cur.unlockForConfiguration() }
             let v = max(cur.minAvailableVideoZoomFactor, min(cur.maxAvailableVideoZoomFactor, z))
@@ -416,7 +425,9 @@ final class CameraModel: NSObject, ObservableObject {
     /// sessionQ
     func configure(_ dev: AVCaptureDevice) {
         session.beginConfiguration()
-        let pairWanted = stereoMode && dev === stereoDevice
+        let trioPair = trioMode && !trioBig && dev === trioDevice
+        trioPairOn = trioPair
+        let pairWanted = stereoMode && dev === stereoDevice || trioPair
         if photoOut.isVirtualDeviceConstituentPhotoDeliveryEnabled && !pairWanted { photoOut.isVirtualDeviceConstituentPhotoDeliveryEnabled = false }
         let preset = presetForMode(dev)
         session.sessionPreset = session.canSetSessionPreset(preset) ? preset : .high
@@ -924,7 +935,7 @@ final class CameraModel: NSObject, ObservableObject {
     /// Swipe up/down on the viewfinder: front ↔ back camera.
     func toggleFront() {
         guard !lenses.isEmpty else { return }
-        if stereoMode { say("3D • BACK CAMERA ONLY"); return }
+        if stereoMode || trioMode { say(trioMode ? "TRIO • BACK CAMERA ONLY" : "3D • BACK CAMERA ONLY"); return }
         let isFront = lenses.indices.contains(lensIdx) && lenses[lensIdx].device.position == .front
         let target: Int?
         if isFront {
@@ -978,6 +989,7 @@ final class CameraModel: NSObject, ObservableObject {
         case "LOOK": return looks.indices.contains(lookIdx) ? looks[lookIdx].name : "STD"
         case "RATIO": return Self.ratioNames[max(0, min(Self.ratioNames.count - 1, ratioIdx))]
         case "FILE": return Self.files[fileIdx]
+        case "MP" where trioMode: return trioBig ? "48MP" : "12MP"
         case "MP": return mpValues.indices.contains(mpIdx) ? "\(Self.mpOf(mpValues[mpIdx]))MP" : "--MP"
         case "GRID": return Self.grids.indices.contains(gridIdx) ? Self.grids[gridIdx] : "OFF"
         case "LENS": return lenses.indices.contains(lensIdx) ? lenses[lensIdx].label : "--"
@@ -1138,7 +1150,7 @@ final class CameraModel: NSObject, ObservableObject {
     func shoot() {
         if backToCamera() { return }
         let now = CACurrentMediaTime()
-        guard now - lastShot > 0.45, device != nil else { return }
+        guard now - lastShot > 0.45, device != nil, !trioBusy else { return }
         lastShot = now
         if videoMode { toggleRecording(); return }
         let screenFlashNeeded = wantsScreenFlash()
@@ -1149,11 +1161,12 @@ final class CameraModel: NSObject, ObservableObject {
         let job = ShotJob(look: looks.indices.contains(lookIdx) ? looks[lookIdx] : Look.standard,
                           ratio: Self.ratios[ratioIdx], heif: fileIdx == 0,
                           wm: WatermarkStyle(rawValue: wmStyle) ?? .off, keepOriginal: keepOriginal, number: shots + 1, fx: fxIdx,
-                          lens: isFrontLens || stereoMode ? nil : lensName, focal: Int(focalNow.rounded()),
+                          lens: isFrontLens || stereoMode || trioMode ? nil : lensName, focal: Int(focalNow.rounded()),
                           circle: isCircle ? circleBG : nil, stereo: stereoMode, angle: captureAngle,
-                          focus: shotFocus(), swap: stereoSwap, cam: stereoCam, mist: mistIdx, place: Locator.shared.current)
+                          focus: shotFocus(), swap: stereoSwap, cam: stereoCam, mist: mistIdx, trio: trioMode, place: Locator.shared.current)
         let dims: CMVideoDimensions? = mpValues.indices.contains(mpIdx) ? mpValues[mpIdx] : nil
         let angle = captureAngle
+        if job.trio { shootTrio(job); return }
         if job.stereo { sessionQ.async { self.captureStereo(job, flash: flashMode) }; return }
         sessionQ.asyncAfter(deadline: .now() + (screenFlashNeeded ? 0.35 : 0)) {
             let codec: AVVideoCodecType = job.heif ? .hevc : .jpeg
@@ -1289,7 +1302,7 @@ final class CameraModel: NSObject, ObservableObject {
         store.set(wmStyle, forKey: "bcam.wm")
         for (k, v) in [("fx", fxIdx), ("flash", flashIdx), ("vres", vresIdx), ("fps", fpsIdx)] { store.set(v, forKey: "bcam." + k) }
         store.set(videoMode, forKey: "bcam.video")
-        store.set(stereoMode, forKey: "bcam.was3D")
+        store.set(stereoMode || trioMode, forKey: "bcam.was3D")
         store.set(favOnly, forKey: "bcam.favOnly")
         store.set(keepOriginal, forKey: "bcam.keep")
     }
@@ -1392,6 +1405,7 @@ extension CameraModel: AVCapturePhotoCaptureDelegate {
         let job = sessionQ.sync { () -> ShotJob? in
             guard let j = jobs[id] else { return nil }
             if j.stereo { if error == nil { stereoPart(photo, j) }; return nil }      // comes twice: once per lens
+            if j.trio { return error == nil ? trioPart(photo, j) : nil }                // three photos for one press
             jobs[id] = nil
             return j
         }
@@ -1401,6 +1415,7 @@ extension CameraModel: AVCapturePhotoCaptureDelegate {
 
     func photoOutput(_ output: AVCapturePhotoOutput, didFinishCaptureFor resolvedSettings: AVCaptureResolvedPhotoSettings, error: Error?) {
         let id = resolvedSettings.uniqueID
+        sessionQ.async { if self.jobs[id]?.trio == true { self.trioCaptured(id) } }
         sessionQ.async { if let j = self.jobs[id], j.stereo { self.finishStereo(id, j) } }        // only one lens (or none) delivered
     }
 }

@@ -67,6 +67,7 @@ extension CameraModel {
         case "FLASH": return Self.flashNames
         case "RATIO": return Self.ratioNames
         case "FILE": return Self.files
+        case "MP" where trioMode: return ["12MP", "48MP"]
         case "MP":
             var l = mpValues.map { "\(Self.mpOf($0))MP" }
             if !videoMode, !isFront, !backPhysical.isEmpty, !mpValues.contains(where: { Self.mpOf($0) >= 40 }) { l.append("48MP") }
@@ -111,6 +112,7 @@ extension CameraModel {
         case "FLASH": return flashIdx
         case "RATIO": return ratioIdx
         case "FILE": return fileIdx
+        case "MP" where trioMode: return trioBig ? 1 : 0
         case "MP": return mpWant >= 40 && !mpValues.contains(where: { Self.mpOf($0) >= 40 }) ? optionList("MP").count - 1 : mpIdx
         case "GRID": return gridIdx
         case "LENS", "ZOOM": return max(0, lensIdx)
@@ -162,6 +164,7 @@ extension CameraModel {
         case "FLASH": flashIdx = i
         case "RATIO": ratioIdx = i
         case "FILE": fileIdx = i
+        case "MP" where trioMode: setTrioBig(i == 1)
         case "MP":
             let label = optionList("MP")[i]
             mpWant = Int(label.dropLast(2)) ?? 24
@@ -540,6 +543,7 @@ extension CameraModel {
     var focalText: String {
         guard lenses.indices.contains(lensIdx) else { return "--MM" }
         if lenses[lensIdx].device.position == .front { return "FRONT" }
+        if trioMode { return "TRIO" }
         return "\(Int((24 * zoom / max(zoomBase, 0.01)).rounded()))MM"
     }
 
@@ -564,7 +568,7 @@ extension CameraModel {
         if optionMode != nil || galleryOpen || settingsOpen || gripSetupOpen { nextMode(); return }
         if menuOpen { activateQuick(quickSel); return }
         guard !isRecording else { Haptics.tick(); return }
-        setCaptureMode((captureMode + 1) % 4)
+        setCaptureMode((captureMode + 1) % Self.modeNames.count)
         animateModeKey()
     }
 

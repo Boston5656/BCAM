@@ -31,6 +31,7 @@ struct Viewfinder: View {
                 Group {
                     if cam.isCircle { CircleShade(colour: cam.circleBG == 1 ? .white : .black) }
                     GridOverlay(kind: CameraModel.grids[cam.gridIdx])
+                    if cam.trioMode, !cam.trioBusy { TrioFrames(frames: cam.trioFrames) }
                     AFOverlay(target: cam.afTarget, stamp: cam.afStamp)
                     FocusMark(color: cam.afLocked ? Theme.accent : Theme.lit)
                         .frame(width: 30, height: 30)

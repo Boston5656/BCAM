@@ -6,10 +6,10 @@ import UIKit
 
 // 3D mode: main lens + ultra wide in one press → both eyes, depth, a spatial photo for Photos and a loop to share.
 extension CameraModel {
-    static let modeNames = ["PHOTO", "VIDEO", "3D", "3DCAM"]
+    static let modeNames = ["PHOTO", "VIDEO", "3D", "3DCAM", "TRIO"]
     static let circleNames = ["BLACK", "WHITE", "CLEAR PNG"]
 
-    var captureMode: Int { stereoMode ? (stereoCam ? 3 : 2) : (videoMode ? 1 : 0) }
+    var captureMode: Int { trioMode ? 4 : stereoMode ? (stereoCam ? 3 : 2) : (videoMode ? 1 : 0) }
 
     func say(_ s: String, _ t: Double = 2.5) {
         toast = s
@@ -19,29 +19,37 @@ extension CameraModel {
     /// Each mode keeps its own picture shape (3D starts with 3:4, like the Reto).
     func setCaptureMode(_ m: Int) {
         let old = captureMode
-        guard m != old, (0...3).contains(m), !isRecording else { return }
-        if m >= 2 {
+        guard m != old, Self.modeNames.indices.contains(m), !isRecording, !trioBusy else { return }
+        func family(_ k: Int) -> Int { k == 4 ? 2 : (k >= 2 ? 1 : 0) }           // 0 one lens · 1 both eyes · 2 three lenses
+        if family(m) == 1 {
             guard let d = AVCaptureDevice.default(.builtInDualWideCamera, for: .video, position: .back) else { say("3D NOT SUPPORTED"); return }
             stereoDevice = d
-            if isFrontLens { afTarget = nil; selectLens(lenses.indices.contains(lastBackIdx) ? lastBackIdx : 0) }
+        } else if m == 4 {
+            let back = lenses.first { $0.device.position == .back }?.device
+            guard let d = back ?? AVCaptureDevice.default(.builtInTripleCamera, for: .video, position: .back), d.constituentDevices.count >= 3, backPhysical.count >= 3 else { say("TRIO NEEDS 3 LENSES"); return }
+            trioDevice = d
         }
-        var mem = (store.array(forKey: "bcam.ratioMem") as? [Int]).flatMap { $0.count == 4 ? $0 : ($0.count == 3 ? $0 + [10] : nil) } ?? [ratioIdx, 0, 10, 10]
+        if family(m) > 0, isFrontLens { afTarget = nil; selectLens(lenses.indices.contains(lastBackIdx) ? lastBackIdx : 0) }
+        var mem = (store.array(forKey: "bcam.ratioMem") as? [Int]) ?? [ratioIdx]
+        let usual = [ratioIdx, 0, 10, 10, 1]                       // PHOTO · VIDEO 16:9 · 3D 3:4 · 3DCAM 3:4 · TRIO 4:3
+        while mem.count < usual.count { mem.append(usual[mem.count]) }
         mem[old] = ratioIdx
         store.set(mem, forKey: "bcam.ratioMem")
-        if old >= 2 && m < 2 {
-            stereoMode = false
-            zoom = clampZoom(stereoZoomBack)
+        if family(old) == 0, family(m) > 0 { stereoZoomBack = zoom }
+        if (m == 1) != videoMode {
+            stereoMode = false; trioMode = false                    // the mode being left must not answer for the new one
+            setVideoMode(m == 1)
         }
-        if (m == 1) != videoMode { setVideoMode(m == 1) }
+        stereoMode = family(m) == 1
         stereoCam = m == 3
-        if m >= 2 && old < 2 {
-            stereoZoomBack = zoom
-            stereoMode = true
-            zoom = zoomBase
-            if manualActive { say("3D • AUTO EXPOSURE") }
+        trioMode = m == 4
+        switch family(m) {
+        case 1: zoom = zoomBase; if manualActive { say("3D • AUTO EXPOSURE") }
+        case 2: zoom = 1; if manualActive, !trioBig { say("TRIO 12MP • AUTO EXPOSURE") }
+        default: if family(old) > 0 { zoom = clampZoom(stereoZoomBack) }
         }
         ratioIdx = max(0, min(Self.ratios.count - 1, mem[m]))
-        if (old >= 2) != (m >= 2) { applyRoute(animated: false) } else { updateRenderRatio() }
+        if family(old) != family(m) { renderer.beginHop(); applyRoute(animated: false) } else { updateRenderRatio() }
         save()
     }
 

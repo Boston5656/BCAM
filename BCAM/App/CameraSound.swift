@@ -37,7 +37,7 @@ final class CameraSound {
         n["gallery"] = c.galleryOpen ? 1 : 0; n["settings"] = c.settingsOpen ? 1 : 0; n["case"] = c.lensCaseOpen ? 1 : 0
         n["quick"] = c.menuOpen ? 1 : 0; n["grip"] = c.gripSetupOpen ? 1 : 0
         n["options"] = c.optionMode.map { (CameraModel.quickPool.firstIndex(of: $0) ?? 0) + 1 } ?? 0
-        n["kind"] = c.stereoMode ? (c.stereoCam ? 3 : 2) : (c.videoMode ? 1 : 0)
+        n["kind"] = c.trioMode ? 4 : c.stereoMode ? (c.stereoCam ? 3 : 2) : (c.videoMode ? 1 : 0)
         n["front"] = c.isFront ? 1 : 0; n["ui"] = c.uiMode == "PHONE" ? 1 : 0; n["skin"] = c.skinTick
         n["lens"] = c.lensName.map { (CameraModel.lensCatalog.firstIndex(of: Optional($0)) ?? 98) + 1 } ?? 0
         n["sh"] = c.shIdx; n["iso"] = c.isoIdx; n["ev"] = c.evIdx; n["wb"] = c.wbIdx

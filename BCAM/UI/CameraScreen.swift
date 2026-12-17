@@ -99,10 +99,12 @@ struct CameraScreen: View {
                     ScreenKey(live: cam.modeAnimAt != nil, action: { cam.modeKey() }) { px, d in
                         if let a = cam.modeAnimAt {
                             let e = d.timeIntervalSince(a) * 1000
-                            if cam.stereoMode { if Int(e / 170) % 2 == 0 { if cam.stereoCam { px.text3x("3DCAM", 1, 8, Theme.accent) } else { px.center7("3D", 7, Theme.accent) } } }
+                            if cam.trioMode { if Int(e / 170) % 2 == 0 { px.text3x("TRIO", 3, 8, Theme.accent) } }
+                            else if cam.stereoMode { if Int(e / 170) % 2 == 0 { if cam.stereoCam { px.text3x("3DCAM", 1, 8, Theme.accent) } else { px.center7("3D", 7, Theme.accent) } } }
                             else if cam.videoMode { px.text3("VIDEO", Int(e / 22) - 19, 8, Theme.accent) }
                             else if Int(e / 170) % 2 == 0 { px.text3("PHOTO", 1, 8, Theme.lit) }
-                        } else if cam.stereoMode { if cam.stereoCam { px.text3x("3DCAM", 1, 8, Theme.lit) } else { px.center7("3D", 7, Theme.lit) } }
+                        } else if cam.trioMode { px.text3x("TRIO", 3, 8, Theme.lit) }
+                        else if cam.stereoMode { if cam.stereoCam { px.text3x("3DCAM", 1, 8, Theme.lit) } else { px.center7("3D", 7, Theme.lit) } }
                         else if cam.videoMode { px.bitmap(DotIcons.video, 4, 6, Theme.lit) }
                         else { px.bitmap(DotIcons.photo, 4, 5, Theme.lit) }
                     }
