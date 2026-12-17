@@ -18,7 +18,7 @@ struct EditScreen: View {
         let land = s.width > s.height
         let barH: CGFloat = 42
         let left: CGFloat = land ? max(56, s.width * 0.066) : 10
-        let bottom: CGFloat = land ? 8 : 22
+        let bottom: CGFloat = land ? 8 : 48                         // upright: clear of the home bar and easy for the thumb
         let right: CGFloat = land ? 20 : 10                         // room for the thumb next to the edge of the phone
         let bar = CGRect(x: left, y: s.height - bottom - barH, width: s.width - left - right, height: barH)
         let screen = CGRect(x: left, y: 10, width: bar.width, height: bar.minY - 8 - 10)
@@ -65,7 +65,7 @@ private struct EditStage: View {
         if land { photo = CGRect(x: 76, y: 7, width: (showPanel ? panel.minX - 12 : W - 12) - 76, height: H - 14) }
         else { photo = CGRect(x: 4, y: 88, width: W - 8, height: (showPanel ? panel.minY - 6 : H - 14) - 88) }
         return ZStack(alignment: .topLeading) {
-            EditPhoto(m: m, size: photo.size)
+            EditPhoto(m: m, size: photo.size, land: land)
                 .frame(width: photo.width, height: photo.height)
                 .offset(x: photo.minX, y: photo.minY)
             if showPanel {
@@ -87,7 +87,7 @@ private struct EditStage: View {
             EditKey(icon: EIcon.undo, dim: u, skin: ESkin(m.ground), label: "Undo") { m.undo() }.offset(x: at[1].x, y: at[1].y)
             EditKey(icon: EIcon.redo, dim: r, skin: ESkin(m.ground), label: "Redo") { m.redo() }.offset(x: at[2].x, y: at[2].y)
             GroundKey(m: m).offset(x: at[3].x, y: at[3].y)
-            EditKey(icon: EIcon.compare, dim: false, skin: ESkin(m.ground), label: "Hold to see the photo before", hold: { m.comparing = $0 }) {}
+            CompareKey(m: m, land: land)
                 .offset(x: at[4].x, y: at[4].y)
             SaveKey(skin: ESkin(m.ground)) { if m.ready { m.page = .save; m.hidden = false; m.runGlitch(); m.refresh() } }
                 .offset(x: land ? 5 : W - 83, y: land ? H - 52 : 42)
@@ -117,6 +117,49 @@ private struct EditKey: View {
             .onEnded { v in if hold == nil, CGRect(x: -12, y: -12, width: 68, height: 68).contains(v.location) { Haptics.tap(); action() } })
         .onChange(of: down) { _, d in hold?(d); if d, hold != nil { Haptics.tick(); Sounds.shared.play(.key) } }
         .accessibilityLabel(label).accessibilityAddTraits(.isButton).accessibilityAction { action() }
+    }
+}
+
+/// Tap: BEFORE, tap again: back. Hold: BEFORE while held. Swipe: both pictures.
+private struct CompareKey: View {
+    @ObservedObject var m: EditModel
+    let land: Bool
+    @GestureState private var touching = false
+    @State private var downAt: Date? = nil
+    @State private var wasOn = false
+    @State private var swiped = false
+
+    var body: some View {
+        let on = m.split || m.comparing
+        Canvas { ctx, s in
+            var px = EPix(9, 12, ESkin(m.ground))
+            px.icon(m.split ? (land ? EIcon.sides : EIcon.stack) : EIcon.compare, 0, 0, on ? EPix.hi : EPix.on)
+            if on { for i in 0..<9 { px.set(i, 11, EPix.hi) } }
+            px.draw(ctx, at: CGPoint(x: (s.width - 13.5) / 2, y: (s.height - 13.5) / 2))
+        }
+        .frame(width: 44, height: 44)
+        .contentShape(Rectangle().inset(by: -6))
+        .gesture(DragGesture(minimumDistance: 0)
+            .updating($touching) { _, s, _ in s = true }
+            .onChanged { v in
+                if downAt == nil {
+                    downAt = Date(); swiped = false; wasOn = m.comparing
+                    if !m.split, m.before != nil { m.comparing = true; Haptics.tick(); Sounds.shared.play(.key) }
+                }
+                if !swiped, hypot(v.translation.width, v.translation.height) > 20 { swiped = true; m.toggleSplit() }
+            }
+            .onEnded { _ in
+                let held = Date().timeIntervalSince(downAt ?? Date())
+                downAt = nil
+                if swiped { return }
+                if m.split { m.toggleSplit() } else if wasOn || held > 0.35 { m.comparing = false }
+            })
+        .onChange(of: touching) { _, t in
+            if !t { DispatchQueue.main.async { if downAt != nil, !touching { downAt = nil; m.comparing = false } } }        // taken away by iOS
+        }
+        .accessibilityLabel("Before and after").accessibilityAddTraits(.isButton)
+        .accessibilityAction { m.comparing.toggle() }
+        .accessibilityAction(named: "Both pictures") { m.toggleSplit() }
     }
 }
 
@@ -161,31 +204,50 @@ private struct SaveKey: View {
 private struct EditPhoto: View {
     @ObservedObject var m: EditModel
     let size: CGSize
+    let land: Bool
     @State private var zoom: CGFloat = 1
     @State private var zoom0: CGFloat? = nil
     @State private var pan = CGSize.zero
     @State private var pan0 = CGSize.zero
     @State private var grab: (EditRecipe, Bool)? = nil          // recipe when the finger came down · by a corner?
     @State private var size0: Double? = nil
+    @GestureState private var touching = false
+    @State private var press = 0                                // finger down, not moved yet
+    @State private var pressed = false
+
+    private struct Fit { var w: CGFloat, h: CGFloat, mx: CGFloat, my: CGFloat }
+
+    private func fit(_ pic: CGImage, _ box: CGSize, _ z: CGFloat) -> Fit {
+        let a = CGFloat(pic.width) / CGFloat(pic.height)
+        let w = min(box.width, box.height * a), h = w / a
+        return Fit(w: w, h: h, mx: max(0, (w * z - box.width) / 2), my: max(0, (h * z - box.height) / 2))
+    }
 
     var body: some View {
         ZStack {
             if let pic = m.picture, size.width > 10, size.height > 10 {
-                let a = CGFloat(pic.width) / CGFloat(pic.height)
-                let w = min(size.width, size.height * a), h = w / a
                 let crop = m.cropping
                 let z = crop ? 1 : zoom
-                let mx = max(0, (w * z - size.width) / 2), my = max(0, (h * z - size.height) / 2)
-                Image(decorative: pic, scale: 1).resizable().interpolation(.high)
-                    .frame(width: w, height: h)
-                    .overlay { if crop { CropFrame(m: m).allowsHitTesting(false) } }
-                    .scaleEffect(z)
-                    .offset(x: max(-mx, min(mx, pan.width)), y: max(-my, min(my, pan.height)))
-                    .frame(width: size.width, height: size.height)
-                    .clipped()
+                if m.split, !crop, let old = m.before {
+                    let gap: CGFloat = 6
+                    let box = land ? CGSize(width: (size.width - gap) / 2, height: size.height) : CGSize(width: size.width, height: (size.height - gap) / 2)
+                    let f = fit(pic, box, z)
+                    let both = land ? AnyLayout(HStackLayout(spacing: gap)) : AnyLayout(VStackLayout(spacing: gap))
+                    both {
+                        pane(old, box, z, crop: false, tag: "BEFORE")
+                        pane(pic, box, z, crop: false, tag: "AFTER")
+                    }
                     .contentShape(Rectangle())
-                    .gesture(crop ? nil : look(mx, my))
-                    .gesture(crop ? frameDrag(CGSize(width: w, height: h)) : nil)
+                    .gesture(look(f.mx, f.my))
+                } else {
+                    let was = m.comparing && !crop
+                    let shown = was ? (m.before ?? pic) : pic
+                    let f = fit(shown, size, z)
+                    pane(shown, size, z, crop: crop, tag: was ? "BEFORE" : nil)
+                        .contentShape(Rectangle())
+                        .gesture(crop ? nil : look(f.mx, f.my))
+                        .gesture(crop ? frameDrag(CGSize(width: f.w, height: f.h)) : nil)
+                }
             } else if !m.intro {
                 Canvas { ctx, s in
                     var px = EPix(EPix.w("LOADING"), 7, ESkin(m.ground)); px.text("LOADING", 0, 0, EPix.mid)
@@ -195,17 +257,47 @@ private struct EditPhoto: View {
         }
         .frame(width: size.width, height: size.height)
         .onChange(of: m.group) { _, g in if g == .crop { zoom = 1; pan = .zero; pan0 = .zero } }
+        .onChange(of: m.split) { zoom = 1; pan = .zero; pan0 = .zero }
+        .onChange(of: touching) { _, on in if !on { letGo() } }
+    }
+
+    private func pane(_ pic: CGImage, _ box: CGSize, _ z: CGFloat, crop: Bool, tag: String?) -> some View {
+        let f = fit(pic, box, z)
+        let x: CGFloat = max(0, (box.width - f.w * z) / 2) + 8, y: CGFloat = max(0, (box.height - f.h * z) / 2) + 8
+        return Image(decorative: pic, scale: 1).resizable().interpolation(.high)
+            .frame(width: f.w, height: f.h)
+            .overlay { if crop { CropFrame(m: m).allowsHitTesting(false) } }
+            .scaleEffect(z)
+            .offset(x: max(-f.mx, min(f.mx, pan.width)), y: max(-f.my, min(f.my, pan.height)))
+            .frame(width: box.width, height: box.height)
+            .clipped()
+            .overlay(alignment: .topLeading) { if let tag { PhotoTag(text: tag).offset(x: x, y: y) } }
+    }
+
+    private func letGo() {
+        press += 1; pressed = false
+        m.peek(false)
     }
 
     /// Pinch to look closer, drag to move, double-tap in and out.
     private func look(_ mx: CGFloat, _ my: CGFloat) -> some Gesture {
         MagnificationGesture()
-            .onChanged { v in if zoom0 == nil { zoom0 = zoom }; zoom = max(1, min(5, (zoom0 ?? 1) * v)) }
+            .onChanged { v in if zoom0 == nil { zoom0 = zoom; letGo(); pressed = true }; zoom = max(1, min(5, (zoom0 ?? 1) * v)) }
             .onEnded { _ in zoom0 = nil; if zoom < 1.05 { withAnimation(.easeOut(duration: 0.15)) { zoom = 1; pan = .zero }; pan0 = .zero } }
             .simultaneously(with: DragGesture(minimumDistance: 8)
                 .onChanged { v in if zoom > 1 { pan = CGSize(width: pan0.width + v.translation.width, height: pan0.height + v.translation.height) } }
                 .onEnded { _ in pan = CGSize(width: max(-mx, min(mx, pan.width)), height: max(-my, min(my, pan.height))); pan0 = pan })
+            .simultaneously(with: DragGesture(minimumDistance: 0)                   // finger resting on the photo = BEFORE
+                .updating($touching) { _, s, _ in s = true }
+                .onChanged { v in
+                    if !pressed {
+                        pressed = true; press += 1
+                        let id = press
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.07) { if press == id { m.peek(true) } }
+                    } else if hypot(v.translation.width, v.translation.height) > 10 { press += 1; m.peek(false) }
+                })
             .simultaneously(with: TapGesture(count: 2).onEnded {
+                m.comparing = false
                 withAnimation(.easeOut(duration: 0.18)) { if zoom > 1 { zoom = 1; pan = .zero } else { zoom = 2.5 } }
                 pan0 = .zero
             })
@@ -244,6 +336,22 @@ private struct EditPhoto: View {
                     m.change { $0.size = max(0.2, min(1, (size0 ?? 1) * Double(v))) }
                 }
                 .onEnded { _ in size0 = nil; grab = nil })
+    }
+}
+
+/// Small name plate on a picture.
+private struct PhotoTag: View {
+    let text: String
+    var body: some View {
+        let w = EPix.w(text) + 12
+        Canvas { ctx, _ in
+            var px = EPix(w, 13, ESkin(.black))
+            px.text(text, 6, 3, EPix.hi)
+            px.draw(ctx)
+        }
+        .frame(width: CGFloat(w) * EPix.q, height: 13 * EPix.q)
+        .background(Capsule().fill(Color.black.opacity(0.72)))
+        .allowsHitTesting(false)
     }
 }
 

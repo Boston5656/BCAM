@@ -45,7 +45,7 @@ final class EditModel: ObservableObject {
     private let ctx = CIContext(options: [.cacheIntermediates: true])
     private let q = DispatchQueue(label: "bcam.edit", qos: .userInteractive)
 
-    @Published var recipe = EditRecipe()
+    @Published var recipe = EditRecipe() { didSet { if comparing { comparing = false } } }      // any change shows the result again
     @Published private(set) var picture: CGImage?
     @Published private(set) var hist = [Float](repeating: 0, count: 48)
     @Published private(set) var thumbs: [String: CGImage] = [:]
@@ -58,7 +58,11 @@ final class EditModel: ObservableObject {
     @Published var ground = EditGround(rawValue: UserDefaults.standard.integer(forKey: "bcam.editGround")) ?? .black {
         didSet { UserDefaults.standard.set(ground.rawValue, forKey: "bcam.editGround") } }
     @Published var hidden = false                       // tools folded away, picture large
-    @Published var comparing = false { didSet { if comparing != oldValue { refresh() } } }
+    @Published private(set) var before: CGImage?        // the photo without the edit, always ready
+    @Published var comparing = false                    // BEFORE instead of the result
+    @Published var split = false                        // both at once
+    private var beforeKey: [Double] = []                // q
+    private var peekAt = Date.distantPast, peekID = 0
     @Published var glitch = 0
     private var glitchRun = 0
     @Published var hack: HackShot?                      // the page EDIT was pressed on, while it is being torn down
@@ -149,7 +153,7 @@ final class EditModel: ObservableObject {
     // MARK: draw (one at a time; the newest wish wins)
 
     var cropping: Bool {
-        if case .tools = page { return group == .crop && !hidden && !comparing }
+        if case .tools = page { return group == .crop && !hidden }
         return false
     }
 
@@ -157,13 +161,11 @@ final class EditModel: ObservableObject {
         guard let s = small else { return }
         if busy { again = true; return }
         busy = true; again = false
-        var r = recipe
+        let r = recipe
         let crop = !cropping, list = looks
-        if comparing {
-            var plain = EditRecipe()
-            plain.ratio = r.ratio; plain.rot = r.rot; plain.flip = r.flip; plain.cx = r.cx; plain.cy = r.cy; plain.size = r.size; plain["ANG"] = r["ANG"]
-            r = plain
-        }
+        var plain = EditRecipe()
+        plain.ratio = r.ratio; plain.rot = r.rot; plain.flip = r.flip; plain.cx = r.cx; plain.cy = r.cy; plain.size = r.size; plain["ANG"] = r["ANG"]
+        let key: [Double] = [Double(r.ratio), Double(r.rot), r.flip ? 1 : 0, r.cx, r.cy, r.size, Double(r["ANG"]), crop ? 1 : 0]
         let info = markInfo(look: r.look)
         q.async {
             let shaped = EditEngine.geometry(s, r, crop: crop)
@@ -171,9 +173,16 @@ final class EditModel: ObservableObject {
             var cg = self.ctx.createCGImage(styled, from: styled.extent.integral, format: .RGBA8, colorSpace: EditEngine.space)
             let h = Self.histogram(styled, self.ctx)
             if crop, r.mark > 0, let c = cg { cg = Watermark.render(c, style: WatermarkStyle(rawValue: r.mark) ?? .off, info: info, scale: Self.markScale(r)) ?? c }
+            var old: CGImage?
+            if key != self.beforeKey {                  // only when the shape changes
+                self.beforeKey = key
+                let p = crop && plain.isCircle ? EditEngine.style(shaped, plain, looks: [], fine: false) : shaped
+                old = self.ctx.createCGImage(p, from: p.extent.integral, format: .RGBA8, colorSpace: EditEngine.space)
+            }
             DispatchQueue.main.async {
                 self.busy = false
                 guard !self.closed else { return }
+                if let old { self.before = old }
                 if let cg { self.picture = cg }
                 self.hist = h
                 if self.again { self.refresh() }
@@ -202,6 +211,26 @@ final class EditModel: ObservableObject {
         let soft = h.map { Float(pow(Double($0), 0.55)) }
         let top = max(1, soft.max() ?? 1)
         return soft.map { $0 / top }
+    }
+
+    /// Finger on the photo: BEFORE for as long as it stays, and long enough to be seen after a quick tap.
+    func peek(_ on: Bool) {
+        peekID += 1
+        if on {
+            guard before != nil, !split, !cropping, !comparing else { return }
+            comparing = true; peekAt = Date(); Haptics.tick()
+            return
+        }
+        guard comparing else { return }
+        let left = 0.45 - Date().timeIntervalSince(peekAt), id = peekID
+        if left <= 0 { comparing = false; return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + left) { [weak self] in if let self, id == self.peekID { self.comparing = false } }
+    }
+
+    func toggleSplit() {
+        comparing = false
+        guard split || before != nil else { return }
+        split.toggle(); Haptics.tap(); Sounds.shared.play(.key)
     }
 
     // MARK: change
