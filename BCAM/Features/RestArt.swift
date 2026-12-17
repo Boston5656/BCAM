@@ -90,7 +90,7 @@ struct RestArt {
         let key = "\(m.rawValue)/\(Int(g.size.width))x\(Int(g.size.height))"
         lock.lock(); defer { lock.unlock() }
         if let a = ready[key] { return a }
-        if ready.count > 3 { ready.removeAll() }                     // a few megabytes each
+        if ready.count > 1 { ready.removeAll() }                     // some 25 MB each
         let grain = Self.grain(g.size, m)
         let a = RestArt(first: draw(g, m, true, grain, scale), second: draw(g, m, false, grain, scale), shade: Self.shade(g))
         ready[key] = a

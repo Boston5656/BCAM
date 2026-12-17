@@ -57,6 +57,7 @@ extension CameraModel {
 /// Small round key next to the Dynamic Island.
 struct RestKey: View {
     @ObservedObject var cam: CameraModel
+    let screen: CGSize
     private static let icon = ["#########", "#.......#", "#.......#", "####....#", "...###..#", "##...####", "#.###....", "#...#####", "#########"]
     var body: some View {
         ScreenKey(cols: 17, rows: 17, live: cam.hot, fps: 12, action: { cam.startRest() }) { px, t in
@@ -64,7 +65,7 @@ struct RestKey: View {
             for (j, r) in Self.icon.enumerated() { for (i, k) in r.enumerated() where k == "#" { px.set(4 + i, 4 + j, c) } }
         }
         .accessibilityLabel("Rest")
-        .onAppear { RestArt.prepare(UIScreen.main.bounds.size) }
+        .onChange(of: screen, initial: true) { _, s in RestArt.prepare(s) }        // the case is drawn before it is needed
     }
 }
 
@@ -133,12 +134,15 @@ struct RestScreen: View {
     @State private var mono = UserDefaults.standard.bool(forKey: "bcam.rest.mono")
     @State private var down: Int?                                   // key under the finger
     @State private var held = 0
-    @State private var pressed = false, done = false
+    @State private var pressed = false
+    @State private var done = false
     @State private var lastUp = Date.distantPast
     @State private var dimmed = false
     @State private var dimTicket = 0
     @GestureState private var touching = false
     private let still = UIAccessibility.isReduceMotionEnabled
+
+    init(cam: CameraModel) { self.cam = cam }
 
     // soft close: quick, slower just before the end, then a magnet takes the last bit (the sound is cut to `meet`)
     private static let meet = 0.46, leave = 0.52

@@ -37,7 +37,7 @@ struct PhoneScreen: View {
             ZStack {
                 BodyBackground()
                 if H > W { portrait(W, H) } else { landscape(W, H) }
-                RestKey(cam: cam).frame(width: 42, height: 42)
+                RestKey(cam: cam, screen: CGSize(width: W, height: H)).frame(width: 42, height: 42)
                     .position(x: H > W ? W / 2 + 108 : W * 0.035, y: H > W ? min(30, H * 0.0325) : H * 0.745)                  // next to the Dynamic Island
                 if Self.touchDebug, let t = touch {
                     ZStack {

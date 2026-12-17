@@ -29,7 +29,7 @@ struct CameraScreen: View {
                 .padding(.leading, leftPad)
                 .padding(.top, pad)
                 .frame(width: W, height: H, alignment: .topLeading)
-                RestKey(cam: cam).frame(width: 44, height: 44).position(x: leftPad / 2, y: H * 0.745)       // under the Dynamic Island
+                RestKey(cam: cam, screen: CGSize(width: W, height: H)).frame(width: 44, height: 44).position(x: leftPad / 2, y: H * 0.745)       // under the Dynamic Island
             }
         }
         .ignoresSafeArea()
