@@ -601,7 +601,7 @@ enum OSMKLine {
         let q: CGFloat = min(1.4, (size.width * 0.9) / CGFloat(n * 6))
         var px = EPix(n * 6, 9, ESkin(.black))
         let white = px.ink(Color(white: 0.96)), grey = px.ink(Color(white: 0.70)), dark = px.ink(Color(white: 0.49)), red = px.ink(Theme.red)
-        let jp = text.firstIndex { ($0.unicodeScalars.first?.value ?? 0) > 0x2FFF } ?? n
+        let jp: Int = text.firstIndex(where: { ($0.unicodeScalars.first?.value ?? 0) > 0x2FFF }) ?? n
         let tick = Int(e / 0.042)
         for (i, ch) in text.enumerated() {
             let locked = still || ch == " " || e >= 0.12 + Double(i) * 0.012
