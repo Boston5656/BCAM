@@ -7,17 +7,19 @@ using System.Windows.Forms;
 using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 
 namespace Safelight;
 
-/// OSMK • SAFELIGHT for Windows: the iPhone's SAFELIGHT page on a PC. A grey body with one big black screen
-/// (keys on the left, photo, dot panel on the right), the LED strip below as the menu, the photos on the left, our own title bar.
+/// OSMK • SAFELIGHT for Windows: the iPhone's SAFELIGHT page on a PC. A grey body with one big black screen (the photo, as large as it goes;
+/// the dot panel slides in when a tool is chosen), the LED strip below as the menu, the photos on the left, our own title bar.
+/// Every part is drawn once into its own picture and only drawn again when it changes, so scrolling and dragging stay smooth.
 sealed class MainForm : Form
 {
     static readonly Color BodyC = Color.FromArgb(94, 94, 94), Rim = Color.FromArgb(26, 26, 26), Lip = Color.FromArgb(150, 150, 150);
-    static readonly Color Lit = Color.FromArgb(242, 242, 242), Dim = Color.FromArgb(150, 150, 150), Off = Color.FromArgb(70, 70, 70);
+    static readonly Color Lit = Color.FromArgb(242, 242, 242), Dim = Color.FromArgb(150, 150, 150);
     static readonly Color Red = Color.FromArgb(229, 72, 59), Green = Color.FromArgb(52, 199, 89), Led = Color.FromArgb(255, 186, 80);
     static readonly Color[] Chips = { Color.FromArgb(255, 77, 61), Color.FromArgb(255, 138, 31), Color.FromArgb(255, 209, 59), Color.FromArgb(61, 255, 122),
                                       Color.FromArgb(61, 232, 224), Color.FromArgb(74, 168, 255), Color.FromArgb(168, 122, 255), Color.FromArgb(255, 94, 196) };
@@ -26,57 +28,71 @@ sealed class MainForm : Form
     readonly LinkServer link;
     readonly List<Look> looks = new();
     readonly TextureBrush body;
-    readonly Timer clock = new() { Interval = 42 };
+    readonly Timer clock = new() { Interval = 15 };
 
     // photos
     List<string> files = new();
     string view;
     bool folderMenu;
-    int sel = -1, menuScroll = 0;
-    float stripScroll = 0;
+    int sel = -1;
+    float stripScroll, stripTarget, menuScroll;
     readonly Dictionary<string, Bitmap> thumbs = new();
+    readonly Dictionary<string, Bitmap> cells = new();          // thumbs already cut to the cell, round corners
     readonly HashSet<string> thumbAsked = new();
-    Engine.Pix source, small;
+    Engine.Pix source, fast, small;
     Bitmap original, shown;
+    bool shownWhole;                                             // `shown` is the uncut picture (CROP)
     float[] hist = new float[64];
     string info = "";
+    Mark.Info markInfo = new();
 
     // the edit
     Recipe recipe = new();
     readonly List<Recipe> undo = new(), redo = new();
-    Dictionary<string, Dictionary<string, int>> saved = new();
-    List<KeyValuePair<string, Dictionary<string, int>>> presets = new();
-    static Dictionary<string, int> clipboard;
+    Dictionary<string, Recipe> saved = new();
+    List<Recipe> presets = new();
+    static Recipe clipboard;
     int presetSel = -1;
     string group = "LIGHTING", page = "tools";
-    bool hidden;
+    bool hidden = true;                                          // the panel: away until a tool is chosen
+    float panelIn;                                               // 0 away … 1 in (slides)
     readonly Dictionary<string, int> mode = new();
-    int point = 2;
-    int ground;
+    int point = 2, ground;
     bool split, comparing, showIP;
     float zoom = 1; PointF pan;
-    int glitch;
+    int glitch; DateTime glitchAt;
     string note = ""; DateTime noteAt = DateTime.MinValue;
     int renderTicket;
     readonly Dictionary<int, Bitmap> lutThumbs = new();
     string lutFor = "";
+    float lutScroll, lutMax;
+    // masks
+    int maskSel, maskTab; bool maskPick, maskShow = true, maskHold; int maskArm = -1;
 
     // panel
-    float panelScroll;
-    RectangleF panelRect, photoRect;
+    float panelScroll, panelTarget;
+    RectangleF screenRect, panelRect, photoRect, imgRect, barRect, stripRect;
+    int imgW, imgH;                                              // size of the picture on screen (before scaling)
     PanelBuild pb;
 
-    enum Kind { Key, Slider, Curve, Wheel }
+    // layers
+    enum L { Title, Strip, Screen, Photo, Panel, Bar }
+    sealed class Layer { public Bitmap Bmp; public Rectangle R; public bool Dirty = true; public readonly List<Hit> Hits = new(); }
+    readonly Dictionary<L, Layer> layers = Enum.GetValues<L>().ToDictionary(k => k, k => new Layer());
+    readonly List<Hit> overlay = new();
+    List<Hit> hits;                                              // the list being filled while drawing
+
+    enum Kind { Key, Slider, Curve, Wheel, Photo, Crop }
     sealed class Hit
     {
-        public RectangleF R; public Action Click; public string Key; public Kind Kind = Kind.Key;
-        public Param P; public float Len; public int Zone; public bool Body;          // Body: rect is in panel-body coordinates (scrolls)
+        public RectangleF R; public Action Click, Right; public string Key; public Kind Kind = Kind.Key;
+        public Param P; public float Len; public int Zone;
     }
-    readonly List<Hit> hits = new();
     // what the mouse is doing
-    Hit down; Point downAt; int axis, v0, a0; float scroll0; bool kept, onPhoto, panning; PointF pan0;
+    Hit down; Point downAt; MouseButtons button; int axis, v0, a0; float scroll0; bool kept; PointF pan0;
+    RectangleF cropStart; bool cl, cr, ct, cb; string knob; double ku, kv; Mask mask0;
     string tapKey = ""; DateTime tapAt = DateTime.MinValue;
-    readonly Timer peek = new() { Interval = 70 };
+    Point hover;
 
     public MainForm()
     {
@@ -99,46 +115,68 @@ sealed class MainForm : Form
         if (Directory.Exists(lutDir))
             foreach (var c in Directory.EnumerateFiles(lutDir, "*.cube").OrderBy(x => x))
                 try { var l = Look.Load(c); if (l != null) looks.Add(l); } catch { }
-        try { saved = JsonSerializer.Deserialize<Dictionary<string, Dictionary<string, int>>>(File.ReadAllText(RecipeFile)) ?? new(); } catch { }
-        try { presets = JsonSerializer.Deserialize<List<KeyValuePair<string, Dictionary<string, int>>>>(File.ReadAllText(PresetFile)) ?? new(); } catch { }
+        try { saved = JsonSerializer.Deserialize<Dictionary<string, Recipe>>(File.ReadAllText(RecipeFile), Recipe.Opt) ?? new(); } catch { }
+        try { presets = JsonSerializer.Deserialize<List<Recipe>>(File.ReadAllText(PresetFile), Recipe.Opt) ?? new(); } catch { }
         try { showIP = File.Exists(Path.Combine(Store.ConfigDir, "showip")); } catch { }
 
         link = new LinkServer(store);
         link.Status += s => Ui(() => Tell(s, null));
-        link.Arrived += p => Ui(() => { if (view == null) { var keep = Current; files.Insert(0, p); if (keep != null) sel = files.IndexOf(keep); } Invalidate(); });
+        link.Arrived += p => Ui(() => { if (view == null) { var keep = Current; files.Insert(0, p); if (keep != null) sel = files.IndexOf(keep); Dirty(L.Strip); } Dirty(L.Title); });
         try { link.Start(); } catch (Exception e) { note = "PORT " + LinkServer.Port + " BUSY • " + e.Message.ToUpperInvariant(); noteAt = DateTime.Now; }
 
-        clock.Tick += (s, e) =>
-        {
-            bool busy = glitch > 0 || (DateTime.Now - noteAt).TotalSeconds < 4;
-            if (glitch > 0) glitch--;
-            if (busy) Invalidate();
-        };
+        clock.Tick += (s, e) => Tick();
         clock.Start();
-        peek.Tick += (s, e) => { peek.Stop(); if (onPhoto && !panning && original != null) { comparing = true; Sound.Play("before"); Invalidate(); } };
 
         files = store.All();
         if (files.Count > 0) Open(0);
         AllowDrop = true;
         DragEnter += (s, e) => e.Effect = e.Data.GetDataPresent(DataFormats.FileDrop) ? DragDropEffects.Copy : DragDropEffects.None;
         DragDrop += (s, e) => Import((string[])e.Data.GetData(DataFormats.FileDrop));
-        Shown += (s, e) => { Sound.Play("open"); Glitch(); };
+        Shown += (s, e) => Glitch();
     }
 
     string Current => sel >= 0 && sel < files.Count ? files[sel] : null;
-    static string RecipeFile => Path.Combine(Store.ConfigDir, "recipes2.json");
-    static string PresetFile => Path.Combine(Store.ConfigDir, "presets.json");
+    static string RecipeFile => Path.Combine(Store.ConfigDir, "recipes3.json");
+    static string PresetFile => Path.Combine(Store.ConfigDir, "presets3.json");
     float S(float x) => x * DeviceDpi / 96f;
     int S(int x) => (int)(x * DeviceDpi / 96f);
     float P(float logical) => MathF.Max(1, MathF.Round(S(logical)));
-    float Q => MathF.Max(2, MathF.Round(S(1.75f)));                     // dot pitch of the edit screen
+    float Q => MathF.Max(2, MathF.Round(S(1.75f)));
     void Ui(Action a) { if (IsHandleCreated) BeginInvoke(a); }
     int Mode => mode.TryGetValue(group, out var m) ? m : 0;
     Skin Sk => Skin.Of(ground);
-    void Glitch(string sound = null) { if (sound != null) Sound.Play(sound); glitch = EPix.RunFrames; Invalidate(); }
-    void Tell(string s, string sound) { note = s; noteAt = DateTime.Now; if (sound != null) Sound.Play(sound); Invalidate(); }
+    bool Cropping => page == "tools" && group == "CROP" && !hidden;
+    bool Masking => page == "tools" && group == "MASK" && !hidden;
+    Mask Cur => maskSel >= 0 && maskSel < recipe.Masks.Count ? recipe.Masks[maskSel] : null;
 
-    // MARK: window without the Windows title bar (like LINE): our own bar, still moves, snaps and resizes
+    void Dirty(params L[] ls) { foreach (var l in ls) layers[l].Dirty = true; base.Invalidate(); }
+    new void Invalidate() { foreach (var l in layers.Values) l.Dirty = true; base.Invalidate(); }
+    void Glitch(string sound = null) { if (sound != null) Sound.Play(sound); glitch = EPix.RunFrames; glitchAt = DateTime.Now; Dirty(L.Panel, L.Bar); }
+    void Tell(string s, string sound) { note = s; noteAt = DateTime.Now; if (sound != null) Sound.Play(sound); Dirty(L.Photo); }
+
+    /// Animations: the panel sliding, smooth scrolling, the running letters, messages going away.
+    void Tick()
+    {
+        float target = (page != "tools" || !hidden) ? 1 : 0;
+        if (Math.Abs(panelIn - target) > 0.001f)
+        {
+            panelIn += (target - panelIn) * 0.28f;
+            if (Math.Abs(panelIn - target) < 0.01f) panelIn = target;
+            Dirty(L.Photo, L.Panel, L.Screen);
+        }
+        if (Math.Abs(stripScroll - stripTarget) > 0.3f) { stripScroll += (stripTarget - stripScroll) * 0.3f; Dirty(L.Strip); }
+        else if (stripScroll != stripTarget) { stripScroll = stripTarget; Dirty(L.Strip); }
+        if (Math.Abs(panelScroll - panelTarget) > 0.3f) { panelScroll += (panelTarget - panelScroll) * 0.3f; Dirty(L.Panel); }
+        else if (panelScroll != panelTarget) { panelScroll = panelTarget; Dirty(L.Panel); }
+        if (glitch > 0)
+        {
+            int left = EPix.RunFrames - (int)((DateTime.Now - glitchAt).TotalMilliseconds / 42);
+            if (left != glitch) { glitch = Math.Max(0, left); Dirty(L.Panel, L.Bar); }
+        }
+        if (note.Length > 0 && (DateTime.Now - noteAt).TotalSeconds > 3) { note = ""; Dirty(L.Photo); }
+    }
+
+    // MARK: our own title bar (like LINE): still moves, snaps and resizes
 
     [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr h, int attr, ref int value, int size);
 
@@ -147,8 +185,8 @@ sealed class MainForm : Form
         get
         {
             var cp = base.CreateParams;
-            cp.Style |= 0x00020000 | 0x00010000 | 0x00080000;         // minimize, maximize, system menu: taskbar clicks and Win+arrows work
-            cp.ClassStyle |= 0x00020000;                              // drop shadow
+            cp.Style |= 0x00020000 | 0x00010000 | 0x00080000;
+            cp.ClassStyle |= 0x00020000;
             return cp;
         }
     }
@@ -156,26 +194,24 @@ sealed class MainForm : Form
     protected override void OnHandleCreated(EventArgs e)
     {
         base.OnHandleCreated(e);
-        try { int round = 2; DwmSetWindowAttribute(Handle, 33, ref round, 4); } catch { }      // Windows 11: round corners
+        try { int round = 2; DwmSetWindowAttribute(Handle, 33, ref round, 4); } catch { }
     }
 
     float TitleH => S(40f);
 
     protected override void WndProc(ref Message m)
     {
-        const int WM_NCHITTEST = 0x84;
-        if (m.Msg == WM_NCHITTEST && WindowState != FormWindowState.Maximized)
+        if (m.Msg == 0x84)
         {
             var p = PointToClient(new Point(unchecked((short)(long)m.LParam), unchecked((short)((long)m.LParam >> 16))));
-            int b = S(6), W = ClientSize.Width, H = ClientSize.Height;
-            bool l = p.X < b, r = p.X >= W - b, t = p.Y < b, bo = p.Y >= H - b;
-            int hit = t && l ? 13 : t && r ? 14 : bo && l ? 16 : bo && r ? 17 : l ? 10 : r ? 11 : t ? 12 : bo ? 15 : 0;
-            if (hit != 0) { m.Result = (IntPtr)hit; return; }
-        }
-        if (m.Msg == WM_NCHITTEST)
-        {
-            var p = PointToClient(new Point(unchecked((short)(long)m.LParam), unchecked((short)((long)m.LParam >> 16))));
-            if (p.Y < TitleH && !hits.Any(h => !h.Body && h.R.Contains(p))) { m.Result = (IntPtr)2; return; }     // HTCAPTION: drag, double-click, snap
+            if (WindowState != FormWindowState.Maximized)
+            {
+                int b = S(6), W = ClientSize.Width, H = ClientSize.Height;
+                bool l = p.X < b, r = p.X >= W - b, t = p.Y < b, bo = p.Y >= H - b;
+                int hit = t && l ? 13 : t && r ? 14 : bo && l ? 16 : bo && r ? 17 : l ? 10 : r ? 11 : t ? 12 : bo ? 15 : 0;
+                if (hit != 0) { m.Result = (IntPtr)hit; return; }
+            }
+            if (p.Y < TitleH && !layers[L.Title].Hits.Any(h => h.R.Contains(p))) { m.Result = (IntPtr)2; return; }
         }
         base.WndProc(ref m);
     }
@@ -184,7 +220,6 @@ sealed class MainForm : Form
     {
         if (WindowState == FormWindowState.Maximized) WindowState = FormWindowState.Normal;
         else { MaximizedBounds = Screen.FromHandle(Handle).WorkingArea; WindowState = FormWindowState.Maximized; }
-        Sound.Play("tab2");
     }
 
     // MARK: photos
@@ -195,55 +230,63 @@ sealed class MainForm : Form
         if (i != sel) Sound.Play("page");
         sel = i;
         var p = files[i];
-        recipe = saved.TryGetValue(p, out var v) ? Recipe.From(v) : new Recipe();
+        recipe = saved.TryGetValue(p, out var v) ? v.Copy() : new Recipe();
         undo.Clear(); redo.Clear();
-        source = null; small = null; original?.Dispose(); original = null; shown?.Dispose(); shown = null;
-        zoom = 1; pan = PointF.Empty; page = "tools";
+        source = null; fast = null; small = null; original?.Dispose(); original = null; shown?.Dispose(); shown = null;
+        zoom = 1; pan = PointF.Empty; page = "tools"; maskSel = 0; maskPick = recipe.Masks.Count == 0; maskArm = -1;
         foreach (var t in lutThumbs.Values) t.Dispose();
         lutThumbs.Clear(); lutFor = "";
         info = Path.GetFileName(p).ToUpperInvariant();
-        if (Store.Videos.Contains(Path.GetExtension(p).ToLowerInvariant())) { Invalidate(); return; }
+        Dirty(L.Strip, L.Title, L.Photo, L.Panel, L.Bar, L.Screen);
+        if (Store.Videos.Contains(Path.GetExtension(p).ToLowerInvariant())) return;
         int ticket = ++renderTicket;
         Task.Run(() =>
         {
             Bitmap b = null; string size = "";
             try { b = Engine.Read(p, 1800); size = Engine.Size(p); } catch (Exception e) { Ui(() => Tell("CAN'T OPEN • " + e.Message.ToUpperInvariant(), "no")); }
-            var px = b == null ? null : Engine.FromBitmap(b);
-            Engine.Pix sm = null;
-            if (b != null) { float k = 220f / Math.Max(b.Width, b.Height); using var t = new Bitmap(b, Math.Max(1, (int)(b.Width * k)), Math.Max(1, (int)(b.Height * k))); sm = Engine.FromBitmap(t); }
+            Engine.Pix px = null, fx = null, sm = null;
+            if (b != null) { px = Engine.FromBitmap(b); fx = Engine.Shrink(px, 900); sm = Engine.Shrink(px, 220); }
+            var mi = Mark.Read(p, "");
             Ui(() =>
             {
                 if (ticket != renderTicket) { b?.Dispose(); return; }
-                original = b; source = px; small = sm;
+                original = b; source = px; fast = fx; small = sm; markInfo = mi;
                 if (size.Length > 0) info = Path.GetFileName(p).ToUpperInvariant() + " • " + size;
+                Dirty(L.Title, L.Screen);
                 Render();
             });
         });
-        Invalidate();
     }
 
-    void Render()
+    /// The picture with the edit. `quick`: the small copy (while something is being dragged).
+    void Render(bool quick = false)
     {
-        if (source == null) { Invalidate(); return; }
+        if (source == null) { Dirty(L.Photo); return; }
         int ticket = ++renderTicket;
-        var r = recipe.Copy(); var src = source;
+        var r = recipe.Copy(); var src = quick && fast != null ? fast : source;
+        bool whole = Cropping;
+        var mi = markInfo; mi.Look = r.Look >= 0 && r.Look < looks.Count ? looks[r.Look].Name : "STD";
         Task.Run(() =>
         {
             Engine.Pix o;
-            try { o = Engine.Run(src, r, looks); }
+            try { o = Engine.Run(src, r, looks, !whole, mi); }
             catch (Exception e) { Ui(() => Tell("EDIT ERROR • " + e.Message.ToUpperInvariant(), "no")); return; }
             var h = Engine.Histogram(o); var bmp = Engine.ToBitmap(o);
-            Ui(() => { if (ticket != renderTicket || src != source) { bmp.Dispose(); return; } shown?.Dispose(); shown = bmp; hist = h; Invalidate(); });
+            Ui(() =>
+            {
+                if (ticket != renderTicket) { bmp.Dispose(); return; }
+                shown?.Dispose(); shown = bmp; shownWhole = whole; hist = h;
+                Dirty(L.Photo, L.Panel);
+            });
         });
-        if (group == "LUT") LutThumbs();
+        if (group == "LUT" && !quick) LutThumbs();
     }
 
-    /// LUT: the photo in every LUT (small, made once per photo and edit).
     void LutThumbs()
     {
         if (small == null) return;
-        var r = recipe.Copy(); r.Look = -1;
-        var key = Current + JsonSerializer.Serialize(r.Save());
+        var r = recipe.Copy(); r.Look = -1; r.Mark = 0;
+        var key = Current + r.Json;
         if (key == lutFor) return;
         lutFor = key;
         var sm = small; var list = looks.ToList();
@@ -255,20 +298,21 @@ sealed class MainForm : Form
                 Bitmap b;
                 try { b = Engine.ToBitmap(Engine.Run(sm, ri, list)); } catch { continue; }
                 int k = i;
-                Ui(() => { if (lutFor != key) { b.Dispose(); return; } if (lutThumbs.TryGetValue(k, out var old)) old.Dispose(); lutThumbs[k] = b; Invalidate(); });
+                Ui(() => { if (lutFor != key) { b.Dispose(); return; } if (lutThumbs.TryGetValue(k, out var old)) old.Dispose(); lutThumbs[k] = b; Dirty(L.Panel); });
             }
         });
     }
 
-    void Changed() { Remember(); Render(); Invalidate(); }
-    void Push() { undo.Add(recipe.Copy()); if (undo.Count > 100) undo.RemoveAt(0); redo.Clear(); }
+    void Changed(bool quick = false) { if (!quick) Remember(); Render(quick); Dirty(L.Panel, L.Bar, L.Screen); }
+    void Push() { undo.Add(recipe.Copy()); if (undo.Count > 100) undo.RemoveAt(0); redo.Clear(); Dirty(L.Screen); }
     void Step(string sound, Action a) { Push(); a(); if (sound != null) Sound.Play(sound); Changed(); }
 
     void Remember()
     {
         var p = Current; if (p == null) return;
-        if (recipe.Empty) saved.Remove(p); else saved[p] = recipe.Save();
-        try { Directory.CreateDirectory(Store.ConfigDir); File.WriteAllText(RecipeFile, JsonSerializer.Serialize(saved)); } catch { }
+        if (recipe.Empty) saved.Remove(p); else saved[p] = recipe.Copy();
+        try { Directory.CreateDirectory(Store.ConfigDir); File.WriteAllText(RecipeFile, JsonSerializer.Serialize(saved, Recipe.Opt)); } catch { }
+        Dirty(L.Strip);
     }
 
     void Undo() { if (undo.Count == 0) return; redo.Add(recipe.Copy()); recipe = undo[^1]; undo.RemoveAt(undo.Count - 1); Sound.Play("undo"); Changed(); }
@@ -279,6 +323,7 @@ sealed class MainForm : Form
         var p = Current; if (p == null || source == null) return;
         if (store.Root.Length == 0) { ChooseFolder(); if (store.Root.Length == 0) return; }
         var r = recipe.Copy();
+        var mi = markInfo; mi.Look = r.Look >= 0 && r.Look < looks.Count ? looks[r.Look].Name : "STD";
         page = "tools";
         Tell("SAVING…", "ask");
         Task.Run(() =>
@@ -287,7 +332,7 @@ sealed class MainForm : Form
             {
                 Engine.Pix full;
                 using (var b = Engine.Read(p)) full = Engine.FromBitmap(b);
-                using var o = Engine.ToBitmap(Engine.Run(full, r, looks));
+                using var o = Engine.ToBitmap(Engine.Run(full, r, looks, true, mi));
                 var name = Path.GetFileNameWithoutExtension(p) + "_OSMK";
                 Directory.CreateDirectory(dir);
                 var path = Path.Combine(dir, name + ".jpg");
@@ -302,13 +347,14 @@ sealed class MainForm : Form
     void Auto()
     {
         if (small == null) return;
-        var r0 = recipe.Copy(); r0.Look = -1; foreach (var k in new[] { "EXP", "HIGHLIGHT", "SHADOW", "WHITES", "BLACKS", "CONTRAST", "VIBRANCE" }) r0[k] = Recipe.Def(k);
+        var r0 = recipe.Copy(); r0.Look = -1; r0.Mark = 0;
+        foreach (var k in new[] { "EXP", "HIGHLIGHT", "SHADOW", "WHITES", "BLACKS", "CONTRAST", "VIBRANCE" }) r0[k] = Recipe.Def(k);
         var p = Engine.Run(small, r0, looks);
         var y = new List<double>();
         for (int i = 0; i < p.D.Length; i += 4) y.Add((p.D[i + 2] * 0.2126 + p.D[i + 1] * 0.7152 + p.D[i] * 0.0722) / 255);
         y.Sort();
-        double At(double q) => y[(int)(q * (y.Count - 1))];
-        double mid = Math.Max(0.02, At(0.5)), lo = At(0.02), hi = At(0.98);
+        double Pq(double q) => y[(int)(q * (y.Count - 1))];
+        double mid = Math.Max(0.02, Pq(0.5)), lo = Pq(0.02), hi = Pq(0.98);
         double ev = Math.Clamp(Math.Log2(Math.Pow(0.42, 2.2) / Math.Pow(mid, 2.2)) * 0.38, -1.2, 1.6);
         double blown = y.Count(v => v > 0.94) / (double)y.Count, deep = y.Count(v => v < 0.1) / (double)y.Count;
         int C(double v, double a, double b) => (int)Math.Round(Math.Clamp(v, a, b));
@@ -323,38 +369,35 @@ sealed class MainForm : Form
     {
         Step("reset", () =>
         {
-            void Clear(IEnumerable<string> ks) { foreach (var k in ks) recipe.V.Remove(k); }
+            void Clear(IEnumerable<string> ks) { foreach (var k in ks.ToList()) recipe.V.Remove(k); }
             switch (group)
             {
-                case "CURVE": for (int m = 0; m < 4; m++) Clear(Engine.Points.Select(p => m + "C" + p).ToList()); break;
-                case "COLOR MIX": for (int m = 0; m < 3; m++) Clear(Engine.Hues.Select(h => m + "X" + h).ToList()); break;
+                case "CURVE": for (int m = 0; m < 4; m++) { int mm = m; Clear(Engine.Points.Select(p => mm + "C" + p)); } break;
+                case "COLOR MIX": for (int m = 0; m < 3; m++) { int mm = m; Clear(Engine.Hues.Select(h => mm + "X" + h)); } break;
                 case "GRADING": for (int z = 0; z < 3; z++) Clear(new[] { z + "GH", z + "GS", z + "GL" }); Clear(new[] { "BLEND", "BALANCE" }); break;
+                case "MASK": recipe.Masks.Clear(); maskSel = 0; maskPick = true; break;
                 case "LUT": recipe.Look = -1; Clear(new[] { "LOOKA" }); break;
                 case "FILTER": recipe.Mist = 0; Clear(new[] { "FILA" }); break;
                 case "FX": recipe.Fx = 0; Clear(new[] { "FXA" }); break;
-                case "CROP": recipe.Ratio = 0; recipe.Rot = 0; recipe.Flip = false; Clear(new[] { "ANG", "CSIZE", "CX", "CY" }); break;
+                case "CROP": recipe.SquareUp(); recipe.Rot = 0; recipe.Flip = false; Clear(new[] { "ANG" }); break;
+                case "WATERMARK": recipe.Mark = 0; Clear(new[] { "MKS" }); break;
                 case "PRESETS": recipe = new Recipe(); break;
                 default: Clear(Engine.Params(group, 0).Select(p => p.Key)); break;
             }
         });
     }
 
-    Dictionary<string, int> Style()
-    {
-        var d = recipe.Save();
-        foreach (var k in new[] { "ANG", "CSIZE", "CX", "CY", "#RATIO", "#ROT", "#FLIP" }) d.Remove(k);
-        return d;
-    }
+    void SavePresets() { try { Directory.CreateDirectory(Store.ConfigDir); File.WriteAllText(PresetFile, JsonSerializer.Serialize(presets, Recipe.Opt)); } catch { } }
 
-    void Wear(Dictionary<string, int> s)
+    void AddPreset()
     {
-        var keep = recipe;
-        recipe = Recipe.From(s);
-        recipe.Ratio = keep.Ratio; recipe.Rot = keep.Rot; recipe.Flip = keep.Flip;
-        foreach (var k in new[] { "ANG", "CSIZE", "CX", "CY" }) recipe[k] = keep[k];
+        presets.Add(recipe.Style());
+        if (presets.Count > 12) presets.RemoveAt(0);
+        presetSel = presets.Count - 1; SavePresets();
+        page = "tools";
+        Tell($"SAVED AS MY {presets.Count}", "keep");
+        Dirty(L.Panel);
     }
-
-    void SavePresets() { try { Directory.CreateDirectory(Store.ConfigDir); File.WriteAllText(PresetFile, JsonSerializer.Serialize(presets)); } catch { } }
 
     void ChooseFolder()
     {
@@ -376,12 +419,11 @@ sealed class MainForm : Form
 
     void ShowFolder(string dir)
     {
-        view = dir; folderMenu = false; stripScroll = 0;
+        view = dir; folderMenu = false; stripScroll = stripTarget = 0;
         files = store.All(dir); sel = -1;
         source = null; original?.Dispose(); original = null; shown?.Dispose(); shown = null;
         Sound.Play("fold");
-        if (files.Count > 0) Open(0);
-        Invalidate();
+        if (files.Count > 0) Open(0); else Invalidate();
     }
 
     void Import(string[] paths)
@@ -407,12 +449,31 @@ sealed class MainForm : Form
         if (d.ShowDialog(this) == DialogResult.OK) Import(d.FileNames);
     }
 
-    Bitmap Thumb(string p)
+    /// The thumbnail already cut to the cell with round corners: drawing it is a plain copy, so the list scrolls smoothly.
+    Bitmap Cell(string p, int w, int h)
     {
-        if (thumbs.TryGetValue(p, out var t)) return t;
-        if (thumbAsked.Add(p) && !Store.Videos.Contains(Path.GetExtension(p).ToLowerInvariant()))
-            Task.Run(() => { Bitmap b = null; try { b = Engine.Read(p, 300); } catch { } Ui(() => { if (b != null) { thumbs[p] = b; Invalidate(); } }); });
-        return null;
+        var key = p + "|" + w + "x" + h;
+        if (cells.TryGetValue(key, out var c)) return c;
+        if (!thumbs.TryGetValue(p, out var t))
+        {
+            if (thumbAsked.Add(p) && !Store.Videos.Contains(Path.GetExtension(p).ToLowerInvariant()))
+                Task.Run(() => { Bitmap b = null; try { b = Engine.Read(p, 320); } catch { } Ui(() => { if (b != null) { thumbs[p] = b; Dirty(L.Strip); } }); });
+            return null;
+        }
+        c = new Bitmap(w, h, PixelFormat.Format32bppPArgb);
+        using (var g = Graphics.FromImage(c))
+        {
+            g.SmoothingMode = SmoothingMode.AntiAlias; g.InterpolationMode = InterpolationMode.HighQualityBicubic; g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+            using var path = Round(new RectangleF(0, 0, w, h), S(10f));
+            using (var tb = new TextureBrush(t))
+            {
+                float k = Math.Max(w / (float)t.Width, h / (float)t.Height);
+                tb.TranslateTransform((w - t.Width * k) / 2, (h - t.Height * k) / 2); tb.ScaleTransform(k, k);
+                g.FillPath(tb, path);
+            }
+        }
+        cells[key] = c;
+        return c;
     }
 
     void ToggleIP()
@@ -423,13 +484,16 @@ sealed class MainForm : Form
 
     void OpenGroup(string g)
     {
+        bool wasCrop = Cropping;
         if (page == "tools" && g == group) { hidden = !hidden; if (hidden) Sound.Play("fold"); else Glitch("unfold"); }
         else
         {
-            group = g; hidden = false; page = "tools"; panelScroll = 0;
+            group = g; hidden = false; page = "tools"; panelScroll = panelTarget = 0; lutScroll = 0;
             Glitch("menu" + Math.Min(13, Array.IndexOf(Engine.Groups, g)));
             if (g == "LUT") LutThumbs();
+            if (g == "MASK") { maskPick = recipe.Masks.Count == 0; maskArm = -1; maskSel = Math.Clamp(maskSel, 0, Math.Max(0, recipe.Masks.Count - 1)); }
         }
+        if (Cropping != wasCrop) { zoom = 1; pan = PointF.Empty; Render(); }
         Invalidate();
     }
 
@@ -442,7 +506,6 @@ sealed class MainForm : Form
         using (var p = Round(r, rad)) using (var b = new SolidBrush(fill)) g.FillPath(b, p);
     }
 
-    /// A small dot capsule (title bar): solid when on.
     RectangleF TitlePill(Graphics g, float right, float cy, string t, bool on, Action a, Color? col = null)
     {
         float p = P(1.25f), w = Dots.Width(t, p) + S(22f), h = S(22f);
@@ -466,32 +529,82 @@ sealed class MainForm : Form
         return p;
     }
 
-    // MARK: the window
+    static Graphics Prep(Graphics g)
+    {
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        g.InterpolationMode = InterpolationMode.HighQualityBilinear;
+        g.PixelOffsetMode = PixelOffsetMode.Half;
+        return g;
+    }
+
+    // MARK: layout + layers
+
+    void Arrange(float W, float H)
+    {
+        float m = S(14f), stripW = S(150f), barH = S(42f), top = TitleH + S(12f);
+        stripRect = new RectangleF(m, top, stripW, H - top - m);
+        float x0 = stripRect.Right + S(18f);
+        barRect = new RectangleF(x0, H - m - barH, W - m - x0, barH);
+        screenRect = new RectangleF(x0, top, W - m - x0, barRect.Y - S(12f) - top);
+        var s = screenRect;
+        bool curve = group == "CURVE" && page == "tools";
+        float pw = curve ? Math.Min(S(470f), s.Width * 0.46f) : S(340f);
+        float slide = (1 - panelIn) * (pw + S(40f));
+        panelRect = new RectangleF(s.Right - S(20f) - pw + slide, s.Y + S(14f), pw, s.Height - S(22f));
+        float right = s.Right - S(12f) - (pw + S(32f)) * panelIn;
+        photoRect = new RectangleF(s.X + S(76f), s.Y + S(7f), right - s.X - S(76f), s.Height - S(14f));
+    }
+
+    Layer Layered(L which, RectangleF rf, Action<Graphics> draw, bool clear)
+    {
+        var l = layers[which];
+        var r = Rectangle.Round(rf);
+        if (r.Width < 1 || r.Height < 1) return l;
+        if (l.R != r || l.Bmp == null) { l.Bmp?.Dispose(); l.Bmp = new Bitmap(r.Width, r.Height, PixelFormat.Format32bppPArgb); l.R = r; l.Dirty = true; }
+        if (!l.Dirty) return l;
+        l.Hits.Clear(); hits = l.Hits;
+        using (var g = Prep(Graphics.FromImage(l.Bmp)))
+        {
+            if (clear) g.Clear(Color.Transparent);
+            g.TranslateTransform(-r.X, -r.Y);
+            draw(g);
+        }
+        l.Dirty = false;
+        return l;
+    }
 
     protected override void OnPaint(PaintEventArgs e)
     {
         var g = e.Graphics;
-        g.SmoothingMode = SmoothingMode.AntiAlias;
-        g.InterpolationMode = InterpolationMode.HighQualityBicubic;
-        g.PixelOffsetMode = PixelOffsetMode.Half;
-        hits.Clear();
+        g.CompositingMode = CompositingMode.SourceOver;
         float W = ClientSize.Width, H = ClientSize.Height;
+        Arrange(W, H);
         g.FillRectangle(body, 0, 0, W, H);
 
-        float m = S(14f), stripW = S(150f), barH = S(42f);
-        DrawTitle(g, new RectangleF(0, 0, W, TitleH));
-        float top = TitleH + S(12f);
-        var strip = new RectangleF(m, top, stripW, H - top - m);
-        float x0 = strip.Right + S(18f);
-        var bar = new RectangleF(x0, H - m - barH, W - m - x0, barH);
-        var screen = new RectangleF(x0, top, W - m - x0, bar.Y - S(12f) - top);
-        DrawScreen(g, screen);
-        DrawBar(g, bar);
-        DrawStrip(g, strip);
+        var lt = Layered(L.Title, new RectangleF(0, 0, W, TitleH), DrawTitle, false);
+        var ls = Layered(L.Strip, RectangleF.Inflate(stripRect, S(4f), S(4f)), gg => DrawStrip(gg, stripRect), true);
+        var lsc = Layered(L.Screen, RectangleF.Inflate(screenRect, S(4f), S(4f)), gg => DrawScreen(gg, screenRect), true);
+        var lp = Layered(L.Photo, photoRect, gg => DrawPhoto(gg, photoRect), true);
+        Layer lpa = null;
+        if (panelIn > 0.01f) lpa = Layered(L.Panel, RectangleF.Inflate(panelRect, S(6f), 0), gg => DrawPanel(gg, panelRect), true);
+        var lb = Layered(L.Bar, RectangleF.Inflate(barRect, S(2f), S(3f)), gg => DrawBar(gg, barRect), true);
+
+        foreach (var l in new[] { lt, ls, lsc, lb }) if (l.Bmp != null) g.DrawImageUnscaled(l.Bmp, l.R.X, l.R.Y);
+        var st = g.Save();
+        using (var clip = Round(screenRect, S(24f))) g.SetClip(clip);
+        if (lp.Bmp != null) g.DrawImageUnscaled(lp.Bmp, lp.R.X, lp.R.Y);
+        if (lpa?.Bmp != null) g.DrawImageUnscaled(lpa.Bmp, lpa.R.X, lpa.R.Y);
+        g.Restore(st);
+        overlay.Clear(); hits = overlay;
+        Prep(g);
+        if (folderMenu) DrawMenu(g);
     }
 
-    void DrawTitle(Graphics g, RectangleF r)
+    // MARK: title bar
+
+    void DrawTitle(Graphics g)
     {
+        var r = new RectangleF(0, 0, ClientSize.Width, TitleH);
         using (var b = new SolidBrush(Color.FromArgb(14, 14, 14))) g.FillRectangle(b, r);
         float p = P(1.6f), y = r.Y + (r.Height - Dots.Height(p)) / 2, x = S(18f), cy = r.Y + r.Height / 2;
         Dots.Draw(g, "OSMK", x, y, p, Lit); x += Dots.Width("OSMK", p) + S(12f);
@@ -500,20 +613,18 @@ sealed class MainForm : Form
         Dots.Draw(g, "SAFELIGHT", x, y, p, Dim); x += Dots.Width("SAFELIGHT ", p);
         Dots.Draw(g, "フォトエディットシステム", x, y, p, Lit); x += Dots.Width("フォトエディットシステム", p) + S(28f);
 
-        // caption keys, from the right
         float kw = S(46f), right = r.Right;
-        var keys = new (string[], Action, bool)[] { (EIcon.Close, Close, true), (WindowState == FormWindowState.Maximized ? EIcon.Restore : EIcon.Max, Maximize, false), (EIcon.Min, () => { WindowState = FormWindowState.Minimized; Sound.Play("fold"); }, false) };
-        var mouse = PointToClient(Cursor.Position);
+        var keys = new (string[], Action, bool)[] { (EIcon.Close, Close, true), (WindowState == FormWindowState.Maximized ? EIcon.Restore : EIcon.Max, Maximize, false), (EIcon.Min, () => WindowState = FormWindowState.Minimized, false) };
         foreach (var (icon, act, close) in keys)
         {
             var kr = new RectangleF(right - kw, r.Y, kw, r.Height);
-            bool over = kr.Contains(mouse);
+            bool over = kr.Contains(hover);
             if (over) using (var b = new SolidBrush(close ? Red : Color.FromArgb(40, 40, 40))) g.FillRectangle(b, kr);
-            var ic = new EPix(9, 9, Sk); ic.Icon(icon, 0, 0, EPix.On);
+            var ic = new EPix(9, 9, Skin.Of(0)); ic.Icon(icon, 0, 0, EPix.On);
             ic.Inks[1] = over && close ? Color.White : Color.FromArgb(200, 200, 200);
             float q = P(1.1f);
             ic.Draw(g, kr.X + (kr.Width - 9 * q) / 2, cy - 4.5f * q, q);
-            hits.Add(new Hit { R = kr, Click = act });
+            hits.Add(new Hit { R = kr, Click = act, Key = "caption" });
             right -= kw;
         }
         right -= S(10f);
@@ -527,27 +638,17 @@ sealed class MainForm : Form
         folder = Dots.Fit(folder, S(260f), P(1.25f));
         right = TitlePill(g, right, cy, folder, store.Root.Length == 0, ChooseFolder).X - S(8f);
         right = TitlePill(g, right, cy, showIP ? "IP " + LinkServer.Address() : "IP ••••", false, ToggleIP).X - S(14f);
-
-        // the photo in the middle of what is left
         var t = Dots.Fit(info, right - x, P(1.25f));
         Dots.Draw(g, t, x + Math.Max(0, (right - x - Dots.Width(t, P(1.25f))) / 2), cy - Dots.Height(P(1.25f)) / 2, P(1.25f), Color.FromArgb(150, 150, 150));
     }
 
-    // MARK: the big screen: keys · photo · panel
+    // MARK: the big screen: box + keys
 
     void DrawScreen(Graphics g, RectangleF s)
     {
         ScreenBox(g, s, S(24f), Skin.Grounds[ground], 1.5f);
         var st = g.Save();
-        using (var clip = Round(s, S(24f))) g.SetClip(clip);
-        float W = s.Width, H = s.Height;
-        bool curve = page == "tools" && group == "CURVE" && !hidden;
-        bool showPanel = page != "tools" || !hidden;
-        float pw = curve ? Math.Min(S(470f), W * 0.46f) : S(340f);
-        panelRect = new RectangleF(s.X + W - S(20f) - pw, s.Y + S(14f), pw, H - S(22f));
-        photoRect = new RectangleF(s.X + S(76f), s.Y + S(7f), (showPanel ? panelRect.X - S(12f) : s.Right - S(12f)) - s.X - S(76f), H - S(14f));
-        DrawPhoto(g, photoRect);
-        if (showPanel) DrawPanel(g, panelRect);
+        using (var clip = Round(s, S(24f))) g.SetClip(clip, CombineMode.Intersect);
         DrawKeys(g, s);
         g.Restore(st);
     }
@@ -556,53 +657,65 @@ sealed class MainForm : Form
     {
         float q = Q, k = S(44f);
         var spots = Enumerable.Range(0, 5).Select(i => new PointF(s.X + S(17f), s.Y + S(10f) + i * (s.Height - S(120f)) / 4.6f)).ToArray();
-        void Key(int i, string[] icon, bool dim, bool lit, Action a, Action<bool> hold = null, string key = null)
+        void Key(int i, string[] icon, bool dim, bool lit, Action a, Action right = null)
         {
             var r = new RectangleF(spots[i].X, spots[i].Y, k, k);
             var px = new EPix(9, 12, Sk); px.Icon(icon, 0, 0, dim ? EPix.Low : (lit ? EPix.Hi : EPix.On));
             if (lit) for (int j = 0; j < 9; j++) px.Set(j, 11, EPix.Hi);
             px.Draw(g, r.X + (k - 9 * q) / 2, r.Y + (k - 9 * q) / 2, q);
-            hits.Add(new Hit { R = r, Click = dim ? null : a, Key = key });
+            hits.Add(new Hit { R = r, Click = dim ? null : a, Right = dim ? null : right });
         }
         Key(0, EIcon.Undo, undo.Count == 0, false, Undo);
         Key(1, EIcon.Redo, redo.Count == 0, false, Redo);
-        // background: black → nearly black → grey → white
         {
             var r = new RectangleF(spots[2].X, spots[2].Y, k, k);
             var px = new EPix(11, 14, Sk);
             for (int i = 1; i < 10; i++) { px.Set(i, 0, EPix.On); px.Set(i, 10, EPix.On); px.Set(0, i, EPix.On); px.Set(10, i, EPix.On); }
-            var spots2 = new (double, int, int)[] { (0, 2, 2), (0.17, 6, 2), (0.5, 2, 6), (1, 6, 6) };
-            foreach (var (w, x, y) in spots2) { int c = (int)(w * 255); var ink = px.Ink(Color.FromArgb(c, c, c)); for (int j = 0; j < 3; j++) for (int i = 0; i < 3; i++) px.Set(x + i, y + j, ink); }
+            foreach (var (w, x, y) in new (double, int, int)[] { (0, 2, 2), (0.17, 6, 2), (0.5, 2, 6), (1, 6, 6) })
+            { int c = (int)(w * 255); var ink = px.Ink(Color.FromArgb(c, c, c)); for (int j = 0; j < 3; j++) for (int i = 0; i < 3; i++) px.Set(x + i, y + j, ink); }
             for (int i = 0; i < 4; i++) { var c = i == ground ? EPix.On : EPix.Low; px.Set(i * 3, 13, c); px.Set(i * 3 + 1, 13, c); }
             px.Draw(g, r.X + (k - 11 * q) / 2, r.Y + (k - 14 * q) / 2, q);
             hits.Add(new Hit { R = r, Click = () => { ground = (ground + 1) % 4; Sound.Play("bg" + ground); Invalidate(); } });
         }
-        Key(3, split ? EIcon.Sides : EIcon.Compare, original == null, split || comparing, () => { split = !split; comparing = false; Sound.Play(split ? "split" : "after"); }, null, "compare");
-        // SAVE
+        // left click: BEFORE / AFTER · right click: both pictures
+        Key(3, split ? EIcon.Sides : EIcon.Compare, original == null, split || comparing,
+            () => { split = false; comparing = !comparing; Sound.Play(comparing ? "before" : "after"); Dirty(L.Photo, L.Screen); },
+            () => { comparing = false; split = !split; Sound.Play(split ? "split" : "after"); Dirty(L.Photo, L.Screen); });
         {
             int w = EPix.W("SAVE") + 12;
             var px = new EPix(w, 15, Sk); px.Pill(0, 0, w, 15); px.Text("SAVE", 6, 4, EPix.None);
             var r = new RectangleF(s.X + S(5f), s.Bottom - S(52f), S(68f), k);
-            px.Inks[EPix.Fill] = Sk.On;
             px.Draw(g, r.X + (r.Width - w * q) / 2, r.Y + (k - 15 * q) / 2, q);
-            hits.Add(new Hit { R = r, Click = () => { if (source == null) return; page = "save"; hidden = false; Glitch("ask"); } });
+            hits.Add(new Hit { R = r, Click = () => { if (source == null) return; page = "save"; Glitch("ask"); Invalidate(); } });
         }
     }
 
+    // MARK: the photo (zoom, before/after, crop frame, masks)
+
     void DrawPhoto(Graphics g, RectangleF r)
     {
+        using (var b = new SolidBrush(Skin.Grounds[ground])) g.FillRectangle(b, r);
         var p = Current;
         var after = shown ?? original;
+        g.InterpolationMode = zoom > 1.01f ? InterpolationMode.Bilinear : InterpolationMode.HighQualityBilinear;
         if (after != null)
         {
-            if (split && original != null)
+            if (split && original != null && !Cropping)
             {
                 float gap = S(6f), w = (r.Width - gap) / 2;
                 Fit(g, original, new RectangleF(r.X, r.Y, w, r.Height), 1, PointF.Empty, "BEFORE");
                 Fit(g, after, new RectangleF(r.X + w + gap, r.Y, w, r.Height), 1, PointF.Empty, "AFTER");
             }
-            else Fit(g, comparing ? original : after, r, zoom, pan, comparing ? "BEFORE" : null);
-            hits.Add(new Hit { R = r, Key = "photo" });
+            else
+            {
+                var img = comparing ? original : after;
+                var box = Cropping ? RectangleF.Inflate(r, -S(22f), -S(14f)) : r;
+                imgRect = Fit(g, img, box, Cropping ? 1 : zoom, pan, comparing ? "BEFORE" : null);
+                imgW = img.Width; imgH = img.Height;
+                if (Cropping && !comparing && shownWhole) CropFrame(g);
+                if (Masking && !comparing) MaskLayer(g);
+            }
+            hits.Add(new Hit { R = r, Key = "photo", Kind = Cropping ? Kind.Crop : Kind.Photo });
         }
         else if (p != null)
         {
@@ -611,29 +724,192 @@ sealed class MainForm : Form
             if (video) hits.Add(new Hit { R = r, Click = () => { try { Process.Start(new ProcessStartInfo(p) { UseShellExecute = true }); } catch { } } });
         }
         else Dots.Center(g, store.Root.Length == 0 ? "PICK THE BACKUP FOLDER (TOP RIGHT)" : "NO PHOTO", r, Q, Sk.Mid);
-
-        // messages: a small tag on the photo, like the phone
-        if ((DateTime.Now - noteAt).TotalSeconds < 4 && note.Length > 0) PhotoTag(g, note, r.X + S(8f), r.Y + S(8f));
+        if (note.Length > 0) PhotoTag(g, note, r.X + S(8f), r.Y + S(8f));
     }
 
-    void Fit(Graphics g, Bitmap img, RectangleF box, float z, PointF off, string tag)
+    RectangleF Fit(Graphics g, Bitmap img, RectangleF box, float z, PointF off, string tag)
     {
         float k = Math.Min(box.Width / img.Width, box.Height / img.Height) * z;
         float w = img.Width * k, h = img.Height * k;
         float mx = Math.Max(0, (w - box.Width) / 2), my = Math.Max(0, (h - box.Height) / 2);
         float ox = Math.Clamp(off.X, -mx, mx), oy = Math.Clamp(off.Y, -my, my);
+        var rr = new RectangleF(box.X + (box.Width - w) / 2 + ox, box.Y + (box.Height - h) / 2 + oy, w, h);
         var st = g.Save(); g.SetClip(box, CombineMode.Intersect);
-        g.DrawImage(img, box.X + (box.Width - w) / 2 + ox, box.Y + (box.Height - h) / 2 + oy, w, h);
+        g.DrawImage(img, rr);
         g.Restore(st);
-        if (tag != null) PhotoTag(g, tag, box.X + Math.Max(0, (box.Width - w) / 2) + S(8f), box.Y + Math.Max(0, (box.Height - h) / 2) + S(8f));
+        if (tag != null) PhotoTag(g, tag, Math.Max(box.X, rr.X) + S(8f), Math.Max(box.Y, rr.Y) + S(8f));
+        return rr;
     }
 
     void PhotoTag(Graphics g, string t, float x, float y)
     {
         float q = Q; int w = EPix.W(t) + 12;
-        var r = new RectangleF(x, y, w * q, 15 * q);
-        using (var b = new SolidBrush(Color.FromArgb(215, 0, 0, 0))) using (var path = Round(r, r.Height / 2)) g.FillPath(b, path);
-        var px = new EPix(w, 15, Skin.Of(0)); px.Text(t, 6, 4, EPix.On); px.Draw(g, x, y, q);
+        var r = new RectangleF(x, y, w * q, 13 * q);
+        using (var b = new SolidBrush(Color.FromArgb(184, 0, 0, 0))) using (var path = Round(r, r.Height / 2)) g.FillPath(b, path);
+        var px = new EPix(w, 13, Skin.Of(0)); px.Text(t, 6, 3, EPix.Hi); px.Draw(g, x, y, q);
+    }
+
+    /// The crop frame on the uncut picture: shade outside, dotted edge, thirds, corner and side handles (as on the phone).
+    void CropFrame(Graphics g)
+    {
+        var f0 = recipe.Frame(imgW, imgH);
+        float k = imgRect.Width / imgW;
+        var f = new RectangleF(imgRect.X + f0.X * k, imgRect.Y + f0.Y * k, f0.Width * k, f0.Height * k);
+        using (var shade = new GraphicsPath { FillMode = FillMode.Alternate })
+        {
+            shade.AddRectangle(imgRect);
+            if (recipe.Circle) shade.AddEllipse(f); else shade.AddRectangle(f);
+            using var b = new SolidBrush(Color.FromArgb(ground >= 2 ? 199 : 179, Skin.Grounds[ground])); g.FillPath(b, shade);
+        }
+        float q = S(3f);
+        var bx = RectangleF.Inflate(f, -q / 2, -q / 2);
+        using var dots = new GraphicsPath(); using var thirds = new GraphicsPath(); using var corner = new GraphicsPath();
+        void Dot(GraphicsPath p, float x, float y, float r) => p.AddEllipse(x - r, y - r, r * 2, r * 2);
+        if (recipe.Circle)
+        {
+            int n = Math.Max(24, (int)(bx.Width * Math.PI / (q * 2)));
+            for (int i = 0; i < n; i++) { double a = i / (double)n * 2 * Math.PI; Dot(dots, bx.X + bx.Width / 2 + (float)Math.Cos(a) * bx.Width / 2, bx.Y + bx.Height / 2 + (float)Math.Sin(a) * bx.Height / 2, S(1.3f)); }
+        }
+        else
+        {
+            for (float x = bx.Left; x <= bx.Right; x += q * 2) { Dot(dots, x, bx.Top, S(1.3f)); Dot(dots, x, bx.Bottom, S(1.3f)); }
+            for (float y = bx.Top; y <= bx.Bottom; y += q * 2) { Dot(dots, bx.Left, y, S(1.3f)); Dot(dots, bx.Right, y, S(1.3f)); }
+            foreach (var t in new[] { 1f, 2f })
+            {
+                float gx = bx.X + bx.Width * t / 3, gy = bx.Y + bx.Height * t / 3;
+                for (float x = bx.Left; x <= bx.Right; x += q * 3) Dot(thirds, x, gy, S(1.1f));
+                for (float y = bx.Top; y <= bx.Bottom; y += q * 3) Dot(thirds, gx, y, S(1.1f));
+            }
+            for (int i = -3; i <= 3; i++) for (int e = 0; e < 2; e++)
+            {
+                float a = i * q, c = e * q;
+                Dot(corner, bx.X + bx.Width / 2 + a, bx.Top + c, S(1.5f)); Dot(corner, bx.X + bx.Width / 2 + a, bx.Bottom - c, S(1.5f));
+                Dot(corner, bx.Left + c, bx.Y + bx.Height / 2 + a, S(1.5f)); Dot(corner, bx.Right - c, bx.Y + bx.Height / 2 + a, S(1.5f));
+            }
+        }
+        for (int i = 0; i < 7; i++) for (int e = 0; e < 2; e++)
+        {
+            float a = i * q, c = e * q;
+            foreach (var (x, y) in new[] { (bx.Left + a, bx.Top + c), (bx.Right - a, bx.Top + c), (bx.Left + a, bx.Bottom - c), (bx.Right - a, bx.Bottom - c),
+                                           (bx.Left + c, bx.Top + a), (bx.Right - c, bx.Top + a), (bx.Left + c, bx.Bottom - a), (bx.Right - c, bx.Bottom - a) }) Dot(corner, x, y, S(1.5f));
+        }
+        using (var b = new SolidBrush(Color.FromArgb(191, 191, 191))) g.FillPath(b, thirds);
+        using (var b = new SolidBrush(Color.FromArgb(235, 235, 235))) g.FillPath(b, dots);
+        using (var b = new SolidBrush(Lit)) g.FillPath(b, corner);
+        if (!recipe.Circle && f.Width > S(110f) && f.Height > S(50f))
+        {
+            double a = f0.Width / Math.Max(1, f0.Height);
+            var s = a >= 1 ? a.ToString("0.00") + ":1" : "1:" + (1 / a).ToString("0.00");
+            PhotoTag(g, s.Replace(".00", ""), f.X + S(6f), f.Y + S(6f));
+        }
+    }
+
+    // masks on the photo: units ↔ screen (u = x / height of the picture)
+    PointF Out(double u, double v) => new((float)(imgRect.X + u * imgRect.Height), (float)(imgRect.Y + v * imgRect.Height));
+    (double, double) Into(PointF p) => ((p.X - imgRect.X) / imgRect.Height, (p.Y - imgRect.Y) / imgRect.Height);
+
+    List<(PointF at, string kind)> Knobs(Mask m)
+    {
+        var o = new List<(PointF, string)>();
+        double k = Math.PI / 180, ca = Math.Cos(m.A * k), sa = Math.Sin(m.A * k), e = m.Edge / 100.0, px = 1.0 / imgRect.Height;
+        PointF Pt(double along, double across) => Out(m.U + ca * along - sa * across, m.V + sa * along + ca * across);
+        switch (m.Type)
+        {
+            case 0:
+            {
+                double b = e * 0.42, z = Math.Min(imgRect.Width, imgRect.Height) * 0.28 * px;
+                o.Add((Pt(0, z), "turn")); o.Add((Pt(Math.Max(b, S(24f) * px), 0), "edge")); o.Add((Pt(0, 0), "move"));
+                break;
+            }
+            case 1:
+                o.Add((Pt(m.Rx, 0), "rx")); o.Add((Pt(0, m.Ry), "ry")); o.Add((Pt(-Math.Max(m.Rx * (1 - e), S(20f) * px), 0), "edge"));
+                o.Add((Pt(0, -m.Ry - S(24f) * px), "turn")); o.Add((Pt(0, 0), "move"));
+                break;
+            case 2:
+            {
+                PointF Ray(double d, double r) => Pt(Math.Cos(d * k) * r, Math.Sin(d * k) * r);
+                double q = m.S * (1 - e);
+                o.Add((Ray(0, m.Reach), "aim")); o.Add((Ray(m.S, m.Reach * 0.72), "spread")); o.Add((Ray(-q, m.Reach * 0.5), "edge")); o.Add((Pt(0, 0), "move"));
+                break;
+            }
+        }
+        return o;
+    }
+
+    void MaskLayer(Graphics g)
+    {
+        var m = Cur;
+        if (m != null && (maskShow || maskHold))
+        {
+            // the mask in red, small and enlarged
+            int w = Math.Max(1, (int)(imgRect.Width / 4)), h = Math.Max(1, (int)(imgRect.Height / 4));
+            var a = m.Picture(w, h);
+            using var red = new Bitmap(w, h, PixelFormat.Format32bppArgb);
+            var d = red.LockBits(new Rectangle(0, 0, w, h), ImageLockMode.WriteOnly, PixelFormat.Format32bppArgb);
+            var px = new int[w * h];
+            for (int i = 0; i < px.Length; i++) px[i] = (a[i] * 140 / 255) << 24 | 0xE5483B;
+            Marshal.Copy(px, 0, d.Scan0, px.Length);
+            red.UnlockBits(d);
+            var st = g.Save(); g.SetClip(imgRect, CombineMode.Intersect);
+            g.DrawImage(red, imgRect);
+            g.Restore(st);
+        }
+        if (maskPick && !maskHold) return;
+        using var white = new SolidBrush(Color.White); using var shade = new SolidBrush(Color.FromArgb(140, 0, 0, 0)); using var lit = new SolidBrush(Lit);
+        for (int i = 0; i < recipe.Masks.Count; i++)
+        {
+            if (i == maskSel) continue;
+            var o = recipe.Masks[i];
+            PointF? at = null;
+            if (o.Type != 3) at = Out(o.U, o.V);
+            else if (o.Pts.Count > 0 && o.Pts[0].Count > 1) at = Out(o.Pts[0][0], o.Pts[0][1]);
+            if (at is PointF p) { g.FillEllipse(shade, p.X - S(8f), p.Y - S(8f), S(16f), S(16f)); g.FillEllipse(white, p.X - S(3f), p.Y - S(3f), S(6f), S(6f)); }
+        }
+        if (m == null || m.Type == 3) { if (m != null) Brush(g); return; }
+        // outline
+        double kk = Math.PI / 180, ca = Math.Cos(m.A * kk), sa = Math.Sin(m.A * kk), e = m.Edge / 100.0;
+        PointF Pt(double along, double across) => Out(m.U + ca * along - sa * across, m.V + sa * along + ca * across);
+        using var pen = new Pen(Lit, S(1.6f)) { DashPattern = new[] { 1f, 2.5f } };
+        using var faint = new Pen(Color.FromArgb(150, 255, 255, 255), S(1.2f)) { DashPattern = new[] { 1f, 5f } };
+        var st2 = g.Save(); g.SetClip(imgRect, CombineMode.Intersect);
+        double far = 3;
+        if (m.Type == 0)
+        {
+            double b = e * 0.42;
+            g.DrawLine(pen, Pt(0, -far), Pt(0, far));
+            if (b * imgRect.Height > 3) { g.DrawLine(faint, Pt(-b, -far), Pt(-b, far)); g.DrawLine(faint, Pt(b, -far), Pt(b, far)); }
+        }
+        else if (m.Type == 1)
+        {
+            PointF[] Ring(double q) => Enumerable.Range(0, 73).Select(i => { double w = i / 72.0 * 2 * Math.PI; return Pt(Math.Cos(w) * m.Rx * q, Math.Sin(w) * m.Ry * q); }).ToArray();
+            g.DrawLines(pen, Ring(1));
+            if (m.Edge > 3 && m.Edge < 97) g.DrawLines(faint, Ring(1 - e));
+        }
+        else
+        {
+            PointF Ray(double d, double r) => Pt(Math.Cos(d * kk) * r, Math.Sin(d * kk) * r);
+            var rim = new List<PointF> { Pt(0, 0) };
+            for (int i = 0; i <= 24; i++) rim.Add(Ray(-m.S + m.S * 2 * i / 24, m.Reach));
+            rim.Add(Pt(0, 0));
+            g.DrawLines(pen, rim.ToArray());
+        }
+        g.Restore(st2);
+        foreach (var (p, kind) in Knobs(m))
+        {
+            bool big = kind == "move"; float r = big ? S(7.2f) : S(5.2f);
+            g.FillEllipse(shade, p.X - r - S(3f), p.Y - r - S(3f), (r + S(3f)) * 2, (r + S(3f)) * 2);
+            int n = big ? 18 : 13;
+            for (int i = 0; i < n; i++) { double a = i / (double)n * 2 * Math.PI; g.FillEllipse(white, p.X + (float)Math.Cos(a) * r - S(1.05f), p.Y + (float)Math.Sin(a) * r - S(1.05f), S(2.1f), S(2.1f)); }
+            if (big) g.FillEllipse(lit, p.X - S(2.2f), p.Y - S(2.2f), S(4.4f), S(4.4f));
+        }
+    }
+
+    void Brush(Graphics g)
+    {
+        var m = Cur; if (m == null || !imgRect.Contains(hover)) return;
+        float r = (float)(m.R * imgRect.Height);
+        using var pen = new Pen(Lit, S(1.2f)) { DashPattern = new[] { 1f, 3f } };
+        g.DrawEllipse(pen, hover.X - r, hover.Y - r, r * 2, r * 2);
     }
 
     // MARK: the panel (ported from the phone's EPanel)
@@ -651,7 +927,7 @@ sealed class MainForm : Form
     {
         float q = Q;
         var b = new PanelBuild { C = (int)(r.Width / q) };
-        b.Head = new EPix(b.C, HeadRows, Sk); b.Body = new EPix(b.C, 900, Sk);
+        b.Head = new EPix(b.C, HeadRows, Sk); b.Body = new EPix(b.C, 1200, Sk);
         b.Head.Run = glitch; b.Body.Run = glitch;
         float room = r.Height - HeadRows * q;
         switch (page)
@@ -664,23 +940,24 @@ sealed class MainForm : Form
                     ("SAVE COPY", true, () => Export(store.Edits, "SAVED IN EDITS")),
                     ("→ IPHONE", false, () => Export(store.Outbox, "WAITING FOR THE IPHONE")),
                     ("+ PRESET", false, AddPreset),
-                    ("CANCEL", false, () => { page = "tools"; Sound.Play("unfold"); }),
+                    ("CANCEL", false, () => { page = "tools"; Sound.Play("unfold"); Invalidate(); }),
                 });
                 break;
             default:
-                if (group != "CURVE") Histogram(b);
-                Header(b);
+                if (group == "MASK") MaskHeader(b);
+                else { if (group != "CURVE") Histogram(b); Header(b); }
                 Tools(b, room);
                 break;
         }
         pb = b;
         float maxScroll = b.ThumbsTop >= 0 ? 0 : Math.Max(0, b.Y * q - room);
-        panelScroll = Math.Clamp(panelScroll, 0, maxScroll);
+        panelTarget = Math.Clamp(panelTarget, 0, maxScroll); panelScroll = Math.Clamp(panelScroll, 0, maxScroll);
 
         b.Head.Draw(g, r.X, r.Y, q);
         foreach (var h in b.HeadHits) { h.R = new RectangleF(r.X + h.R.X, r.Y + h.R.Y, h.R.Width, h.R.Height); hits.Add(h); }
 
         var area = new RectangleF(r.X - S(4f), r.Y + HeadRows * q, r.Width + S(8f), r.Height - HeadRows * q);
+        hits.Insert(0, new Hit { R = area, Key = "panel" });
         var st = g.Save(); g.SetClip(area, CombineMode.Intersect);
         float oy = r.Y + HeadRows * q - panelScroll;
         using (var pl = new SolidBrush(Color.FromArgb(6, 6, 6)))
@@ -693,32 +970,31 @@ sealed class MainForm : Form
         {
             var rr = new RectangleF(r.X + h.R.X, oy + h.R.Y, h.R.Width, h.R.Height);
             if (!rr.IntersectsWith(area)) continue;
-            h.R = RectangleF.Intersect(rr, area); h.Body = false;
+            h.R = RectangleF.Intersect(rr, area);
             hits.Add(h);
         }
-        hits.Add(new Hit { R = area, Key = "panel" });                                       // scrolling where nothing else is
-        hits.Insert(0, new Hit { R = RectangleF.Inflate(r, S(4f), S(4f)), Key = "panelBack" });
     }
 
     void Histogram(PanelBuild b)
     {
         for (int i = 0; i < 48; i++)
         {
-            float v = Math.Max(hist[(int)(i * 64 / 48.0)], hist[Math.Min(63, (int)(i * 64 / 48.0) + 1)]);
+            int j = (int)(i * 64 / 48.0);
+            float v = Math.Max(hist[j], hist[Math.Min(63, j + 1)]);
             int t = (int)Math.Round(v * 14);
-            for (int j = 0; j < Math.Max(1, t); j++) b.Head.Set(i, 16 - j, t == 0 ? EPix.Low : (j == t - 1 ? EPix.On : EPix.Mid));
+            for (int k = 0; k < Math.Max(1, t); k++) b.Head.Set(i, 16 - k, t == 0 ? EPix.Low : (k == t - 1 ? EPix.On : EPix.Mid));
         }
     }
 
     void Header(PanelBuild b)
     {
-        float q = Q; int right = b.C;
+        int right = b.C;
         void Add(string s, bool solid, Action go)
         {
             int w = EPix.W(s) + 14, x = right - w;
             if (solid) b.Head.Pill(x, 1, w, 15); else b.Head.Ring(x, 1, w, 15, EPix.Mid);
             b.Head.Text(s, x + 7, 5, solid ? EPix.None : EPix.On);
-            b.HeadHits.Add(new Hit { R = new RectangleF(x * q - S(4f), -S(6f), w * q + S(8f), HeadRows * q + S(6f)), Click = go });
+            b.HeadHits.Add(new Hit { R = new RectangleF(x * Q - S(4f), -S(6f), w * Q + S(8f), HeadRows * Q + S(6f)), Click = go });
             right = x - 5;
         }
         Add(group == "PRESETS" ? "RESET ALL" : "RESET", false, ResetGroup);
@@ -727,8 +1003,8 @@ sealed class MainForm : Form
             case "LIGHTING": Add("AUTO", true, Auto); break;
             case "CURVE": Add("DONE", true, () => OpenGroup("LIGHTING")); break;
             case "CROP":
-                Add("FLIP", false, () => Step("flip", () => recipe.Flip = !recipe.Flip));
-                Add("ROTATE", false, () => Step("rotate", () => recipe.Rot = (recipe.Rot + 1) % 4));
+                Add("FLIP", false, () => Step("flip", () => recipe.Mirror()));
+                Add("ROTATE", false, () => Step("rotate", () => recipe.Turn()));
                 break;
         }
     }
@@ -737,12 +1013,13 @@ sealed class MainForm : Form
 
     void Tools(PanelBuild b, float room)
     {
-        var ps = group == "GRADING" ? Array.Empty<Param>() : Engine.Params(group, Mode);
+        var ps = group is "GRADING" or "MASK" ? Array.Empty<Param>() : Engine.Params(group, Mode);
         nameW = (ps.Length == 0 ? 0 : ps.Max(p => EPix.W(p.Name))) + (group == "COLOR MIX" ? 15 : 7);
         switch (group)
         {
             case "CURVE": Curve(b, room); break;
             case "GRADING": Grade(b); break;
+            case "MASK": MaskTools(b); break;
             case "COLOR MIX":
                 Tabs(b, Engine.Modes(group), Mode, i => { mode[group] = i; Glitch("tab" + i); });
                 foreach (var p in ps) Slider(b, p);
@@ -759,22 +1036,36 @@ sealed class MainForm : Form
                 Slider(b, ps[0]); b.Y += 2;
                 Flow(b, Engine.FxNames.Select((n, i) => (n, recipe.Fx == i, (Action)(() => Step("bit" + (i % 5), () => recipe.Fx = i)))).ToArray());
                 break;
-            case "CROP":
-                foreach (var p in ps) Slider(b, p);
-                b.Y += 2;
-                Flow(b, Engine.Ratios.Select((r, i) => (r.Item1, recipe.Ratio == i, (Action)(() => Step("ratio" + (i % 5), () => recipe.Ratio = i)))).ToArray());
+            case "WATERMARK":
+                Slider(b, ps[0]); b.Y += 2;
+                Flow(b, Engine.MarkNames.Select((n, i) => (n, recipe.Mark == i, (Action)(() => Step("stamp" + (i % 5), () => recipe.Mark = i)))).ToArray());
                 break;
+            case "CROP":
+            {
+                Slider(b, ps[0]); b.Y += 2;
+                var keys = new List<(string, bool, Action)>();
+                bool free = recipe.Fw >= 0, held = recipe.Lock;
+                keys.Add(("FREE", free && !held, () => LooseCrop(false)));
+                keys.Add(("LOCK", free && held, () => LooseCrop(true)));
+                for (int i = 0; i < Engine.Ratios.Length; i++)
+                {
+                    int k = i;
+                    keys.Add((Engine.Ratios[i].Item1, !free && recipe.Ratio == i, () => Step("ratio" + (k % 5), () => { recipe.SquareUp(); recipe.Ratio = k; })));
+                }
+                Flow(b, keys.ToArray());
+                break;
+            }
             case "PRESETS":
             {
                 b.Y += 2;
-                var keys = new List<(string, bool, Action)> { ("+ NEW", false, AddPreset), ("COPY", false, () => { clipboard = Style(); Tell("EDIT COPIED", "copy"); }),
-                    ("PASTE", false, () => { if (clipboard != null) Step("paste", () => Wear(clipboard)); else Tell("NOTHING COPIED YET", "no"); }) };
-                if (presetSel >= 0 && presetSel < presets.Count) keys.Add(("DELETE", false, () => { presets.RemoveAt(presetSel); presetSel = -1; SavePresets(); Sound.Play("bin"); }));
+                var keys = new List<(string, bool, Action)> { ("+ NEW", false, AddPreset), ("COPY", false, () => { clipboard = recipe.Style(); Tell("EDIT COPIED", "copy"); }),
+                    ("PASTE", false, () => { if (clipboard != null) Step("paste", () => recipe = recipe.Wear(clipboard)); else Tell("NOTHING COPIED YET", "no"); }) };
+                if (presetSel >= 0 && presetSel < presets.Count) keys.Add(("DELETE", false, () => { presets.RemoveAt(presetSel); presetSel = -1; SavePresets(); Sound.Play("bin"); Dirty(L.Panel); }));
                 Flow(b, keys.ToArray());
                 if (presets.Count > 0)
                 {
                     b.Y += 2;
-                    Flow(b, presets.Select((p, i) => ($"MY {i + 1}", presetSel == i, (Action)(() => { presetSel = i; Step("mine" + (i % 4), () => Wear(presets[i].Value)); }))).ToArray());
+                    Flow(b, presets.Select((p, i) => ($"MY {i + 1}", presetSel == i, (Action)(() => { presetSel = i; Step("mine" + (i % 4), () => recipe = recipe.Wear(presets[i])); }))).ToArray());
                 }
                 break;
             }
@@ -784,13 +1075,11 @@ sealed class MainForm : Form
         }
     }
 
-    void AddPreset()
+    void LooseCrop(bool lk)
     {
-        presets.Add(new KeyValuePair<string, Dictionary<string, int>>("MY", Style()));
-        if (presets.Count > 12) presets.RemoveAt(0);
-        presetSel = presets.Count - 1; SavePresets();
-        page = "tools";
-        Tell($"SAVED AS MY {presets.Count}", "keep");
+        if (shown == null) return;
+        float w = shownWhole ? shown.Width : imgW, h = shownWhole ? shown.Height : imgH;
+        Step(lk ? "lock" : "free", () => { if (recipe.Fw >= 0) recipe.Lock = lk; else recipe.Loosen(w, h, lk); });
     }
 
     static string ValueText(Param p, int v)
@@ -800,10 +1089,11 @@ sealed class MainForm : Form
         return sign + (v / (double)p.Div).ToString(p.Div >= 20 ? "0.00" : "0.0");
     }
 
-    void Slider(PanelBuild b, Param p, int? name = null)
+    void Slider(PanelBuild b, Param p, int? name = null, int def0 = int.MinValue)
     {
         const int row = 18;
-        int v = recipe[p.Key], def = Recipe.Def(p.Key), o = b.Y + row / 2, x = 0;
+        int def = def0 != int.MinValue ? def0 : (p.Key[0] == '@' ? Recipe.MaskDef(p.Key[(p.Key.IndexOf(':') + 1)..]) : Recipe.Def(p.Key));
+        int v = recipe[p.Key], o = b.Y + row / 2, x = 0;
         var tint = p.Hue >= 0 ? b.Body.Ink(Chips[p.Hue]) : EPix.On;
         if (p.Hue >= 0)
         {
@@ -818,13 +1108,12 @@ sealed class MainForm : Form
         x1 -= (x1 - x0) % 2;
         int n = Math.Max(2, x1 - x0);
         int pos = x0 + (int)Math.Round((v - p.Lo) / (double)(p.Hi - p.Lo) * n);
-        int zero = x0 + (int)Math.Round((def - p.Lo) / (double)(p.Hi - p.Lo) * n);
-        if (p.Lo < 0 && def == 0) zero = x0 + n / 2;
+        int zero = p.Lo < 0 && def == 0 ? x0 + n / 2 : x0 + (int)Math.Round((def - p.Lo) / (double)(p.Hi - p.Lo) * n);
         for (int k = x0; k <= x0 + n; k++) b.Body.Set(k, o, moved && k >= Math.Min(pos, zero) && k <= Math.Max(pos, zero) ? tint : EPix.Low);
         if (p.Lo < 0) { b.Body.Set(zero, o - 2, EPix.Low); b.Body.Set(zero, o + 2, EPix.Low); }
         foreach (var k in new[] { -2, -1, 1, 2 }) b.Body.Set(pos + k, o, EPix.None);
         for (int j = -5; j <= 5; j++) b.Body.Set(pos, o + j, EPix.Hi);
-        b.Hits.Add(new Hit { R = new RectangleF(0, b.Y * Q, b.C * Q, row * Q), Kind = Kind.Slider, P = p, Len = n * Q, Key = p.Key });
+        b.Hits.Add(new Hit { R = new RectangleF(0, b.Y * Q, b.C * Q, row * Q), Kind = Kind.Slider, P = p, Len = n * Q, Key = p.Key, Zone = def });
         b.Y += row;
     }
 
@@ -837,7 +1126,7 @@ sealed class MainForm : Form
             int w = ws[i] + extra, k = i;
             if (i == cur) b.Body.Pill(x, b.Y, w - 1, 13); else b.Body.Ring(x, b.Y, w - 1, 13, EPix.Low);
             b.Body.Text(names[i], x + (w - 1 - ws[i]) / 2, b.Y + 3, i == cur ? EPix.None : EPix.On);
-            b.Hits.Add(new Hit { R = new RectangleF(x * Q, b.Y * Q - S(3f), w * Q, 13 * Q + S(6f)), Click = () => go(k) });
+            b.Hits.Add(new Hit { R = new RectangleF(x * Q, b.Y * Q - S(3f), w * Q, 13 * Q + S(6f)), Click = () => { go(k); Invalidate(); } });
             x += w;
         }
         b.Y += 18;
@@ -852,10 +1141,109 @@ sealed class MainForm : Form
             if (x + w > b.C) { x = 0; b.Y += 19; }
             if (on) b.Body.Pill(x, b.Y, w, 13); else b.Body.Ring(x, b.Y, w, 13, EPix.Low);
             b.Body.Text(n, x + (w - EPix.W(n)) / 2, b.Y + 3, on ? EPix.None : EPix.On);
-            b.Hits.Add(new Hit { R = new RectangleF(x * Q - S(2f), b.Y * Q - S(3f), w * Q + S(4f), 13 * Q + S(6f)), Click = go });
+            b.Hits.Add(new Hit { R = new RectangleF(x * Q - S(2f), b.Y * Q - S(3f), w * Q + S(4f), 13 * Q + S(6f)), Click = () => { go(); Invalidate(); } });
             x += w + 4;
         }
         b.Y += 17;
+    }
+
+    // MARK: masks (panel)
+
+    void MaskHeader(PanelBuild b)
+    {
+        var list = recipe.Masks;
+        if (list.Count == 0) { b.Head.Text("NEW MASK", 0, 5, EPix.On); return; }
+        int show = EPix.W("SHOW") + 12, room = b.C - show - 6, w = Math.Min(23, room / (list.Count + 1) - 3), x = 0;
+        void Chip(bool on, Action go)
+        {
+            if (on) b.Head.Pill(x, 1, w, 17); else b.Head.Ring(x, 1, w, 17, EPix.Low);
+            b.HeadHits.Add(new Hit { R = new RectangleF(x * Q - S(2f), -S(6f), w * Q + S(4f), HeadRows * Q + S(6f)), Click = () => { go(); Invalidate(); } });
+        }
+        for (int i = 0; i < list.Count; i++)
+        {
+            bool on = i == maskSel && !maskPick; int k = i;
+            Chip(on, () => { maskSel = k; maskPick = false; maskArm = -1; Sound.Play("tab" + (k % 4)); });
+            int side = Math.Min(13, w - 4), ox = x + (w - side) / 2;
+            for (int j = 0; j < side; j++) for (int qx = 0; qx < side; qx++)
+            {
+                double px = qx / (double)(side - 1) * 2 - 1, py = j / (double)(side - 1) * 2 - 1, a = Strength(list[i].Type, px, py);
+                if (a > 0.62 || (a > 0.22 && (qx + j) % 2 == 0)) b.Head.Set(ox + qx, 3 + j + (13 - side) / 2, on ? EPix.None : EPix.On);
+            }
+            x += w + 3;
+        }
+        Chip(maskPick, () => { maskPick = true; maskArm = -1; Sound.Play("unfold"); });
+        for (int i = -3; i <= 3; i++) { b.Head.Set(x + w / 2 + i, 9, maskPick ? EPix.None : EPix.On); b.Head.Set(x + w / 2, 9 + i, maskPick ? EPix.None : EPix.On); }
+        int sx = b.C - show;
+        if (maskShow) b.Head.Pill(sx, 2, show, 15); else b.Head.Ring(sx, 2, show, 15, EPix.Mid);
+        b.Head.Text("SHOW", sx + 6, 6, maskShow ? EPix.None : EPix.On);
+        b.HeadHits.Add(new Hit { R = new RectangleF(sx * Q - S(4f), -S(6f), show * Q + S(8f), HeadRows * Q + S(6f)), Click = () => { maskShow = !maskShow; Sound.Play(maskShow ? "before" : "after"); Invalidate(); } });
+    }
+
+    static double Strength(int k, double x, double y)
+    {
+        double S(double t) { double q = Math.Clamp(t, 0, 1); return q * q * (3 - 2 * q); }
+        switch (k)
+        {
+            case 0: return S((y + 0.75) / 1.5);
+            case 1: return S((1 - Math.Sqrt((x / 0.82) * (x / 0.82) + (y / 0.92) * (y / 0.92))) / 0.75);
+            case 2: { double a = Math.Abs(Math.Atan2(x, y + 1.05)), r = Math.Sqrt(x * x + (y + 1.05) * (y + 1.05)); return S((1 - a / 0.62) / 0.6) * S((1 - r / 2.15) / 0.35); }
+            default: return Math.Abs(x) < 0.9 ? S((1 - Math.Abs(y - Math.Sin(x * 3.2) * 0.38) / 0.42) / 0.6) : 0;
+        }
+    }
+
+    void MaskTools(PanelBuild b)
+    {
+        var m = Cur;
+        if (m == null || maskPick) { PickMask(b); return; }
+        b.Y += 2;
+        Tabs(b, new[] { "SHAPE", "LIGHT", "COLOR", "DETAIL" }, maskTab, i => { maskTab = i; Glitch("tab" + i); });
+        int i0 = maskSel;
+        Param Pm(string n, string k = null, int lo = -100, int hi = 100, int div = 1) => new Param(n, "@" + i0 + ":" + (k ?? n), lo, hi, div);
+        var ps = maskTab switch
+        {
+            0 => (m.Type == 3 ? new[] { Pm("SIZE", lo: 4, hi: 100) } : Array.Empty<Param>()).Concat(new[] { Pm("EDGE", lo: 0), Pm("AMOUNT", "AMT", 0) }).ToArray(),
+            1 => new[] { Pm("EXPOSURE", "EXP", div: 20), Pm("CONTRAST"), Pm("HIGHLIGHT"), Pm("SHADOW") },
+            2 => new[] { Pm("TEMP"), Pm("TINT"), Pm("SATURATION") },
+            _ => new[] { Pm("CLARITY"), Pm("SHARPEN", lo: 0), Pm("BLUR", lo: 0) },
+        };
+        nameW = ps.Max(p => EPix.W(p.Name)) + 7;
+        foreach (var p in ps) Slider(b, p);
+        if (maskTab != 0) return;
+        b.Y += 3;
+        Flow(b, new (string, bool, Action)[]
+        {
+            ("INVERT", m.Inv, () => Step("flip", () => Cur.Inv = !Cur.Inv)),
+            ("COPY", false, () => Step("copy", () => { recipe.Masks.Add(Cur.Copy()); maskSel = recipe.Masks.Count - 1; })),
+            ("DELETE", false, () => Step("bin", () => { recipe.Masks.RemoveAt(maskSel); maskSel = Math.Max(0, maskSel - 1); maskPick = recipe.Masks.Count == 0; })),
+        });
+        b.Y += 2;
+        var hint = m.Type == 3 ? "PAINT ON THE PHOTO" : "DRAG THE POINTS ON THE PHOTO";
+        b.Body.Text(hint, 0, b.Y + 2, EPix.Mid); b.Y += 12;
+    }
+
+    void PickMask(PanelBuild b)
+    {
+        int cols = 2, cw = b.C / cols, w = cw - 5, h = 42;
+        var shades = Enumerable.Range(1, 8).Select(s => b.Body.Ink(Color.FromArgb((int)((0.16 + s / 8.0 * 0.84) * 255), Sk.On))).ToArray();
+        for (int n = 0; n < Mask.Names.Length; n++)
+        {
+            int x0 = (n % cols) * cw, y0 = 5 + (n / cols) * (h + 20); bool armed = maskArm == n; double half = (h - 3) / 2.0;
+            for (int j = 0; j < h - 2; j++) for (int i = 0; i < w - 4; i++)
+            {
+                double px = (i - (w - 5) / 2.0) / half, py = (j - half) / half, a = Strength(n, px, py);
+                if (a > 0.05) b.Body.Set(x0 + 2 + i, y0 + j, shades[Math.Clamp((int)Math.Ceiling(a * 8) - 1, 0, 7)]);
+            }
+            if (armed)
+            {
+                for (int i = 0; i < w; i++) { b.Body.Set(x0 + i, y0 - 4, EPix.On); b.Body.Set(x0 + i, y0 + h + 13, EPix.On); }
+                for (int j = -3; j < h + 13; j++) { b.Body.Set(x0, y0 + j, EPix.On); b.Body.Set(x0 + w - 1, y0 + j, EPix.On); }
+            }
+            var nm = Mask.Names[n];
+            b.Body.Text(nm, x0 + (w - EPix.W(nm)) / 2, y0 + h + 3, armed ? EPix.On : EPix.Mid);
+            int k = n;
+            b.Hits.Add(new Hit { R = new RectangleF(x0 * Q - S(2f), (y0 - 5) * Q, cw * Q, (h + 20) * Q), Click = () => { maskArm = k; Sound.Play("tab" + (k % 4)); Tell(k == 3 ? "PAINT ON THE PHOTO" : "CLICK ON THE PHOTO", null); Invalidate(); } });
+        }
+        b.Y = 5 + ((Mask.Names.Length + cols - 1) / cols) * (h + 20);
     }
 
     // MARK: curve
@@ -887,11 +1275,11 @@ sealed class MainForm : Form
         var shades = Enumerable.Range(1, 5).Select(k => b.Body.Ink(Color.FromArgb(k * 51, line))).ToArray();
         var pts = Engine.Points.Select(p => (float)recipe[md + "C" + p]).ToArray();
         double top0 = ph - 1;
-        double At(double u) => (1 - Core.Curve(pts, (float)Math.Clamp(u, 0, 1))) * top0;
+        double Yc(double u) => (1 - Core.Curve(pts, (float)Math.Clamp(u, 0, 1))) * top0;
         double e = 1.0 / (pw - 1);
         for (int x = 0; x < pw; x++)
         {
-            double u = x * e, v = At(u), slope = (At(u + e) - At(u - e)) / (Math.Min(1, u + e) - Math.Max(0, u - e)) * e;
+            double u = x * e, v = Yc(u), slope = (Yc(u + e) - Yc(u - e)) / (Math.Min(1, u + e) - Math.Max(0, u - e)) * e;
             double k = Math.Sqrt(1 + slope * slope); int reach = (int)Math.Ceiling(2.2 * k);
             for (int rr = Math.Max(-3, (int)v - reach); rr <= Math.Min(ph + 2, (int)v + 1 + reach); rr++)
             {
@@ -903,7 +1291,7 @@ sealed class MainForm : Form
         for (int i = 0; i < 5; i++)
         {
             bool on = i == point; int R = on ? 7 : 4;
-            int cx = left + i * (pw - 1) / 4, cy = my + (int)Math.Round(At(i / 4.0));
+            int cx = left + i * (pw - 1) / 4, cy = my + (int)Math.Round(Yc(i / 4.0));
             for (int dy = -(R + 2); dy <= R + 2; dy++) for (int dx = -(R + 2); dx <= R + 2; dx++)
             {
                 double z = Math.Sqrt(dx * dx + dy * dy); int px = cx + dx, py = cy + dy;
@@ -921,7 +1309,7 @@ sealed class MainForm : Form
             byte ink = sel2 ? EPix.None : (v != 0 ? EPix.On : EPix.Mid);
             b.Body.Text(nm, x + (w - EPix.W(nm)) / 2, b.Y + 2, ink); b.Body.Text(s, x + (w - EPix.W(s)) / 2, b.Y + 11, ink);
             int k = i;
-            b.Hits.Add(new Hit { R = new RectangleF(x * Qp, b.Y * Qp, w * Qp, 20 * Qp), Click = () => { point = k; Sound.Play("point" + k); } });
+            b.Hits.Add(new Hit { R = new RectangleF(x * Qp, b.Y * Qp, w * Qp, 20 * Qp), Click = () => { point = k; Sound.Play("point" + k); Dirty(L.Panel); } });
         }
         b.Y += 20;
         Slider(b, new Param(Engine.Points[point], md + "C" + Engine.Points[point]), EPix.W("SHADOW") + 7);
@@ -953,20 +1341,23 @@ sealed class MainForm : Form
         float q = r.Width / Wheel.N; double R = (Wheel.N - 1) / 2.0;
         double sat = recipe[z + "GS"] / 100.0, hue = recipe[z + "GH"] / 360.0;
         int mx = (int)Math.Round(R + Math.Cos(hue * 2 * Math.PI) * (R - 5) * sat), my = (int)Math.Round(R - Math.Sin(hue * 2 * Math.PI) * (R - 5) * sat);
-        void Dot(int x, int y, Color c) { float k = q * 0.5f; using var b = new SolidBrush(c); g.FillEllipse(b, r.X + (x + 0.5f) * q - k, r.Y + (y + 0.5f) * q - k, k * 2, k * 2); }
+        using var ring = new GraphicsPath(); using var whiteP = new GraphicsPath(); using var inner = new GraphicsPath();
+        void Dot(GraphicsPath p, int x, int y) { float k = q * 0.5f; p.AddEllipse(r.X + (x + 0.5f) * q - k, r.Y + (y + 0.5f) * q - k, k * 2, k * 2); }
         if (Mode == z)
             for (int y = 0; y < Wheel.N; y++) for (int x = 0; x < Wheel.N; x++)
             {
                 double d = Math.Sqrt((x - R) * (x - R) + (y - R) * (y - R));
-                if (d <= R + 0.35 && d > R - 0.65) Dot(x, y, Color.FromArgb(245, 245, 245));
+                if (d <= R + 0.35 && d > R - 0.65) Dot(ring, x, y);
             }
-        using (var b = new SolidBrush(Color.FromArgb(4, 4, 4))) g.FillEllipse(b, r.X + (mx - 4) * q, r.Y + (my - 4) * q, q * 9, q * 9);
-        var inner = sat > 0 ? Wheel.Tone(hue, 1) : Color.FromArgb(18, 18, 18);
         for (int dy = -4; dy <= 4; dy++) for (int dx = -4; dx <= 4; dx++)
         {
             double d = Math.Sqrt(dx * dx + dy * dy);
-            if (d <= 2) Dot(mx + dx, my + dy, inner); else if (d <= 3.2) Dot(mx + dx, my + dy, Color.White);
+            if (d <= 2) Dot(inner, mx + dx, my + dy); else if (d <= 3.2) Dot(whiteP, mx + dx, my + dy);
         }
+        using (var b = new SolidBrush(Color.FromArgb(245, 245, 245))) g.FillPath(b, ring);
+        using (var b = new SolidBrush(Color.FromArgb(4, 4, 4))) g.FillEllipse(b, r.X + (mx - 4) * q, r.Y + (my - 4) * q, q * 9, q * 9);
+        using (var b = new SolidBrush(sat > 0 ? Wheel.Tone(hue, 1) : Color.FromArgb(18, 18, 18))) g.FillPath(b, inner);
+        using (var b = new SolidBrush(Color.White)) g.FillPath(b, whiteP);
     }
 
     // MARK: LUT thumbnails
@@ -974,6 +1365,8 @@ sealed class MainForm : Form
     void LutGrid(Graphics g, RectangleF r, RectangleF clip)
     {
         int cols = 3; float gap = S(8f), w = (r.Width - gap * (cols - 1)) / cols, h = w * 0.66f, lab = S(18f);
+        lutMax = Math.Max(0, ((looks.Count + cols) / cols) * (h + lab + gap) - r.Height);
+        lutScroll = Math.Clamp(lutScroll, 0, lutMax);
         for (int i = -1; i < looks.Count; i++)
         {
             int k = i + 1;
@@ -993,18 +1386,18 @@ sealed class MainForm : Form
             }
             if (on) using (var pen = new Pen(Sk.On, S(2f))) using (var path = Round(RectangleF.Inflate(cr, S(3f), S(3f)), S(8f))) g.DrawPath(pen, path);
             var name = i < 0 ? "NONE" : looks[i].Name;
-            float q = Q;
-            name = name.Length > (int)(w / (6 * q)) ? name[..Math.Max(1, (int)(w / (6 * q)))] : name;
+            float q = Q; int fit = Math.Max(1, (int)(w / (6 * q)));
+            if (name.Length > fit) name = name[..fit];
             var px = new EPix((int)(w / q), 7, Sk); px.Text(name, (px.Cols - EPix.W(name)) / 2, 0, on ? EPix.On : EPix.Mid); px.Draw(g, cr.X, cr.Bottom + S(5f), q);
             int look = i;
             var hr = RectangleF.Intersect(new RectangleF(cr.X, cr.Y, w, h + lab), clip);
             if (hr.Height > 0) hits.Add(new Hit { R = hr, Click = () => Step("film" + ((look + 1) % 4), () => recipe.Look = look), Key = "lut" });
         }
-        lutMax = Math.Max(0, ((looks.Count + cols) / cols) * (h + lab + gap) - r.Height);
     }
-    float lutScroll, lutMax;
 
     // MARK: the LED strip: the menu, as on the phone
+
+    Bitmap barGrid; Size barGridSize;
 
     void DrawBar(Graphics g, RectangleF r)
     {
@@ -1012,20 +1405,39 @@ sealed class MainForm : Form
         using (var p = Round(new RectangleF(r.X, r.Y + S(1.5f), r.Width, r.Height), r.Height / 2)) using (var b = new SolidBrush(Color.FromArgb(178, 255, 255, 255))) g.FillPath(b, p);
         using (var p = Round(r, r.Height / 2)) using (var b = new SolidBrush(Color.FromArgb(3, 3, 3))) g.FillPath(b, p);
         int cols = (int)(r.Width / q);
-        // dim dot grid behind, like every LED display of the app
+        // the dim dot grid behind is drawn once
+        var gs = new Size((int)r.Width, (int)(28 * q));
+        if (barGrid == null || barGridSize != gs)
+        {
+            barGrid?.Dispose(); barGridSize = gs;
+            barGrid = new Bitmap(gs.Width, gs.Height, PixelFormat.Format32bppPArgb);
+            using var gg = Prep(Graphics.FromImage(barGrid));
+            var grid = new EPix(cols, 28, Skin.Of(0)); var ink = grid.Ink(Color.FromArgb(20, 20, 20));
+            for (int y = 0; y < 28; y++) for (int x = 0; x < cols; x++) grid.Set(x, y, ink);
+            grid.Draw(gg, 0, 0, q);
+        }
+        var st = g.Save();
+        using (var clip = Round(r, r.Height / 2)) g.SetClip(clip, CombineMode.Intersect);
+        float gy = r.Y + (r.Height - 28 * q) / 2;
+        g.DrawImageUnscaled(barGrid, (int)r.X, (int)gy);
         var px = new EPix(cols, 28, Skin.Of(0));
-        var gridInk = px.Ink(Color.FromArgb(20, 20, 20));
-        for (int y = 0; y < 28; y++) for (int x = 0; x < cols; x++) px.Set(x, y, gridInk);
         var all = Engine.Groups;
-        int wide = EPix.W(group) + 36, each = Math.Max(29, Math.Min(44, (cols - 4 - wide - 40) / Math.Max(1, all.Length - 1))), x0 = 2;
+        int wide = EPix.W(group) + 36, each = Math.Max(26, Math.Min(44, (cols - 4 - wide) / Math.Max(1, all.Length - 1))), x0 = 2;
         foreach (var gName in all)
         {
+            bool on = gName == group && (page != "tools" || !hidden);
             int w = gName == group ? wide : each;
-            if (gName == group)
+            if (on)
             {
                 px.Pill(x0, 2, w, 24);
                 px.Icon(EIcon.Of(gName), x0 + 10, 9, EPix.None);
                 px.Run = glitch; px.Text(gName, x0 + 24, 10, EPix.None); px.Run = 0;
+            }
+            else if (gName == group)
+            {
+                px.Ring(x0, 2, w, 24, EPix.Mid);
+                px.Icon(EIcon.Of(gName), x0 + 10, 9, EPix.On);
+                px.Text(gName, x0 + 24, 10, EPix.On);
             }
             else
             {
@@ -1033,13 +1445,11 @@ sealed class MainForm : Form
                 px.Icon(EIcon.Of(gName), c - 4, 9, t ? EPix.On : EPix.Mid);
                 if (t) for (int k = -1; k <= 1; k++) px.Set(c + k, 22, EPix.On);
             }
-            var gg = gName;
-            hits.Add(new Hit { R = new RectangleF(r.X + x0 * q, r.Y, w * q, r.Height), Click = () => OpenGroup(gg), Key = "bar" });
+            var gg2 = gName;
+            hits.Add(new Hit { R = new RectangleF(r.X + x0 * q, r.Y, w * q, r.Height), Click = () => OpenGroup(gg2), Key = "bar" });
             x0 += w;
         }
-        var st = g.Save();
-        using (var clip = Round(r, r.Height / 2)) g.SetClip(clip, CombineMode.Intersect);
-        px.Draw(g, r.X, r.Y + (r.Height - 28 * q) / 2, q);
+        px.Draw(g, r.X, gy, q);
         g.Restore(st);
     }
 
@@ -1051,10 +1461,12 @@ sealed class MainForm : Form
             "CURVE" => Enumerable.Range(0, 4).Any(m => Any(Engine.Points.Select(p => m + "C" + p))),
             "COLOR MIX" => Enumerable.Range(0, 3).Any(m => Any(Engine.Hues.Select(h => m + "X" + h))),
             "GRADING" => Any(new[] { "0GS", "1GS", "2GS", "0GL", "1GL", "2GL", "BLEND", "BALANCE" }),
+            "MASK" => recipe.Masks.Count > 0,
             "LUT" => recipe.Look >= 0,
             "FILTER" => recipe.Mist > 0,
             "FX" => recipe.Fx > 0,
             "CROP" => recipe.Geometry,
+            "WATERMARK" => recipe.Mark > 0,
             "PRESETS" => false,
             _ => Any(Engine.Params(g, 0).Select(p => p.Key)),
         };
@@ -1073,15 +1485,16 @@ sealed class MainForm : Form
         float cw = Dots.Width(cnt, p);
         Dots.Draw(g, (folderMenu ? "▴ " : "▾ ") + Dots.Fit(name, head.Width - S(40f) - cw, p), head.X + S(12f), head.Y + (head.Height - Dots.Height(p)) / 2, p, folderMenu ? Red : Lit);
         Dots.Draw(g, cnt, head.Right - S(12f) - cw, head.Y + (head.Height - Dots.Height(p)) / 2, p, Dim);
-        hits.Add(new Hit { R = head, Key = "head", Click = () => { folderMenu = !folderMenu; menuScroll = 0; Sound.Play(folderMenu ? "unfold" : "fold"); } });
+        hits.Add(new Hit { R = head, Key = "head", Click = () => { folderMenu = !folderMenu; menuScroll = 0; Sound.Play(folderMenu ? "unfold" : "fold"); Dirty(L.Strip); } });
 
         ScreenBox(g, imp, imp.Height / 2, Color.FromArgb(10, 10, 10));
         Dots.Center(g, "+ IMPORT", imp, p, Color.FromArgb(205, 205, 205));
         hits.Add(new Hit { R = imp, Click = PickFiles });
 
         var list = new RectangleF(r.X, head.Bottom + S(12f), r.Width, imp.Y - S(12f) - head.Bottom - S(12f));
-        float th = r.Width * 0.68f, gap = S(10f);
-        stripScroll = Math.Clamp(stripScroll, 0, Math.Max(0, files.Count * (th + gap) - gap - list.Height));
+        float th = MathF.Round(r.Width * 0.68f), gap = S(10f);
+        float max = Math.Max(0, files.Count * (th + gap) - gap - list.Height);
+        stripTarget = Math.Clamp(stripTarget, 0, max); stripScroll = Math.Clamp(stripScroll, 0, max);
         var st = g.Save();
         g.SetClip(RectangleF.Inflate(list, S(4f), S(3f)));
         if (files.Count == 0)
@@ -1089,31 +1502,32 @@ sealed class MainForm : Form
             var lines = store.Root.Length == 0 ? new[] { "PICK THE", "BACKUP FOLDER", "(TOP RIGHT)" } : new[] { "NO PHOTOS", "BACK UP FROM", "THE IPHONE", "OR DROP HERE" };
             for (int i = 0; i < lines.Length; i++) Dots.Draw(g, lines[i], list.X + S(4f), list.Y + i * S(16f), P(1.25f), Color.FromArgb(225, 225, 225));
         }
-        for (int i = 0; i < files.Count; i++)
+        int first = Math.Max(0, (int)(stripScroll / (th + gap)) - 1), last = Math.Min(files.Count - 1, (int)((stripScroll + list.Height) / (th + gap)) + 1);
+        using var rim = new SolidBrush(Rim); using var red = new SolidBrush(Red); using var led = new SolidBrush(Led); using var dark = new SolidBrush(Color.FromArgb(10, 10, 10));
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        for (int i = first; i <= last; i++)
         {
-            var cr = new RectangleF(list.X, list.Y + i * (th + gap) - stripScroll, list.Width, th);
-            if (cr.Bottom < list.Y - th || cr.Y > list.Bottom) continue;
-            using (var path = Round(RectangleF.Inflate(cr, i == sel ? S(2.5f) : S(1f), i == sel ? S(2.5f) : S(1f)), S(12f))) using (var b = new SolidBrush(i == sel ? Red : Rim)) g.FillPath(b, path);
-            using (var path = Round(cr, S(10f)))
+            var cr = new RectangleF(list.X, MathF.Round(list.Y + i * (th + gap) - stripScroll), list.Width, th);
+            using (var path = Round(RectangleF.Inflate(cr, i == sel ? S(2.5f) : S(1f), i == sel ? S(2.5f) : S(1f)), S(12f))) g.FillPath(i == sel ? red : rim, path);
+            var c = Cell(files[i], (int)cr.Width, (int)cr.Height);
+            if (c != null) g.DrawImageUnscaled(c, (int)cr.X, (int)cr.Y);
+            else
             {
-                using (var b = new SolidBrush(Color.FromArgb(10, 10, 10))) g.FillPath(b, path);
-                var t = Thumb(files[i]);
-                if (t != null)
-                {
-                    var s2 = g.Save(); g.SetClip(path, CombineMode.Intersect);
-                    float k = Math.Max(cr.Width / t.Width, cr.Height / t.Height);
-                    g.DrawImage(t, cr.X + (cr.Width - t.Width * k) / 2, cr.Y + (cr.Height - t.Height * k) / 2, t.Width * k, t.Height * k);
-                    g.Restore(s2);
-                }
-                else if (Store.Videos.Contains(Path.GetExtension(files[i]).ToLowerInvariant())) Dots.Center(g, "VIDEO", cr, P(1.25f), Dim);
+                using (var path = Round(cr, S(10f))) g.FillPath(dark, path);
+                if (Store.Videos.Contains(Path.GetExtension(files[i]).ToLowerInvariant())) Dots.Center(g, "VIDEO", cr, P(1.25f), Dim);
             }
-            if (saved.ContainsKey(files[i])) using (var b = new SolidBrush(Led)) g.FillEllipse(b, cr.Right - S(13f), cr.Y + S(6f), S(7f), S(7f));
+            if (saved.ContainsKey(files[i])) g.FillEllipse(led, cr.Right - S(13f), cr.Y + S(6f), S(7f), S(7f));
             int k2 = i;
             hits.Add(new Hit { R = RectangleF.Intersect(cr, list), Click = () => Open(k2), Key = "strip" });
         }
         g.Restore(st);
+        hits.Insert(0, new Hit { R = list, Key = "strip" });
+    }
 
-        if (!folderMenu) return;
+    void DrawMenu(Graphics g)
+    {
+        var head = new RectangleF(stripRect.X, stripRect.Y, stripRect.Width, S(32f));
+        float p = P(1.5f);
         var items = new List<(string, Action, bool)> { ("ALL PHOTOS", () => ShowFolder(null), view == null) };
         foreach (var d in store.Folders())
         {
@@ -1124,11 +1538,11 @@ sealed class MainForm : Form
         items.Add(("OTHER FOLDER…", BrowseOther, outside));
         items.Add(("BACKUP FOLDER…", ChooseFolder, false));
         float row = S(30f);
-        var menu = new RectangleF(head.X, head.Bottom + S(8f), S(300f), Math.Min(items.Count * row + S(12f), r.Height - S(60f)));
+        var menu = new RectangleF(head.X, head.Bottom + S(8f), S(300f), Math.Min(items.Count * row + S(12f), stripRect.Height - S(60f)));
         ScreenBox(g, menu, S(12f), Color.FromArgb(10, 10, 10));
         hits.Add(new Hit { R = menu, Key = "menu" });
         var ms = g.Save(); g.SetClip(menu);
-        menuScroll = (int)Math.Clamp(menuScroll, 0, Math.Max(0, items.Count * row + S(12f) - menu.Height));
+        menuScroll = Math.Clamp(menuScroll, 0, Math.Max(0, items.Count * row + S(12f) - menu.Height));
         for (int i = 0; i < items.Count; i++)
         {
             var ir = new RectangleF(menu.X + S(6f), menu.Y + S(6f) + i * row - menuScroll, menu.Width - S(12f), row - S(2f));
@@ -1143,19 +1557,33 @@ sealed class MainForm : Form
 
     // MARK: input
 
-    Hit At(Point p) => hits.LastOrDefault(x => x.R.Contains(p));
-    Hit Near(Point p) => At(p) is Hit h && h.Key != "panel" && h.Key != "panelBack" ? h
-                       : hits.LastOrDefault(x => x.Kind == Kind.Slider && RectangleF.Inflate(x.R, S(18f), S(3f)).Contains(p)) ?? At(p);
+    Hit At(Point p)
+    {
+        foreach (var list in new[] { overlay, layers[L.Title].Hits, layers[L.Bar].Hits, layers[L.Strip].Hits })
+        {
+            var h = list.LastOrDefault(x => x.R.Contains(p)); if (h != null) return h;
+        }
+        if (panelIn > 0.5f)
+        {
+            var ph = layers[L.Panel].Hits;
+            var h = ph.LastOrDefault(x => x.R.Contains(p) && x.Key != "panel");
+            h ??= ph.LastOrDefault(x => x.Kind == Kind.Slider && RectangleF.Inflate(x.R, S(18f), S(3f)).Contains(p));
+            h ??= ph.LastOrDefault(x => x.R.Contains(p));
+            if (h != null) return h;
+        }
+        return layers[L.Photo].Hits.LastOrDefault(x => x.R.Contains(p)) ?? layers[L.Screen].Hits.LastOrDefault(x => x.R.Contains(p));
+    }
 
     void Keep() { if (!kept) { kept = true; Push(); } }
 
     protected override void OnMouseDown(MouseEventArgs e)
     {
-        var h = Near(e.Location);
-        if (folderMenu && h?.Key != "menu" && h?.Key != "head") { folderMenu = false; Sound.Play("fold"); Invalidate(); return; }
-        down = h; downAt = e.Location; axis = 0; kept = false; scroll0 = panelScroll; onPhoto = false; panning = false;
+        var h = At(e.Location);
+        if (folderMenu && h?.Key != "menu" && h?.Key != "head") { folderMenu = false; Sound.Play("fold"); Dirty(L.Strip); return; }
+        down = h; downAt = e.Location; button = e.Button; axis = 0; kept = false; knob = null;
+        scroll0 = h?.Key == "lut" ? lutScroll : h?.Key == "strip" ? stripTarget : panelTarget;
         if (h == null) return;
-        if (e.Button == MouseButtons.Right) { down = null; return; }
+        if (e.Button == MouseButtons.Right) return;
         switch (h.Kind)
         {
             case Kind.Slider: v0 = recipe[h.P.Key]; break;
@@ -1163,69 +1591,174 @@ sealed class MainForm : Form
             {
                 float side = h.Zone, wdt = h.R.Width;
                 int i = Math.Clamp((int)Math.Round((e.X - h.R.X - side) / Math.Max(1, wdt - side * 2) * 4), 0, 4);
-                if (point != i) { point = i; Sound.Play("point" + i); }
+                if (point != i) { point = i; Sound.Play("point" + i); Dirty(L.Panel); }
                 v0 = recipe[Mode + "C" + Engine.Points[point]];
-                Invalidate();
                 break;
             }
             case Kind.Wheel:
-                if (Mode != h.Zone) { mode["GRADING"] = h.Zone; Sound.Play("ball" + h.Zone); Invalidate(); }
+                if (Mode != h.Zone) { mode["GRADING"] = h.Zone; Sound.Play("ball" + h.Zone); Dirty(L.Panel); }
                 v0 = recipe[h.Zone + "GS"]; a0 = recipe[h.Zone + "GH"];
                 break;
+            case Kind.Crop: CropGrab(e.Location); break;
+            case Kind.Photo:
+                pan0 = pan;
+                if (Masking && !comparing && imgRect.Contains(e.Location)) MaskGrab(e.Location);
+                break;
         }
-        if (h.Key == "photo")
+    }
+
+    // crop: which part of the frame the mouse has
+    void CropGrab(Point p)
+    {
+        if (!shownWhole || imgW == 0) { down = null; return; }
+        float k = imgRect.Width / imgW;
+        var f0 = recipe.Frame(imgW, imgH);
+        var f = new RectangleF(imgRect.X + f0.X * k, imgRect.Y + f0.Y * k, f0.Width * k, f0.Height * k);
+        cropStart = f0;
+        float near = S(30f), inX = Math.Min(near, f.Width * 0.3f), inY = Math.Min(near, f.Height * 0.3f);
+        cl = cr = ct = cb = false;
+        if (p.X > f.Left - near && p.X < f.Right + near && p.Y > f.Top - near && p.Y < f.Bottom + near)
         {
-            onPhoto = true; pan0 = pan;
-            if (!split) peek.Start();
+            cl = p.X < f.Left + inX; cr = p.X > f.Right - inX; ct = p.Y < f.Top + inY; cb = p.Y > f.Bottom - inY;
         }
-        if (h.Key == "compare") { comparing = true; Sound.Play("before"); Invalidate(); }
+    }
+
+    RectangleF CropMoved(float dx, float dy)
+    {
+        float k = imgRect.Width / imgW; dx /= k; dy /= k;
+        var f = cropStart; float W = imgW, H = imgH, small = S(30f) / k;
+        bool sides = cl || cr || ct || cb;
+        if (!sides) return new RectangleF(Math.Clamp(f.X + dx, 0, W - f.Width), Math.Clamp(f.Y + dy, 0, H - f.Height), f.Width, f.Height);
+        if (!recipe.ShapeHeld)
+        {
+            float x0 = f.Left, x1 = f.Right, y0 = f.Top, y1 = f.Bottom;
+            if (cl) x0 = Math.Clamp(x0 + dx, 0, x1 - small);
+            if (cr) x1 = Math.Clamp(x1 + dx, x0 + small, W);
+            if (ct) y0 = Math.Clamp(y0 + dy, 0, y1 - small);
+            if (cb) y1 = Math.Clamp(y1 + dy, y0 + small, H);
+            return new RectangleF(x0, y0, Math.Max(1, x1 - x0), Math.Max(1, y1 - y0));
+        }
+        float sum = 0, n = 0;
+        if (cl) { sum += 1 - dx / f.Width; n++; }
+        if (cr) { sum += 1 + dx / f.Width; n++; }
+        if (ct) { sum += 1 - dy / f.Height; n++; }
+        if (cb) { sum += 1 + dy / f.Height; n++; }
+        float midX = f.X + f.Width / 2, midY = f.Y + f.Height / 2;
+        float roomX = cl ? f.Right : (cr ? W - f.Left : 2 * Math.Min(midX, W - midX));
+        float roomY = ct ? f.Bottom : (cb ? H - f.Top : 2 * Math.Min(midY, H - midY));
+        float most = Math.Min(roomX / f.Width, roomY / f.Height), least = Math.Min(most, small / Math.Min(f.Width, f.Height));
+        float kk = Math.Clamp(sum / Math.Max(1, n), least, most);
+        float w = f.Width * kk, h = f.Height * kk;
+        float x = cl ? f.Right - w : (cr ? f.Left : midX - w / 2), y = ct ? f.Bottom - h : (cb ? f.Top : midY - h / 2);
+        return new RectangleF(x, y, w, h);
+    }
+
+    // masks: a knob, a new mask, or the brush
+    void MaskGrab(Point p)
+    {
+        var m = Cur;
+        if (maskPick && maskArm >= 0)
+        {
+            var (u, v) = Into(p);
+            Keep();
+            var nm = new Mask { Type = maskArm, U = u, V = v };
+            nm.Set["EXP"] = 10;
+            if (maskArm == 0) { nm.A = 90; nm.Edge = 60; }
+            if (maskArm == 1) { nm.Rx = 0.18; nm.Ry = 0.18; }
+            if (maskArm == 2) { nm.A = 90; nm.Reach = 0.5; }
+            if (maskArm == 3) nm.Pts.Add(new List<double> { u, v });
+            recipe.Masks.Add(nm); maskSel = recipe.Masks.Count - 1; maskPick = false; maskTab = maskArm == 3 ? 0 : 1;
+            knob = maskArm == 3 ? "paint" : "move"; ku = 0; kv = 0; mask0 = nm.Copy();
+            maskArm = -1; maskHold = true;
+            Sound.Play("point2"); Changed(true);
+            return;
+        }
+        if (m == null || maskPick) return;
+        if (m.Type == 3)
+        {
+            Keep(); var (u, v) = Into(p);
+            m.Pts.Add(new List<double> { u, v }); knob = "paint"; maskHold = true; Changed(true); return;
+        }
+        float best = S(18f);
+        foreach (var (at, kind) in Knobs(m))
+        {
+            float d = MathF.Sqrt((at.X - p.X) * (at.X - p.X) + (at.Y - p.Y) * (at.Y - p.Y));
+            if (d < best) { best = d; knob = kind; }
+        }
+        if (knob == null) return;
+        var (pu, pv) = Into(p);
+        ku = pu - m.U; kv = pv - m.V; mask0 = m.Copy(); maskHold = true;
+        Dirty(L.Photo);
+    }
+
+    void MaskDrag(Point p)
+    {
+        var m = Cur; if (m == null || knob == null) return;
+        Keep();
+        var (u, v) = Into(p);
+        if (knob == "paint") { var st = m.Pts[^1]; st.Add(u); st.Add(v); Changed(true); return; }
+        double dx = u - m.U, dy = v - m.V, ang = Math.Atan2(dy, dx) * 180 / Math.PI, dist = Math.Sqrt(dx * dx + dy * dy);
+        double k = Math.PI / 180, ca = Math.Cos(m.A * k), sa = Math.Sin(m.A * k), along = dx * ca + dy * sa, across = -dx * sa + dy * ca;
+        switch (knob)
+        {
+            case "move": m.U = u - ku; m.V = v - kv; break;
+            case "turn": m.A = m.Type == 0 ? ang - 90 : ang + 90; break;
+            case "edge":
+                if (m.Type == 0) m.Edge = (int)Math.Clamp(Math.Abs(along) / 0.42 * 100, 0, 100);
+                else if (m.Type == 1) m.Edge = (int)Math.Clamp((1 - Math.Max(0, -along) / Math.Max(0.001, m.Rx)) * 100, 0, 100);
+                else { double g = Math.Abs(Math.Atan2(across, along)) * 180 / Math.PI; m.Edge = (int)Math.Clamp((1 - g / Math.Max(1, m.S)) * 100, 0, 100); }
+                break;
+            case "rx": m.Rx = Math.Max(0.01, Math.Abs(along)); break;
+            case "ry": m.Ry = Math.Max(0.01, Math.Abs(across)); break;
+            case "aim": m.A = ang; m.Reach = Math.Max(0.02, dist); break;
+            case "spread": m.S = Math.Clamp(Math.Abs(Math.Atan2(across, along)) * 180 / Math.PI, 2, 89); break;
+        }
+        Changed(true);
     }
 
     protected override void OnMouseMove(MouseEventArgs e)
     {
-        if (down == null || e.Button == MouseButtons.None) { if (e.Y < TitleH) Invalidate(new Rectangle(0, 0, ClientSize.Width, (int)TitleH)); return; }
+        var old = hover; hover = e.Location;
+        if (old.Y < TitleH || hover.Y < TitleH) Dirty(L.Title);
+        if (Masking && Cur?.Type == 3) Dirty(L.Photo);
+        if (down == null || e.Button == MouseButtons.None) return;
         float dx = e.X - downAt.X, dy = e.Y - downAt.Y;
-        if (onPhoto)
-        {
-            if (!panning && Math.Sqrt(dx * dx + dy * dy) > 10) { panning = true; peek.Stop(); if (comparing) { comparing = false; } }
-            if (panning && zoom > 1) { pan = new PointF(pan0.X + dx, pan0.Y + dy); Invalidate(); }
-            return;
-        }
+        if (button == MouseButtons.Right) return;
         if (axis == 0)
         {
             if (Math.Sqrt(dx * dx + dy * dy) < 4) return;
-            axis = down.Kind switch { Kind.Curve or Kind.Wheel => 1, Kind.Slider => Math.Abs(dx) >= Math.Abs(dy) ? 1 : 2, _ => 2 };
+            axis = down.Kind switch { Kind.Curve or Kind.Wheel or Kind.Crop or Kind.Photo => 1, Kind.Slider => Math.Abs(dx) >= Math.Abs(dy) ? 1 : 2, _ => 2 };
         }
         if (axis == 2)
         {
-            if (down.Key == "lut") lutScroll = Math.Clamp(lutScroll - dy, 0, lutMax);
-            else if (down.Key == "strip") stripScroll -= dy;
-            else panelScroll = scroll0 - dy;
-            Invalidate(); return;
+            if (down.Key == "lut") { lutScroll = Math.Clamp(scroll0 - dy, 0, lutMax); Dirty(L.Panel); }
+            else if (down.Key == "strip") { stripTarget = stripScroll = scroll0 - dy; Dirty(L.Strip); }
+            else { panelTarget = panelScroll = scroll0 - dy; Dirty(L.Panel); }
+            return;
         }
         switch (down.Kind)
         {
             case Kind.Slider:
             {
-                var p = down.P;
-                int n = Math.Clamp(v0 + (int)Math.Round(dx / Math.Max(1, down.Len) * (p.Hi - p.Lo)), p.Lo, p.Hi), old = recipe[p.Key], def = Recipe.Def(p.Key);
-                if (n == old) return;
+                var p = down.P; int def = down.Zone;
+                int n = Math.Clamp(v0 + (int)Math.Round(dx / Math.Max(1, down.Len) * (p.Hi - p.Lo)), p.Lo, p.Hi), old2 = recipe[p.Key];
+                if (n == old2) return;
                 Keep();
                 int part = Math.Max(1, (p.Hi - p.Lo) / 50);
-                if (n == def || (n > def) != (old > def) && old != def) Sound.Play("zero");
+                if (n == def || (n > def) != (old2 > def) && old2 != def) Sound.Play("zero");
                 else if (n == p.Lo || n == p.Hi) Sound.Play("end");
-                else if ((n - p.Lo) / part != (old - p.Lo) / part) Sound.Step((n - p.Lo) / (double)(p.Hi - p.Lo));
-                recipe[p.Key] = n; Render(); Invalidate();
+                else if ((n - p.Lo) / part != (old2 - p.Lo) / part) Sound.Step((n - p.Lo) / (double)(p.Hi - p.Lo));
+                recipe[p.Key] = n; Changed(true);
                 break;
             }
             case Kind.Curve:
             {
                 var k = Mode + "C" + Engine.Points[point];
-                int n = Math.Clamp(v0 - (int)Math.Round(dy / down.Len * 200), -100, 100), old = recipe[k];
-                if (n == old) return;
+                int n = Math.Clamp(v0 - (int)Math.Round(dy / down.Len * 200), -100, 100), old2 = recipe[k];
+                if (n == old2) return;
                 Keep();
-                if (n == 0) Sound.Play("zero"); else if ((n + 100) / 5 != (old + 100) / 5) Sound.Play("line" + Math.Clamp((n + 100) * 12 / 201, 0, 11));
-                recipe[k] = n; Render(); Invalidate();
+                if (n == 0) Sound.Play("zero"); else if ((n + 100) / 5 != (old2 + 100) / 5) Sound.Play("line" + Math.Clamp((n + 100) * 12 / 201, 0, 11));
+                recipe[k] = n; Changed(true);
                 break;
             }
             case Kind.Wheel:
@@ -1236,35 +1769,45 @@ sealed class MainForm : Form
                 int os = recipe[z + "GS"], oh = recipe[z + "GH"];
                 if (sat == os && (sat == 0 ? 0 : hue) == oh) return;
                 if (hue / 30 != oh / 30 || sat / 10 != os / 10) Sound.Play("hue" + Math.Clamp(hue * 12 / 360, 0, 11));
-                Keep(); recipe[z + "GS"] = sat; recipe[z + "GH"] = sat == 0 ? 0 : hue; Render(); Invalidate();
+                Keep(); recipe[z + "GS"] = sat; recipe[z + "GH"] = sat == 0 ? 0 : hue; Changed(true);
                 break;
             }
+            case Kind.Crop:
+            {
+                var f = CropMoved(dx, dy);
+                var before = recipe.Json;
+                Keep();
+                recipe.Place(f, imgW, imgH);
+                if (recipe.Json != before)
+                {
+                    float part = (f.Width / imgW + f.Height / imgH) / 2;
+                    if ((cl || cr || ct || cb) && (int)(part * 40) != (int)((cropStart.Width / imgW + cropStart.Height / imgH) / 2 * 40)) Sound.Step(part);
+                    Dirty(L.Photo, L.Bar);
+                }
+                break;
+            }
+            case Kind.Photo:
+                if (Masking && knob != null) { MaskDrag(e.Location); return; }
+                if (zoom > 1.01f) { pan = new PointF(pan0.X + dx, pan0.Y + dy); Dirty(L.Photo); }
+                break;
         }
     }
 
     protected override void OnMouseUp(MouseEventArgs e)
     {
-        peek.Stop();
         var h = down; down = null;
-        if (comparing && (h?.Key == "photo" || h?.Key == "compare"))
-        {
-            bool wasClick = h.Key == "compare" && axis == 0 && (e.Location.X - downAt.X) * (e.Location.X - downAt.X) + (e.Location.Y - downAt.Y) * (e.Location.Y - downAt.Y) < 100;
-            comparing = false; Sound.Play("after"); Invalidate();
-            if (h.Key == "photo") return;
-            if (wasClick) h.Click?.Invoke();
-            return;
-        }
-        if (kept) { Remember(); kept = false; Invalidate(); return; }
-        if (h == null || axis != 0 || onPhoto && panning) { onPhoto = false; return; }
-        onPhoto = false;
-        if (e.Button == MouseButtons.Right) return;
+        if (maskHold) { maskHold = false; Dirty(L.Photo); }
+        if (kept) { kept = false; knob = null; Changed(); return; }
+        knob = null;
+        if (h == null || axis != 0) return;
+        if (e.Button == MouseButtons.Right) { if (h.Right != null) h.Right(); return; }
         switch (h.Kind)
         {
             case Kind.Key:
-                if (h.Click != null) { if (h.Key != "head" && h.Key != "bar") Sound.Play("tap"); h.Click(); }
+                if (h.Click != null) { if (h.Key != "head" && h.Key != "bar" && h.Key != "caption") Sound.Play("tap"); h.Click(); }
                 break;
             case Kind.Slider:
-                if (IsDouble(h.P.Key) && recipe[h.P.Key] != Recipe.Def(h.P.Key)) { var k = h.P.Key; Step("zero", () => recipe[k] = Recipe.Def(k)); }
+                if (IsDouble(h.P.Key) && recipe[h.P.Key] != h.Zone) { var k = h.P.Key; int d = h.Zone; Step("zero", () => recipe[k] = d); }
                 break;
             case Kind.Curve:
             {
@@ -1276,7 +1819,6 @@ sealed class MainForm : Form
                 if (IsDouble("w" + h.Zone)) { int z = h.Zone; Step("zero", () => { recipe[z + "GS"] = 0; recipe[z + "GH"] = 0; }); }
                 break;
         }
-        Invalidate();
     }
 
     bool IsDouble(string k)
@@ -1289,52 +1831,58 @@ sealed class MainForm : Form
     protected override void OnMouseDoubleClick(MouseEventArgs e)
     {
         var h = At(e.Location);
-        if (h?.Key == "photo" && !split)
+        if (h?.Kind == Kind.Photo && !split && !Masking)
         {
-            comparing = false;
-            Sound.Play(zoom > 1 ? "zoom0" : "zoom1");
-            if (zoom > 1) { zoom = 1; pan = PointF.Empty; }
-            else
-            {
-                zoom = 2.5f;
-                pan = new PointF((photoRect.X + photoRect.Width / 2 - e.X) * 1.5f, (photoRect.Y + photoRect.Height / 2 - e.Y) * 1.5f);
-            }
-            Invalidate();
+            if (zoom != 1 || pan != PointF.Empty) { zoom = 1; pan = PointF.Empty; Sound.Play("zoom0"); Dirty(L.Photo); }        // back to the whole picture
             return;
         }
-        if (h != null && h.Kind != Kind.Key) OnMouseUp(e);           // the second click of a double click still counts as a tap
     }
 
     protected override void OnMouseWheel(MouseEventArgs e)
     {
         var h = At(e.Location);
-        if (folderMenu) { menuScroll = Math.Max(0, menuScroll - e.Delta / 2); Invalidate(); return; }
-        if (h?.Key == "photo" && !split)
+        if (folderMenu) { menuScroll = Math.Max(0, menuScroll - e.Delta / 2f); base.Invalidate(); return; }
+        if (h?.Kind == Kind.Photo && !split && imgRect.Width > 0)
         {
-            float nz = Math.Clamp(zoom * (e.Delta > 0 ? 1.15f : 1 / 1.15f), 1, 6);
-            if (nz < 1.03f) { nz = 1; pan = PointF.Empty; }
-            zoom = nz; Invalidate(); return;
+            // zoom where the mouse is
+            float nz = Math.Clamp(zoom * (e.Delta > 0 ? 1.2f : 1 / 1.2f), 1, 8);
+            if (nz < 1.03f) nz = 1;
+            float k = nz / zoom;
+            float cx = imgRect.X + imgRect.Width / 2, cy = imgRect.Y + imgRect.Height / 2;
+            float bx = photoRect.X + photoRect.Width / 2, by = photoRect.Y + photoRect.Height / 2;
+            // the picture's centre moves away from the mouse by the same factor
+            float ncx = e.X + (cx - e.X) * k, ncy = e.Y + (cy - e.Y) * k;
+            zoom = nz;
+            pan = nz == 1 ? PointF.Empty : new PointF(ncx - bx, ncy - by);
+            if (Masking) Dirty(L.Photo); else Dirty(L.Photo);
+            return;
         }
-        if (h?.Key == "lut") { lutScroll = Math.Clamp(lutScroll - e.Delta / 2f, 0, lutMax); Invalidate(); return; }
-        if (h?.Key == "strip" || e.X < S(180)) { stripScroll -= e.Delta; Invalidate(); return; }
+        if (h?.Key == "lut") { lutScroll = Math.Clamp(lutScroll - e.Delta / 2f, 0, lutMax); Dirty(L.Panel); return; }
+        if (h?.Key == "strip" || stripRect.Contains(e.Location)) { stripTarget -= e.Delta * 0.9f; Dirty(L.Strip); return; }
         if (h?.Kind == Kind.Slider && (pb == null || pb.Y * Q <= panelRect.Height - HeadRows * Q))
         {
             var p = h.P; int step = Math.Max(1, (p.Hi - p.Lo) / 100), n = Math.Clamp(recipe[p.Key] + Math.Sign(e.Delta) * step, p.Lo, p.Hi);
             if (n != recipe[p.Key]) { Step(null, () => recipe[p.Key] = n); Sound.Step((n - p.Lo) / (double)(p.Hi - p.Lo)); }
             return;
         }
-        if (panelRect.Contains(e.Location)) { panelScroll -= e.Delta / 2f; Invalidate(); }
+        if (panelRect.Contains(e.Location)) { panelTarget -= e.Delta * 0.6f; Dirty(L.Panel); }
     }
 
     protected override void OnKeyDown(KeyEventArgs e)
     {
         if (e.KeyCode == Keys.Right || e.KeyCode == Keys.Down) { Open(Math.Min(files.Count - 1, sel + 1)); e.Handled = true; }
         else if (e.KeyCode == Keys.Left || e.KeyCode == Keys.Up) { Open(Math.Max(0, sel - 1)); e.Handled = true; }
-        else if (e.KeyCode == Keys.Space && !comparing && original != null) { comparing = true; Sound.Play("before"); Invalidate(); }
+        else if (e.KeyCode == Keys.Space && !comparing && original != null) { comparing = true; Sound.Play("before"); Dirty(L.Photo, L.Screen); }
         else if (e.Control && e.KeyCode == Keys.Z) Undo();
         else if (e.Control && e.KeyCode == Keys.Y) Redo();
         else if (e.Control && e.KeyCode == Keys.S) Export(store.Edits, "SAVED IN EDITS");
-        else if (e.KeyCode == Keys.Escape) { if (folderMenu) folderMenu = false; else if (page != "tools") page = "tools"; Invalidate(); }
+        else if (e.KeyCode == Keys.Escape)
+        {
+            bool wasCrop = Cropping;
+            if (folderMenu) folderMenu = false; else if (page != "tools") page = "tools"; else hidden = true;
+            if (wasCrop != Cropping) { zoom = 1; pan = PointF.Empty; Render(); }
+            Invalidate();
+        }
         else if (e.KeyCode == Keys.Tab)
         {
             int i = (Array.IndexOf(Engine.Groups, group) + (e.Shift ? Engine.Groups.Length - 1 : 1)) % Engine.Groups.Length;
@@ -1348,9 +1896,9 @@ sealed class MainForm : Form
         return base.ProcessCmdKey(ref msg, keyData);
     }
 
-    protected override void OnKeyUp(KeyEventArgs e) { if (e.KeyCode == Keys.Space && comparing) { comparing = false; Sound.Play("after"); Invalidate(); } }
+    protected override void OnKeyUp(KeyEventArgs e) { if (e.KeyCode == Keys.Space && comparing) { comparing = false; Sound.Play("after"); Dirty(L.Photo, L.Screen); } }
     protected override void OnResize(EventArgs e) { base.OnResize(e); Invalidate(); }
-    protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); Invalidate(new Rectangle(0, 0, ClientSize.Width, (int)TitleH)); }
+    protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); hover = new Point(-1, -1); Dirty(L.Title); }
 }
 
 static class Program

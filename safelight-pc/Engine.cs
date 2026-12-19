@@ -10,6 +10,7 @@ using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Windows.Media.Imaging;
 using ImageMagick;
+using System.Text.Json.Serialization;
 
 namespace Safelight;
 
@@ -94,52 +95,185 @@ sealed class Look
     }
 }
 
+/// A local adjustment, as on the phone: where (shape) and what (its own sliders).
+sealed class Mask
+{
+    public static readonly string[] Names = { "LINEAR", "RADIAL", "CONE", "BRUSH" };
+    public int Type;
+    // lengths are parts of the picture's height; U = x / height, V = y / height (finished picture)
+    public double U = 0.5, V = 0.5, A, Rx = 0.22, Ry = 0.22, S = 26, Reach = 0.6, R = 0.06;
+    public int Edge = 50, Amt = 100;
+    public bool Inv;
+    public List<List<double>> Pts = new();        // brush strokes: u, v, u, v …
+    public Dictionary<string, int> Set = new();
+
+    public int this[string k, int d]
+    {
+        get => k switch { "EDGE" => Edge, "AMT" => Amt, "SIZE" => (int)Math.Round(R * 500), _ => Set.TryGetValue(k, out var x) ? x : d };
+        set { switch (k) { case "EDGE": Edge = value; break; case "AMT": Amt = value; break; case "SIZE": R = value / 500.0; break; default: if (value == d) Set.Remove(k); else Set[k] = value; break; } }
+    }
+    [JsonIgnore] public bool Works => Amt > 0 && Set.Count > 0 && (Type != 3 || Pts.Count > 0);
+    public Mask Copy() => new() { Type = Type, U = U, V = V, A = A, Rx = Rx, Ry = Ry, S = S, Reach = Reach, R = R, Edge = Edge, Amt = Amt, Inv = Inv,
+        Pts = Pts.Select(p => p.ToList()).ToList(), Set = new Dictionary<string, int>(Set) };
+
+    static float Soft(float t) { t = Math.Clamp(t, 0, 1); return t * t * (3 - 2 * t); }
+
+    /// Strength 0…1 at (u, v), without AMOUNT and INVERT (the C of the phone, MaskCore.c).
+    public float Shape(float u, float v, float ca, float sa)
+    {
+        float dx = u - (float)U, dy = v - (float)V, e = Edge / 100f;
+        if (Type == 0) { float b = Math.Max(0.0006f, e * 0.42f); return Soft(((dx * ca + dy * sa) / b + 1) * 0.5f); }
+        if (Type == 1)
+        {
+            float x = (dx * ca + dy * sa) / Math.Max(0.001f, (float)Rx), y = (-dx * sa + dy * ca) / Math.Max(0.001f, (float)Ry);
+            return Soft((1 - MathF.Sqrt(x * x + y * y)) / Math.Max(0.004f, e));
+        }
+        float r = MathF.Sqrt(dx * dx + dy * dy), Rr = Math.Max(0.001f, (float)Reach);
+        if (r >= Rr) return 0;
+        float g = MathF.Abs(MathF.Atan2(dy * ca - dx * sa, dx * ca + dy * sa));
+        return Soft((1 - g / Math.Max(0.001f, (float)(S * Math.PI / 180))) / Math.Max(0.008f, e)) * Soft((1 - r / Rr) / Math.Max(0.006f, e * 0.8f));
+    }
+
+    /// The mask as bytes for a picture w × h (strength × AMOUNT, inverted if asked).
+    public byte[] Picture(int w, int h)
+    {
+        var o = new byte[w * h];
+        float k = 1f / h, amt = Math.Clamp(Amt / 100f, 0, 1) * 255;
+        if (Type == 3)
+        {
+            float Rp = (float)(R * h), e = Math.Max(0.02f, Edge / 100f);
+            foreach (var st in Pts)
+                for (int i = 0; i + 1 < st.Count; i += 2)
+                {
+                    float ax = (float)(st[i] * h), ay = (float)(st[i + 1] * h);
+                    float bx = i + 3 < st.Count ? (float)(st[i + 2] * h) : ax, by = i + 3 < st.Count ? (float)(st[i + 3] * h) : ay;
+                    int x0 = Math.Max(0, (int)(Math.Min(ax, bx) - Rp - 1)), x1 = Math.Min(w, (int)(Math.Max(ax, bx) + Rp + 2));
+                    int y0 = Math.Max(0, (int)(Math.Min(ay, by) - Rp - 1)), y1 = Math.Min(h, (int)(Math.Max(ay, by) + Rp + 2));
+                    float dx = bx - ax, dy = by - ay, l = dx * dx + dy * dy;
+                    for (int y = y0; y < y1; y++)
+                        for (int x = x0; x < x1; x++)
+                        {
+                            float px = x + 0.5f - ax, py = y + 0.5f - ay, t = l > 0 ? Math.Clamp((px * dx + py * dy) / l, 0, 1) : 0;
+                            float qx = px - dx * t, qy = py - dy * t, d = MathF.Sqrt(qx * qx + qy * qy);
+                            if (d >= Rp) continue;
+                            byte a = (byte)(Soft((1 - d / Rp) / e) * 255 + 0.5f);
+                            if (a > o[y * w + x]) o[y * w + x] = a;
+                        }
+                }
+            for (int i = 0; i < o.Length; i++) o[i] = (byte)((Inv ? 255 - o[i] : o[i]) * amt / 255 + 0.5f);
+            return o;
+        }
+        float ca = MathF.Cos((float)(A * Math.PI / 180)), sa = MathF.Sin((float)(A * Math.PI / 180));
+        System.Threading.Tasks.Parallel.For(0, h, y =>
+        {
+            for (int x = 0; x < w; x++)
+            {
+                float a = Shape((x + 0.5f) * k, (y + 0.5f) * k, ca, sa);
+                o[y * w + x] = (byte)((Inv ? 1 - a : a) * amt + 0.5f);
+            }
+        });
+        return o;
+    }
+}
+
 /// Everything done to one photo, with the same keys as the iPhone's EditRecipe.
 sealed class Recipe
 {
-    public Dictionary<string, int> V = new();
-    public int Look = -1, Mist, Fx, Ratio, Rot;
-    public bool Flip;
+    public Dictionary<string, int> V { get; set; } = new();
+    public int Look { get; set; } = -1;
+    public int Mist { get; set; }
+    public int Fx { get; set; }
+    public int Mark { get; set; }
+    public int Ratio { get; set; }
+    public int Rot { get; set; }
+    public bool Flip { get; set; }
+    public double Cx { get; set; } = 0.5;
+    public double Cy { get; set; } = 0.5;
+    public double Size { get; set; } = 1;
+    public double Fw { get; set; } = -1;           // FREE frame: part of the width and height (-1 = one of the ratios)
+    public double Fh { get; set; } = -1;
+    public bool Lock { get; set; }
+    public List<Mask> Masks { get; set; } = new();
 
-    public static readonly Dictionary<string, int> Defaults = new() { ["BLEND"] = 50, ["RADIUS"] = 25, ["GRAIN SIZE"] = 30, ["LOOKA"] = 100, ["FILA"] = 100, ["FXA"] = 100, ["CSIZE"] = 100 };
+    public static readonly Dictionary<string, int> Defaults = new() { ["BLEND"] = 50, ["RADIUS"] = 25, ["GRAIN SIZE"] = 30, ["LOOKA"] = 100, ["FILA"] = 100, ["FXA"] = 100, ["MKS"] = 50 };
     public static int Def(string k) => Defaults.TryGetValue(k, out var d) ? d : 0;
 
     public int this[string k]
     {
-        get => V.TryGetValue(k, out var x) ? x : Def(k);
-        set { if (value == Def(k)) V.Remove(k); else V[k] = value; }
+        get
+        {
+            if (k.Length > 0 && k[0] == '@') { var (i, q) = Part(k); return i >= 0 && i < Masks.Count ? Masks[i][q, MaskDef(q)] : MaskDef(q); }
+            return V.TryGetValue(k, out var x) ? x : Def(k);
+        }
+        set
+        {
+            if (k.Length > 0 && k[0] == '@') { var (i, q) = Part(k); if (i >= 0 && i < Masks.Count) Masks[i][q, MaskDef(q)] = value; return; }
+            if (value == Def(k)) V.Remove(k); else V[k] = value;
+        }
     }
-    public Recipe Copy() => new() { V = new Dictionary<string, int>(V), Look = Look, Mist = Mist, Fx = Fx, Ratio = Ratio, Rot = Rot, Flip = Flip };
-    public bool Same(Recipe o) => o != null && o.Look == Look && o.Mist == Mist && o.Fx == Fx && o.Ratio == Ratio && o.Rot == Rot && o.Flip == Flip
-                                  && V.Count == o.V.Count && V.All(p => o.V.TryGetValue(p.Key, out var x) && x == p.Value);
-    public bool Empty => V.Count == 0 && Look < 0 && Mist == 0 && Fx == 0 && Ratio == 0 && Rot == 0 && !Flip;
-    public bool Geometry => Ratio != 0 || Rot != 0 || Flip || this["ANG"] != 0 || this["CSIZE"] != 100;
+    public static int MaskDef(string q) => q switch { "EDGE" => 50, "AMT" => 100, "SIZE" => 30, _ => 0 };
+    static (int, string) Part(string k) { var p = k[1..].Split(':', 2); return p.Length == 2 && int.TryParse(p[0], out var i) ? (i, p[1]) : (-1, ""); }
 
-    public Dictionary<string, int> Save()
+    public Recipe Copy()
     {
-        var d = new Dictionary<string, int>(V);
-        if (Look >= 0) d["#LOOK"] = Look;
-        if (Mist > 0) d["#MIST"] = Mist;
-        if (Fx > 0) d["#FX"] = Fx;
-        if (Ratio > 0) d["#RATIO"] = Ratio;
-        if (Rot > 0) d["#ROT"] = Rot;
-        if (Flip) d["#FLIP"] = 1;
-        return d;
+        var r = (Recipe)MemberwiseClone();
+        r.V = new Dictionary<string, int>(V); r.Masks = Masks.Select(m => m.Copy()).ToList();
+        return r;
     }
-    public static Recipe From(Dictionary<string, int> d)
+    [JsonIgnore] public string Json => System.Text.Json.JsonSerializer.Serialize(this, Opt);
+    public static readonly System.Text.Json.JsonSerializerOptions Opt = new() { IncludeFields = true };
+    public bool Same(Recipe o) => o != null && o.Json == Json;
+    [JsonIgnore] public bool Empty => Json == new Recipe().Json;
+    [JsonIgnore] public bool Circle => Fw < 0 && Ratio == Engine.Ratios.Length - 1;
+    [JsonIgnore] public bool Cropped => Fw >= 0 ? Fw < 0.999 || Fh < 0.999 : Ratio > 0 || Size < 0.999;
+    [JsonIgnore] public bool Geometry => Cropped || Rot != 0 || Flip || this["ANG"] != 0;
+
+    /// Crop frame in a picture of the given size, top-left based (the phone's own maths).
+    public RectangleF Frame(float W, float H)
     {
-        var r = new Recipe();
-        foreach (var kv in d)
-            switch (kv.Key)
-            {
-                case "#LOOK": r.Look = kv.Value; break;
-                case "#MIST": r.Mist = kv.Value; break;
-                case "#FX": r.Fx = kv.Value; break;
-                case "#RATIO": r.Ratio = kv.Value; break;
-                case "#ROT": r.Rot = kv.Value; break;
-                case "#FLIP": r.Flip = kv.Value != 0; break;
-                default: r.V[kv.Key] = kv.Value; break;
-            }
+        if (W <= 0 || H <= 0) return RectangleF.Empty;
+        double a = W / H, want = Ratio == 0 ? a : Engine.Ratios[Math.Min(Ratio, Engine.Ratios.Length - 1)].Item2;
+        double w = 1, h = 1;
+        if (want > a) h = a / want; else w = want / a;
+        if (Fw >= 0) { w = Math.Clamp(Fw, 0.03, 1); h = Math.Clamp(Fh, 0.03, 1); }
+        else { var k = Math.Clamp(Size, 0.08, 1); w *= k; h *= k; }
+        double x = Math.Clamp(Cx, w / 2, 1 - w / 2), y = Math.Clamp(Cy, h / 2, 1 - h / 2);
+        return new RectangleF((float)((x - w / 2) * W), (float)((y - h / 2) * H), (float)(w * W), (float)(h * H));
+    }
+
+    /// Puts the frame there (same kind of frame as now).
+    public void Place(RectangleF f, float W, float H)
+    {
+        Cx = (f.X + f.Width / 2) / W; Cy = (f.Y + f.Height / 2) / H;
+        if (Fw >= 0) { Fw = f.Width / W; Fh = f.Height / H; return; }
+        var one = Copy(); one.Size = 1;
+        Size = Math.Clamp(f.Width / Math.Max(1, one.Frame(W, H).Width), 0.08, 1);
+    }
+
+    public void Loosen(float W, float H, bool lk)
+    {
+        var f = Frame(W, H);
+        Fw = f.Width / W; Fh = f.Height / H; Cx = (f.X + f.Width / 2) / W; Cy = (f.Y + f.Height / 2) / H;
+        Ratio = 0; Size = 1; Lock = lk;
+    }
+    public void SquareUp() { Ratio = 0; Size = 1; Cx = 0.5; Cy = 0.5; Fw = -1; Fh = -1; Lock = false; }
+    [JsonIgnore] public bool ShapeHeld => Fw < 0 || Lock;
+    public void Turn() { Rot = (Rot + (Flip ? 3 : 1)) % 4; var x = Cx; Cx = 1 - Cy; Cy = x; (Fw, Fh) = (Fh, Fw); }
+    public void Mirror() { Flip = !Flip; Cx = 1 - Cx; }
+
+    /// The look without what belongs to one picture (presets, COPY).
+    public Recipe Style()
+    {
+        var r = Copy(); r.SquareUp(); r.Rot = 0; r.Flip = false; r.V.Remove("ANG"); r.Masks = new();
+        return r;
+    }
+    /// Puts a look on, keeping this picture's own frame and masks.
+    public Recipe Wear(Recipe s)
+    {
+        var r = s.Copy();
+        r.Ratio = Ratio; r.Rot = Rot; r.Flip = Flip; r.Cx = Cx; r.Cy = Cy; r.Size = Size; r.Fw = Fw; r.Fh = Fh; r.Lock = Lock;
+        r.Masks = Masks.Select(m => m.Copy()).ToList();
+        if (V.TryGetValue("ANG", out var a)) r.V["ANG"] = a; else r.V.Remove("ANG");
         return r;
     }
 }
@@ -157,12 +291,13 @@ static class Engine
     public static readonly string[] Points = { "BLACK", "SHADOW", "MID", "LIGHT", "WHITE" };
     public static readonly string[] Hues = { "RED", "ORANGE", "YELLOW", "GREEN", "AQUA", "BLUE", "PURPLE", "MAGENTA" };
     public static readonly string[] MistNames = { "OFF", "BLACK 1/8", "BLACK 1/4", "BLACK 1/2", "WHITE 1/8", "WHITE 1/4", "WHITE 1/2" };
-    public static readonly string[] FxNames = { "OFF", "8BIT", "16BIT" };
+    public static readonly string[] FxNames = { "OFF", "8BIT", "16BIT", "VHS", "COMPACT" };
+    public static readonly string[] MarkNames = { "OFF", "BLACK", "BLK FRAME", "STEEL", "STL FRAME" };
     public static readonly (string, double)[] Ratios = { ("ORIGINAL", 0), ("1:1", 1), ("5:4", 1.25), ("4:3", 4 / 3.0), ("3:2", 1.5), ("16:10", 1.6), ("16:9", 16 / 9.0),
         ("1.85:1", 1.85), ("21:9", 21 / 9.0), ("2.39:1", 2.39), ("4:5", 0.8), ("3:4", 0.75), ("2:3", 2 / 3.0), ("9:16", 9 / 16.0), ("CIRCLE", 1) };
 
     /// The phone's tool groups, in the phone's order.
-    public static readonly string[] Groups = { "LIGHTING", "COLOR", "CURVE", "COLOR MIX", "GRADING", "DETAIL", "EFFECTS", "LUT", "FILTER", "FX", "CROP", "PRESETS" };
+    public static readonly string[] Groups = { "LIGHTING", "COLOR", "CURVE", "COLOR MIX", "GRADING", "MASK", "DETAIL", "EFFECTS", "LUT", "FILTER", "FX", "CROP", "WATERMARK", "PRESETS" };
     public static string[] Modes(string g) => g switch
     {
         "CURVE" => new[] { "RGB", "RED", "GREEN", "BLUE" },
@@ -182,7 +317,8 @@ static class Engine
         "LUT" => new[] { new Param("AMOUNT", "LOOKA", 0, 100) },
         "FILTER" => new[] { new Param("AMOUNT", "FILA", 0, 100) },
         "FX" => new[] { new Param("AMOUNT", "FXA", 0, 100) },
-        "CROP" => new[] { new Param("ANGLE", "ANG", -450, 450, 10), new Param("SIZE", "CSIZE", 30, 100), new Param("MOVE X", "CX"), new Param("MOVE Y", "CY") },
+        "CROP" => new[] { new Param("ANGLE", "ANG", -450, 450, 10) },
+        "WATERMARK" => new[] { new Param("SIZE", "MKS", 0, 100) },
         _ => Array.Empty<Param>(),
     };
 
@@ -271,10 +407,10 @@ static class Engine
         });
     }
 
-    static byte B8(float v) => (byte)(Math.Clamp(v, 0, 1) * 255 + 0.5f);
+    internal static byte B8(float v) => (byte)(Math.Clamp(v, 0, 1) * 255 + 0.5f);
 
     /// Box blur, three times (close to a gaussian).
-    static Pix Blur(Pix s, int r)
+    internal static Pix Blur(Pix s, int r)
     {
         r = Math.Max(1, r);
         var a = s.Clone(); var b = new Pix(s.W, s.H);
@@ -303,7 +439,7 @@ static class Engine
     }
 
     /// a + (b − a)·t, per pixel.
-    static void Mix(Pix a, Pix b, float t)
+    internal static void Mix(Pix a, Pix b, float t)
     {
         if (t <= 0.001f) return;
         var A = a.D; var B = b.D; int w = a.W;
@@ -311,7 +447,7 @@ static class Engine
     }
 
     /// Unsharp mask: a + (a − blur)·amount (negative = softer).
-    static void Crisp(Pix a, int r, float amount, Pix weight = null)
+    internal static void Crisp(Pix a, int r, float amount, Pix weight = null)
     {
         var bl = Blur(a, r);
         if (amount < 0) { Mix(a, bl, -amount * 0.85f); return; }
@@ -327,9 +463,9 @@ static class Engine
     }
 
     /// The whole edit, from an upright picture to the finished one.
-    public static Pix Run(Pix src, Recipe r, IList<Look> looks)
+    public static Pix Run(Pix src, Recipe r, IList<Look> looks, bool crop = true, Mark.Info mark = null)
     {
-        var p = Geometry(src, r);
+        var p = Geometry(src, r, crop);
         int L = Math.Max(p.W, p.H), w = p.W;
 
         // noise first
@@ -378,16 +514,53 @@ static class Engine
             Crisp(p, rad, sha * 1.7f, weight);
         }
 
+        if (crop) foreach (var mk in r.Masks) if (mk.Works) Masked(p, mk);
+
         if (r.Mist > 0) { var q = p.Clone(); MistGlow(q, r.Mist); Mix(p, q, r["FILA"] / 100f); }
         if (r.Look >= 0 && r.Look < looks.Count) Table(p, TableB(looks[r.Look], r["LOOKA"] / 100f));
-        if (r.Fx > 0) { var q = p.Clone(); Pixel(q, r.Fx); Mix(p, q, r["FXA"] / 100f); }
+        if (r.Fx > 0) { var q = p.Clone(); if (r.Fx <= 2) Pixel(q, r.Fx); else Tape.Run(q, r.Fx == 3); Mix(p, q, r["FXA"] / 100f); }
 
         float vig = r["VIGNETTE"] / 100f;
         if (vig != 0) Vignette(p, vig);
         float gr = r["GRAIN"] / 100f;
         if (gr > 0) Grain(p, gr, r["GRAIN SIZE"] / 100f);
-        if (r.Ratio == Ratios.Length - 1) Circle(p);
+        if (crop && r.Circle) Circle(p);
+        if (crop && mark != null && r.Mark > 0) p = Mark.Render(p, r.Mark, mark, 0.55f + r["MKS"] / 100f * 0.9f);
         return p;
+    }
+
+    /// One mask: the picture with the mask's own sliders, laid over where the mask is.
+    static void Masked(Pix p, Mask m)
+    {
+        var a = m.Picture(p.W, p.H);
+        var mr = new Recipe(); foreach (var kv in m.Set) if (kv.Key != "BLUR") mr.V[kv.Key] = kv.Value;
+        var q = p.Clone();
+        Table(q, TableA(mr));
+        int L = Math.Max(p.W, p.H);
+        float cla = m.Set.GetValueOrDefault("CLARITY") / 100f, sha = m.Set.GetValueOrDefault("SHARPEN") / 100f, bl = m.Set.GetValueOrDefault("BLUR") / 100f;
+        if (cla != 0) Crisp(q, Math.Max(2, (int)(L * 0.018)), cla * 0.6f);
+        if (sha > 0) Crisp(q, Math.Max(1, L / 2000), sha * 1.7f);
+        if (bl > 0) q = Blur(q, Math.Max(1, (int)(L * 0.014 * bl * (0.4 + 0.6 * bl) / 1.7)));
+        var P = p.D; var Qd = q.D; int w = p.W;
+        Parallel.For(0, p.H, y =>
+        {
+            for (int x = 0; x < w; x++)
+            {
+                int t = a[y * w + x]; if (t == 0) continue;
+                int i = (y * w + x) * 4;
+                for (int c = 0; c < 3; c++) P[i + c] = (byte)((P[i + c] * (255 - t) + Qd[i + c] * t + 127) / 255);
+            }
+        });
+    }
+
+    /// Small copy (for the screen while a slider moves).
+    public static Pix Shrink(Pix s, int longest)
+    {
+        if (Math.Max(s.W, s.H) <= longest) return s;
+        using var b = ToBitmap(s);
+        float k = longest / (float)Math.Max(s.W, s.H);
+        using var t = new Bitmap(b, Math.Max(1, (int)(s.W * k)), Math.Max(1, (int)(s.H * k)));
+        return FromBitmap(t);
     }
 
     /// Black / white mist: light taken from the picture and spread around it.
@@ -496,36 +669,31 @@ static class Engine
         });
     }
 
-    /// Turn, mirror, straighten, crop to the ratio.
-    static Pix Geometry(Pix src, Recipe r)
+    /// Turn, mirror, straighten (zoomed so no corner is empty), then the crop frame.
+    public static Pix Geometry(Pix src, Recipe r, bool crop)
     {
         if (!r.Geometry) return src.Clone();
         using var b = ToBitmap(src);
         var rf = (r.Rot % 4) switch { 1 => RotateFlipType.Rotate90FlipNone, 2 => RotateFlipType.Rotate180FlipNone, 3 => RotateFlipType.Rotate270FlipNone, _ => RotateFlipType.RotateNoneFlipNone };
         b.RotateFlip(rf);
         if (r.Flip) b.RotateFlip(RotateFlipType.RotateNoneFlipX);
-        double W = b.Width, H = b.Height, ang = r["ANG"] / 10.0 * Math.PI / 180;
-        // straighten: zoom in so no corner is empty
-        double c = Math.Abs(Math.Cos(ang)), s = Math.Abs(Math.Sin(ang));
-        double fill = Math.Max((W * c + H * s) / W, (W * s + H * c) / H);
-        double a = W / H, want = r.Ratio == 0 ? a : Ratios[Math.Min(r.Ratio, Ratios.Length - 1)].Item2;
-        double cw = 1, ch = 1;
-        if (want > a) ch = a / want; else cw = want / a;
-        double size = r["CSIZE"] / 100.0;
-        cw *= size; ch *= size;
-        double ox = r["CX"] / 100.0 * (1 - cw) / 2, oy = r["CY"] / 100.0 * (1 - ch) / 2;
-        int ow = Math.Max(2, (int)(W * cw)), oh = Math.Max(2, (int)(H * ch));
+        float W = b.Width, H = b.Height;
+        double deg = r["ANG"] / 10.0, ang = deg * Math.PI / 180;
+        double grow = Math.Cos(Math.Abs(ang)) + Math.Sin(Math.Abs(ang)) * Math.Max(W / H, H / W);
+        var f = crop && r.Cropped ? r.Frame(W, H) : new RectangleF(0, 0, W, H);
+        int ow = Math.Max(2, (int)Math.Round(f.Width)), oh = Math.Max(2, (int)Math.Round(f.Height));
         using var o = new Bitmap(ow, oh, PixelFormat.Format32bppArgb);
         using (var g = Graphics.FromImage(o))
         {
             g.InterpolationMode = InterpolationMode.HighQualityBicubic;
             g.PixelOffsetMode = PixelOffsetMode.HighQuality;
             g.Clear(Color.Black);
-            g.TranslateTransform(ow / 2f, oh / 2f);
-            g.RotateTransform((float)(r["ANG"] / 10.0));
-            g.ScaleTransform((float)fill, (float)fill);
-            g.TranslateTransform((float)(-W / 2 - ox * W), (float)(-H / 2 - oy * H));
-            g.DrawImage(b, 0, 0, (float)W, (float)H);
+            g.TranslateTransform(-f.X, -f.Y);
+            g.TranslateTransform(W / 2, H / 2);
+            g.RotateTransform((float)deg);
+            g.ScaleTransform((float)grow, (float)grow);
+            g.TranslateTransform(-W / 2, -H / 2);
+            g.DrawImage(b, 0, 0, W, H);
         }
         return FromBitmap(o);
     }
