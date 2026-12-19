@@ -79,22 +79,42 @@ sealed class Store
     public static readonly string[] Pictures = { ".jpg", ".jpeg", ".png", ".heic", ".heif", ".tif", ".tiff", ".dng", ".webp", ".bmp" };
     public static readonly string[] Videos = { ".mov", ".mp4", ".m4v" };
 
-    /// Every photo and video in the folder (not OUTBOX), newest first.
-    public List<string> All()
+    static bool Media(string f) { var e = Path.GetExtension(f).ToLowerInvariant(); return Pictures.Contains(e) || Videos.Contains(e); }
+
+    /// Every photo and video in a folder (default: the backup folder, without OUTBOX), newest first.
+    public List<string> All(string dir = null)
     {
-        if (Root.Length == 0) return new();
+        dir ??= Root;
+        if (dir.Length == 0 || !Directory.Exists(dir)) return new();
         var list = new List<(string, DateTime)>();
         try
         {
-            foreach (var f in Directory.EnumerateFiles(Root, "*", SearchOption.AllDirectories))
+            foreach (var f in Directory.EnumerateFiles(dir, "*", new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true }))
             {
-                if (f.StartsWith(Outbox, StringComparison.OrdinalIgnoreCase) || f.Contains(Path.DirectorySeparatorChar + ".osmk")) continue;
-                var e = Path.GetExtension(f).ToLowerInvariant();
-                if (Pictures.Contains(e) || Videos.Contains(e)) list.Add((f, File.GetLastWriteTime(f)));
+                if (Root.Length > 0 && f.StartsWith(Outbox, StringComparison.OrdinalIgnoreCase)) continue;
+                if (f.Contains(Path.DirectorySeparatorChar + ".osmk") || f.EndsWith(".part")) continue;
+                if (Media(f)) list.Add((f, File.GetLastWriteTime(f)));
             }
         }
         catch { }
         return list.OrderByDescending(x => x.Item2).Select(x => x.Item1).ToList();
+    }
+
+    /// Folders inside the backup folder that hold photos (for the menu), newest first.
+    public List<string> Folders()
+    {
+        if (Root.Length == 0) return new();
+        var o = new List<string>();
+        try
+        {
+            foreach (var d in Directory.EnumerateDirectories(Root, "*", new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true }))
+            {
+                if (d.Contains(Path.DirectorySeparatorChar + ".osmk")) continue;
+                if (Directory.EnumerateFiles(d).Any(Media)) o.Add(d);
+            }
+        }
+        catch { }
+        return o.OrderByDescending(x => x, StringComparer.OrdinalIgnoreCase).ToList();
     }
 
     public List<string> OutboxFiles()

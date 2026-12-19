@@ -1,6 +1,7 @@
 import Foundation
 import Network
 import Photos
+import PhotosUI
 import SwiftUI
 
 // MARK: - OSMK LINK: find Safelight for Windows on the same Wi-Fi and talk to it
@@ -140,7 +141,7 @@ final class LinkWire {
 
 @MainActor
 final class BackupJob: ObservableObject {
-    enum Scope: Hashable { case all, album(String) }
+    enum Scope: Hashable { case all, album(String), picked([String]) }
     @Published private(set) var running = false
     @Published private(set) var line = "READY"
     @Published private(set) var done = 0
@@ -304,6 +305,8 @@ final class BackupJob: ObservableObject {
         case .album(let id):
             guard let c = PHAssetCollection.fetchAssetCollections(withLocalIdentifiers: [id], options: nil).firstObject else { return [] }
             r = PHAsset.fetchAssets(in: c, options: o)
+        case .picked(let ids):
+            r = PHAsset.fetchAssets(withLocalIdentifiers: ids, options: o)
         }
         var out: [PHAsset] = []
         out.reserveCapacity(r.count)
@@ -351,6 +354,7 @@ struct BackupPage: View {
     @State private var asking = false
     @State private var typed = UserDefaults.standard.string(forKey: "osmk.link.ip") ?? ""
     @State private var access = PHPhotoLibrary.authorizationStatus(for: .readWrite)
+    @State private var picking = false
 
     var body: some View {
         GeometryReader { g in
@@ -390,15 +394,16 @@ struct BackupPage: View {
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                HStack(spacing: 12) {
-                    PageKey(text: job.running ? "STOP" : "START BACKUP", on: pc != nil && !job.running) {
-                        if job.running { job.stop() } else if let p = pc { job.run(to: p, scope: scope) }
-                    }
-                    if !job.running {
+                if job.running {
+                    PageKey(text: "STOP", on: true) { job.stop() }.frame(maxWidth: .infinity)
+                } else {
+                    HStack(spacing: 10) {
+                        PageKey(text: "BACKUP", on: pc != nil) { if let p = pc { job.run(to: p, scope: scope) } }
+                        PageKey(text: "SEND TO PC") { if pc != nil { picking = true } }
                         PageKey(text: "GET FROM PC") { if let p = pc { job.receive(from: p) } }
                     }
+                    .frame(maxWidth: .infinity)
                 }
-                .frame(maxWidth: .infinity)
             }
             .padding(.horizontal, land ? 70 : 20).padding(.top, land ? 18 : 70).padding(.bottom, land ? 22 : 44)
         }
@@ -406,6 +411,13 @@ struct BackupPage: View {
         .ignoresSafeArea()
         .onAppear { finder.start(); albums = BackupJob.albums() }
         .onDisappear { finder.stop() }
+        .sheet(isPresented: $picking) {
+            PhotoPicker { ids in
+                picking = false
+                if let p = pc, !ids.isEmpty { job.run(to: p, scope: .picked(ids)) }
+            }
+            .ignoresSafeArea()
+        }
         .alert("PC ADDRESS", isPresented: $asking) {
             TextField("192.168.1.20", text: $typed).keyboardType(.numbersAndPunctuation).autocorrectionDisabled()
             Button("OK") { UserDefaults.standard.set(typed, forKey: "osmk.link.ip"); pc = LinkFinder.manual(typed) }
@@ -424,5 +436,30 @@ struct BackupPage: View {
         }
         .contentShape(Rectangle())
         .onTapGesture { Haptics.tick(); Sounds.shared.safe("tap"); a() }
+    }
+}
+
+/// SEND TO PC: choose photos and videos from Photos (originals are read through PhotoKit, so the IDs are enough).
+struct PhotoPicker: UIViewControllerRepresentable {
+    let done: ([String]) -> Void
+
+    func makeUIViewController(context: Context) -> PHPickerViewController {
+        var c = PHPickerConfiguration(photoLibrary: .shared())
+        c.selectionLimit = 0
+        c.selection = .ordered
+        c.preferredAssetRepresentationMode = .current
+        let v = PHPickerViewController(configuration: c)
+        v.delegate = context.coordinator
+        return v
+    }
+    func updateUIViewController(_ v: PHPickerViewController, context: Context) {}
+    func makeCoordinator() -> Coordinator { Coordinator(done) }
+
+    final class Coordinator: NSObject, PHPickerViewControllerDelegate {
+        let done: ([String]) -> Void
+        init(_ d: @escaping ([String]) -> Void) { done = d }
+        func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
+            done(results.compactMap { $0.assetIdentifier })
+        }
     }
 }

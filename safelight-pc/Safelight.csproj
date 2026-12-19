@@ -14,4 +14,7 @@
     <Version>1.0.0</Version>
     <Product>OSMK • SAFELIGHT</Product>
   </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Magick.NET-Q8-x64" Version="14.*" />
+  </ItemGroup>
 </Project>
