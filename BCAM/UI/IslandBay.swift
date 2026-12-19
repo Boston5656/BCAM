@@ -16,11 +16,11 @@ struct IslandBay: View {
     private var L: CGFloat { edge == .left ? size.height : size.width }
     // the island sits in the middle of its edge; the bay runs almost the whole edge
     // the bay starts halfway round the screen's corner (corner ≈ 62 pt) and runs to the same point at the other end
-    private let cornerHalf: CGFloat = 31
+    private let cornerHalf: CGFloat = 2              // starts right where the screen's corner ends (the user's sketch, 19-12)
     private let i0: CGFloat = 0.355, i1: CGFloat = 0.645            // the island along its edge
 
     var body: some View {
-        let s = depth * 0.9                                   // short slope: the flat floor runs as long as it can
+        let s: CGFloat = 40                                   // one long soft slope from the corner down to the floor
         let a0 = cornerHalf, a1 = L - cornerHalf
         let b = bay(a0, a1, s)
         ZStack(alignment: .topLeading) {
@@ -72,7 +72,8 @@ struct IslandBay: View {
             Canvas { ctx, sz in
                 let name = DotPix.plainOK(cam.label("LOOK"))
                 let txt = Glitch.shared.render("bay.look", name, tl.date)
-                let cols = max(DotPix.w7(txt) + 4, Int(sz.width / (sz.height / 9)))
+                let p = min(sz.height / 9, sz.width / 58)
+                let cols = max(DotPix.w7(txt) + 2, Int(sz.width / p))
                 var px = DotPix(cols, 9)
                 px.text7(txt, (cols - DotPix.w7(txt)) / 2, 1, Theme.lit)
                 px.draw(ctx, sz, shape: .rect, pad: 0)
@@ -87,7 +88,8 @@ struct IslandBay: View {
         TimelineView(.animation(minimumInterval: 1.0 / 4)) { tl in
             Canvas { ctx, sz in
                 let s = "REST"
-                let cols = max(DotPix.w7(s) + 10, Int(sz.width / (sz.height / 9)))
+                let p = min(sz.height / 9, sz.width / 58)          // same dot size as the look name
+                let cols = max(DotPix.w7(s) + 10, Int(sz.width / p))
                 var px = DotPix(cols, 9)
                 let x0 = (cols - DotPix.w7(s) - 5) / 2
                 let blink = cam.hot && Int(tl.date.timeIntervalSinceReferenceDate * 2) % 2 == 0
