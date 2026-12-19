@@ -240,19 +240,21 @@ struct ScrollStrip: View {
     }
 
     private func draw(_ ctx: GraphicsContext, _ size: CGSize) {
-        var px = DotPix(7, rows)
-        let H = Double(rows)
-        for y in 0..<rows {
-            var ph = (Double(y) + st.off).truncatingRemainder(dividingBy: 4)
+        // drawn on a grid twice as fine as the scroll logic (rows): smaller, closer dots
+        let R = rows * 2
+        var px = DotPix(13, R)
+        let H = Double(R)
+        for y in 0..<R {
+            var ph = (Double(y) / 2 + st.off).truncatingRemainder(dividingBy: 4)
             if ph < 0 { ph += 4 }
-            if ph < 1 {
+            if ph < 0.5 {
                 let k = max(0, cos((Double(y) - (H - 1) / 2) / (H / 2) * 1.25))   // brighter in the middle, like a drum
                 let c = Theme.lit.opacity(0.22 + 0.78 * k)
-                for x in 1..<6 { px.set(x, y, c) }
+                for x in 2..<11 { px.set(x, y, c) }
             }
         }
         let mark = live() ? Theme.accent : Color(white: 0.4)
-        for x in [0, 6] { px.set(x, rows / 2 - 1, mark); px.set(x, rows / 2, mark) }
+        for x in [0, 12] { for y in (R / 2 - 2)..<(R / 2 + 2) { px.set(x, y, mark) } }
         px.draw(ctx, size, shape: .rect, pad: 0)
     }
 }

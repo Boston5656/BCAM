@@ -108,4 +108,18 @@ final class Feel {
         }
         try? bumps[l]?.start(atTime: CHHapticTimeImmediate)
     }
+
+    /// Latch: a soft push that swells strong, slides, then clicks into place — two moves, like a lever locking.
+    func latch() {
+        guard wake() else { spare.impactOccurred(intensity: 1); return }
+        let swell = CHHapticEvent(eventType: .hapticContinuous,
+                                  parameters: [CHHapticEventParameter(parameterID: .hapticIntensity, value: 1), CHHapticEventParameter(parameterID: .hapticSharpness, value: 0.04),
+                                               CHHapticEventParameter(parameterID: .attackTime, value: 0.09), CHHapticEventParameter(parameterID: .releaseTime, value: 0.03)],
+                                  relativeTime: 0, duration: 0.11)
+        let click = CHHapticEvent(eventType: .hapticTransient,
+                                  parameters: [CHHapticEventParameter(parameterID: .hapticIntensity, value: 1), CHHapticEventParameter(parameterID: .hapticSharpness, value: 0.22)],
+                                  relativeTime: 0.16)
+        guard let p = try? CHHapticPattern(events: [swell, click], parameters: []), let r = try? engine?.makePlayer(with: p) else { return }
+        try? r.start(atTime: CHHapticTimeImmediate)
+    }
 }

@@ -12,8 +12,8 @@ struct SettingsGridOverlay: View {
             Color(white: 0.03)
             VStack(spacing: 8) {
                 HStack {
-                    DotText(segments: [DotSegment(text: home ? "SETTINGS" : CameraModel.settingsGroups[cam.settingsPage - 1].name)], rows: 9)
-                        .frame(width: home ? 130 : 100, height: 20)
+                    DotText(segments: [DotSegment(text: home ? "OSMK SYSTEM" : CameraModel.settingsGroups[cam.settingsPage - 1].name)], rows: 9)
+                        .frame(width: home ? 178 : 100, height: 20)
                     Spacer()
                     if home {
                         Text("V" + CameraModel.version).font(Theme.dot(10)).foregroundStyle(Color(white: 0.6)).frame(height: 28)
@@ -53,7 +53,7 @@ struct SettingsGridOverlay: View {
     @ViewBuilder private func tile(_ t: String, _ i: Int, _ home: Bool) -> some View {
         let sel = i == cam.settingsSel
         if home {
-            SetTile(key: "home\(i)", title: t == "ABOUT" ? "B•CAM" : "\(i + 1)", value: t, hint: CameraModel.settingsGroups[i].hint, on: sel)
+            SetTile(key: "home\(i)", title: t == "ABOUT" ? "OSMK" : "\(i + 1)", value: t, hint: CameraModel.settingsGroups[i].hint, on: sel)
                 .onTapGesture { cam.tapTile(i) }
         } else if t == "RESET" {
             SetTile(key: t, title: CameraModel.tileTitles[t] ?? t, value: cam.tileValue(t), hint: CameraModel.tileHints[t] ?? "", on: sel)

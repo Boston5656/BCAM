@@ -8,8 +8,8 @@ enum Font3 {
         "0": "111101101101111", "1": "010110010010111", "2": "111001111100111", "3": "111001111001111", "4": "101101111001001",
         "5": "111100111001111", "6": "111100111101111", "7": "111001010010010", "8": "111101111101111", "9": "111101111001111",
         "A": "010101111101101", "B": "110101110101110", "C": "011100100100011", "E": "111100110100111", "F": "111100110100100",
-        "L": "100100100100111", "M": "101111111101101", "N": "101111111111101", "O": "010101101101010", "P": "110101110100100",
-        "R": "110101110101101", "S": "011100010001110", "T": "111010010010010", "X": "101101010101101", "Z": "111001010100111",
+        "I": "111010010010111", "K": "101101110101101", "L": "100100100100111", "M": "101111111101101", "N": "101111111111101", "O": "010101101101010", "P": "110101110100100",
+        "R": "110101110101101", "S": "011100010001110", "T": "111010010010010", "V": "101101101101010", "/": "001001010100100", "X": "101101010101101", "Z": "111001010100111",
         ".": "000000000000010", "•": "000000010000000", "-": "000000111000000", " ": "000000000000000"]
     static func w(_ s: String) -> Int { max(0, s.count * 4 - 1) }
 }
@@ -74,16 +74,21 @@ struct PhoneScreen: View {
         let led = H * 0.042, info = H * 0.088, keys = H * 0.078, zoom = H * 0.068
         let top = H * 0.065, bottom = H * 0.035
         let vf = H - top - bottom - led - info - keys - zoom - gap * 5
-        return VStack(spacing: gap) {
+        let ledY = top + vf + gap + led / 2
+        return ZStack(alignment: .topLeading) {
+        VStack(spacing: gap) {
             Viewfinder(cam: cam).frame(width: w, height: vf)
                 .overlay { if cam.lensCaseOpen { LensCaseView(cam: cam) } }
-            BottomStrip(cam: cam).frame(width: w, height: led)
+            // the strip leaves room at its end for the little screen of the side button
+            BottomStrip(cam: cam).frame(width: w - 30, height: led).frame(width: w, alignment: .leading)
             PhoneInfo(cam: cam).frame(width: w, height: info)
             keyRow(width: w, height: keys)
             PhoneZoom(cam: cam).frame(width: w, height: zoom)
         }
         .padding(.top, top)
         .frame(width: W, height: H, alignment: .top)
+        CCNotch(cam: cam, edge: .right, size: CGSize(width: W, height: H), depth: 12, tabAt: ledY)
+        }
     }
 
     /// Landscape: viewfinder full height on the left. Right column, top → bottom:
@@ -94,11 +99,14 @@ struct PhoneScreen: View {
         let rw = W * 0.326
         let vfW = W - leftPad - rw - gapH - W * 0.022
         let gap = ph * 0.028
-        let infoH = min(ph * 0.2, rw / 3.9), scrH = ph * 0.22, keysH = ph * 0.18, barH = ph * 0.11
+        let drop: CGFloat = 30
+        let cph = ph - drop
+        let infoH = min(cph * 0.2, rw / 3.9), scrH = cph * 0.22, keysH = cph * 0.18, barH = cph * 0.11
         return HStack(alignment: .top, spacing: gapH) {
             Viewfinder(cam: cam).frame(width: vfW, height: ph)
                 .overlay { if cam.lensCaseOpen { LensCaseView(cam: cam) } }
             VStack(spacing: gap) {
+                Color.clear.frame(height: drop - gap)          // room for the side button's notch + little screen
                 PhoneInfo(cam: cam).frame(width: rw, height: infoH)
                 HStack(spacing: rw * 0.035) {
                     PhoneLensScreen(cam: cam).clipped()
@@ -114,6 +122,7 @@ struct PhoneScreen: View {
         }
         .padding(.leading, leftPad).padding(.top, padV)
         .frame(width: W, height: H, alignment: .topLeading)
+        .overlay(alignment: .topLeading) { CCNotch(cam: cam, edge: .top, size: CGSize(width: W, height: H), depth: 10) }
     }
 
     // MARK: keys — GALLERY · SHOOTING (+ focus) · SETTING
@@ -247,7 +256,7 @@ struct PhoneInfo: View {
     @State private var dragX: CGFloat?
     private let rows = 40
     private static let modes = ["SHUTTER", "ISO", "WB", "LOOK"]
-    private static let names = ["SPEED", "ISO", "WB", "LUT"]
+    private static let names = ["SPEED", "ISO", "WB", "COLOR"]
 
     var body: some View {
         GeometryReader { g in
@@ -305,7 +314,7 @@ struct PhoneInfo: View {
         let W = Theme.lit, MID = Theme.litMid, RED = Theme.accent
         let pd = pad(cols)
         // header (3×5): B•CAM ……… focal + MP ……… count
-        px.text3b("B•CAM", pd + 2, 3, W)
+        px.text3b("OSMK", pd + 2, 3, W)
         px.set(pd, 5, RED)
         let head = cam.lensHeader
         let hz = Glitch.shared.render("ph.head", head, now)

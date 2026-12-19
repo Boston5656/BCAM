@@ -16,7 +16,7 @@ final class RetroBar: NSObject, ObservableObject {
 
     /// RETRO, or the Bluetooth id of the grip the user has chosen.
     private(set) var chosen = UserDefaults.standard.string(forKey: "bcam.grip.id") ?? RetroBar.builtIn
-    private(set) var chosenName = UserDefaults.standard.string(forKey: "bcam.grip.name") ?? "RETRO BAR"
+    private(set) var chosenName = UserDefaults.standard.string(forKey: "bcam.grip.name") ?? "OSMK GRIP"
     private(set) var found: [Found] = []
     private(set) var silent = false                 // connected, but it has no channel we may listen to
     private var looking = false

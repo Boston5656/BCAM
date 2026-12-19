@@ -307,7 +307,7 @@ struct Dial: View {
         let S = min(size.width, size.height)
         let c = CGPoint(x: size.width / 2, y: size.height / 2)
         let rOut = S * 0.455, rIn = S * 0.245
-        let ringsN = 5
+        let ringsN = 8                                  // finer: more, smaller dots
         let pitch = (rOut - rIn) / CGFloat(ringsN - 1)
         let t = now.timeIntervalSinceReferenceDate * 1000
         let W = Theme.lit, RED = Theme.accent, BODY = Theme.litMid, REF = Color(white: 0.34), SPLASH = Color(white: 0.45)
@@ -354,6 +354,7 @@ struct Dial: View {
         var groups = [Color: Path]()
         for ri in 0..<ringsN {
             let r = rIn + pitch * CGFloat(ri)
+            let rq = Int((Double(ri) * 4 / Double(ringsN - 1)).rounded())     // ring on the old 5-ring scale
             let n = Int((2 * .pi * r / pitch).rounded())
             for k in 0..<n {
                 let a = Double(k) / Double(n) * 360       // 0 = top, clockwise
@@ -374,14 +375,14 @@ struct Dial: View {
                     if col != nil, y < 1.03 - 0.85 * 2.06 { col = RED }
                     let ypk = 1.03 - ws.peak * 2.06
                     if col == nil, ri == ringsN - 1, abs(y - ypk) < 0.05, ws.peak > 0.05 { col = RED }
-                    if col == nil, stereo, abs(xn) < 0.025, ri >= 1 { col = Color(white: 0.2) }
+                    if col == nil, stereo, abs(xn) < 0.025, rq >= 1 { col = Color(white: 0.2) }
                 } else if flat {
                     if isLevel {
-                        if ri == 2 || ri == 3 { col = RED } else if ri == 4, k % 3 == 0 { col = Color(red: 0.35, green: 0.1, blue: 0.09) }
+                        if rq == 2 || rq == 3 { col = RED } else if ri == ringsN - 1, k % 3 == 0 { col = Color(red: 0.35, green: 0.1, blue: 0.09) }
                     } else {
                         let span = min(150, 12 + tiltMag * 10)
                         let on = angDiff(a, tiltDir) <= span / 2
-                        if on { col = ri <= min(4, Int(tiltMag / 2.5)) + 1 ? W : Color(white: 0.23) }
+                        if on { col = rq <= min(4, Int(tiltMag / 2.5)) + 1 ? W : Color(white: 0.23) }
                         if !on, ri == ringsN - 1, k % max(1, n / 8) == 0 { col = REF }
                     }
                 } else {

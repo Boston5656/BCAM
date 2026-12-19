@@ -28,9 +28,9 @@ targets:
     info:
       path: BCAM/Info.plist
       properties:
-        CFBundleDisplayName: "B•CAM"
-        CFBundleShortVersionString: "1.11.0"
-        CFBundleVersion: "67"
+        CFBundleDisplayName: "OSUMIKA"
+        CFBundleShortVersionString: "1.12.0"
+        CFBundleVersion: "68"
         UILaunchScreen:
           UIColorName: LaunchBlack
         UISupportedInterfaceOrientations: [UIInterfaceOrientationLandscapeRight, UIInterfaceOrientationPortrait]
@@ -44,7 +44,7 @@ targets:
         NSMotionUsageDescription: "Tilting the phone moves the 3D picture."
         NSMicrophoneUsageDescription: "Records sound, only while you film."
         NSPhotoLibraryAddUsageDescription: "Saves the photos and videos you take."
-        NSPhotoLibraryUsageDescription: "Saves, shows, edits and deletes the photos you pick. With full access B•CAM can see every photo on this iPhone. You can also allow only some of them."
+        NSPhotoLibraryUsageDescription: "Saves, shows, edits and deletes the photos you pick. With full access OSUMIKA can see every photo on this iPhone. You can also allow only some of them."
         NSLocationWhenInUseUsageDescription: "Adds the place to new photos, only while you are shooting. Anyone who gets the file may see it."
         LSSupportsOpeningDocumentsInPlace: true
         UIFileSharingEnabled: true

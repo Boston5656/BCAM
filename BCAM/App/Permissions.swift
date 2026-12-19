@@ -13,7 +13,7 @@ enum Permit: Int, CaseIterable, Identifiable {
     var short: String { ["TAKES PHOTO · VIDEO", "SAVES · SHOWS · EDITS", "PLACE IN NEW PHOTOS", "SOUND IN VIDEO", "BLUETOOTH · OPTIONAL"][rawValue] }
     var why: String {
         ["Takes photos and video. The camera is on only while you are shooting.",
-         "Saves, shows, edits and deletes the photos you pick. With full access B•CAM can see every photo on this iPhone. You can also allow only some of them.",
+         "Saves, shows, edits and deletes the photos you pick. With full access OSUMIKA can see every photo on this iPhone. You can also allow only some of them.",
          "Adds the place to new photos, only while you are shooting. Anyone who gets the file may see it.",
          "Records sound, only while you film.",
          "Uses Bluetooth to connect your camera grip. No grip? You can say no."][rawValue]
@@ -115,7 +115,7 @@ struct PermissionPage: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, minHeight: land ? 36 : 84, alignment: .topLeading)
                 Text((first ? "iOS asks for each one. Say no to any of them, the rest still works. " : "")
-                     + "Photos, video and places stay on this iPhone. B•CAM sends nothing to the internet. They leave only when you share them, or if iCloud Photos is on.")
+                     + "Photos, video and places stay on this iPhone. OSUMIKA sends nothing to the internet. They leave only when you share them, or if iCloud Photos is on.")
                     .font(.system(size: 11, design: .monospaced)).foregroundStyle(Color(white: 0.58))
                     .fixedSize(horizontal: false, vertical: true)
             }

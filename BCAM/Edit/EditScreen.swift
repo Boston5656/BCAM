@@ -564,21 +564,20 @@ private struct EditBar: View {
     }
 }
 
-// MARK: - B•CAM - SAFELIGHT MODE セーフライト
+// MARK: - OSMK • SAFELIGHT フォトエディットシステム
 
 /// Tiny dots in the middle of pure black: half a second to come up softly while the letters run and lock, then it stays;
 /// the page fades in under it. 2 s, together with the torn page 3 s (cut to sl_open.wav). Tap skips.
 struct EditIntro: View {
     var onDone: () -> Void
     @State private var start = Date()
-    private static let text = Array("B•CAM - SAFELIGHT MODE セーフライト")
     static let fade = 0.45
     private static let stay = 2.0 - fade
     private let still = UIAccessibility.isReduceMotionEnabled
 
     var body: some View {
         TimelineView(.animation(minimumInterval: 1.0 / 60)) { tl in
-            Canvas { ctx, size in draw(ctx, size, still ? 1.0 : tl.date.timeIntervalSince(start)) }
+            Canvas { ctx, size in OSMKLine.draw(ctx, size, still ? 1.0 : tl.date.timeIntervalSince(start), OSMKLine.safelight, still: still) }
         }
         .background(Color.black)
         .ignoresSafeArea()
@@ -588,19 +587,27 @@ struct EditIntro: View {
             try? await Task.sleep(nanoseconds: UInt64((still ? 0.8 : Self.stay) * 1_000_000_000))
             if !Task.isCancelled { onDone() }
         }
-        .accessibilityLabel("B•CAM Safelight mode")
+        .accessibilityLabel("OSMK Safelight photo edit system")
     }
+}
 
-    private func draw(_ ctx: GraphicsContext, _ size: CGSize, _ e: Double) {
-        let q: CGFloat = 1.4, n = Self.text.count
+/// One line of tiny dots that runs and locks left → right: OSMK white, • red, the name grey, the Japanese dark grey.
+enum OSMKLine {
+    static let camera = Array("OSMK • OSUMIKA カメラシステム")
+    static let safelight = Array("OSMK • SAFELIGHT フォトエディットシステム")
+
+    static func draw(_ ctx: GraphicsContext, _ size: CGSize, _ e: Double, _ text: [Character], still: Bool) {
+        let n = text.count
+        let q: CGFloat = min(1.4, (size.width * 0.9) / CGFloat(n * 6))
         var px = EPix(n * 6, 9, ESkin(.black))
         let white = px.ink(Color(white: 0.96)), grey = px.ink(Color(white: 0.70)), dark = px.ink(Color(white: 0.49)), red = px.ink(Theme.red)
+        let jp = text.firstIndex { ($0.unicodeScalars.first?.value ?? 0) > 0x2FFF } ?? n
         let tick = Int(e / 0.042)
-        for (i, ch) in Self.text.enumerated() {
+        for (i, ch) in text.enumerated() {
             let locked = still || ch == " " || e >= 0.12 + Double(i) * 0.012
             let v = Int(ch.unicodeScalars.first?.value ?? 0)
             let g = locked ? ch : Glitch.pool[abs(tick * 7 + i * 13 + v) % Glitch.pool.count]
-            let own: UInt8 = i < 5 ? white : (i < 23 ? grey : dark)
+            let own: UInt8 = i < 4 ? white : (i < jp ? grey : dark)
             px.text(String(g), i * 6, 1, locked && ch == "•" ? red : own)
         }
         let k = max(0, min(1, e / 0.5)), soft = k * k * (3 - 2 * k)

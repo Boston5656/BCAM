@@ -106,7 +106,8 @@ final class CameraModel: NSObject, ObservableObject {
     var hist: [Float] { get { LiveData.shared.hist } set { LiveData.shared.hist = newValue } }
     @Published var lastPhoto: UIImage?
     @Published var captureAngle: CGFloat = 0 { didSet { updateRenderRatio() } }
-    @Published var looks: [Look] = [Look.standard]
+    @Published var looks: [Look] = [Look.standard] { didSet { ccLookNames = looks.map { $0.name }; refreshControls() } }
+    var ccLookNames: [String] = ["STD"]                  // copy for sessionQ
     @Published var isoValues: [Int] = []
     @Published var shValues: [Double] = []
     @Published var mpValues: [CMVideoDimensions] = []
@@ -181,7 +182,7 @@ final class CameraModel: NSObject, ObservableObject {
         didSet { UserDefaults.standard.set(stripTarget, forKey: "bcam.strip") } }
     var stripUntil = Date.distantPast
     @Published var modeAnimAt: Date? = nil          // ● key: PHOTO blink / VIDEO run animation
-    @Published var ledName = UserDefaults.standard.string(forKey: "bcam.ledName") ?? "ホ゛ストン" {
+    @Published var ledName = { let s = UserDefaults.standard.string(forKey: "bcam.ledName") ?? "ホ゛ストン"; return s == "B•CAM" ? "OSMK" : s }() {
         didSet { UserDefaults.standard.set(ledName, forKey: "bcam.ledName") } }
     @Published var pillStyle = UserDefaults.standard.integer(forKey: "bcam.pillStyle") {
         didSet { UserDefaults.standard.set(pillStyle, forKey: "bcam.pillStyle") } }
@@ -226,6 +227,14 @@ final class CameraModel: NSObject, ObservableObject {
     @Published var settingsSel = 0
     @Published var importerOpen = false
     @Published var toast = ""
+    /// Camera Control (the side button): iOS's own overlay is showing (its value label sits in our little screen then).
+    @Published var ccFull = false
+    let ccDelegate = OSMKControlsDelegate()
+    var ccPickers: [String: AVCaptureIndexPicker] = [:]     // sessionQ builds, main sets selectedIndex
+    var ccTitles: [String: [String]] = [:]                  // sessionQ
+    /// METER in the notch: last reading (not applied until a double tap).
+    @Published var meterRead: MeterReading? = nil
+    var meterTapAt = Date.distantPast
     /// Shortcut layer shown on the grip page: turn · FN + turn · half press + turn
     @Published var gripSetupLayer = 0
     var centerHeld = false
@@ -394,6 +403,7 @@ final class CameraModel: NSObject, ObservableObject {
     }
 
     func setup() {
+        setupControls()
         AVCaptureDevice.centerStageControlMode = .app
         AVCaptureDevice.isCenterStageEnabled = false
         let ls = Self.discoverLenses()
@@ -464,6 +474,7 @@ final class CameraModel: NSObject, ObservableObject {
         applyMirroringLocked(front: front, flip: flipFront)
         applyExposureLocked(dev)        // same exposure + colour on the new lens before its first frame
         applyWBLocked(dev)
+        installControlsLocked(dev)
         session.commitConfiguration()
         device = dev
 
@@ -499,6 +510,7 @@ final class CameraModel: NSObject, ObservableObject {
             self.aperture = ap
             self.updatePreviewLook()
             self.updateRenderRatio()
+            self.syncControls()
             if self.videoMode { self.reconfigureForMode() }
         }
     }
@@ -1222,7 +1234,7 @@ final class CameraModel: NSObject, ObservableObject {
         }
         // lens from the case → EXIF lens model + focal length in 35 mm
         if var ex = props[kCGImagePropertyExifDictionary as String] as? [String: Any] {
-            if let l = job.lens { ex[kCGImagePropertyExifLensModel as String] = "B•CAM \(l)" }
+            if let l = job.lens { ex[kCGImagePropertyExifLensModel as String] = "OSMK \(l)" }
             if job.focal > 0 { ex[kCGImagePropertyExifFocalLenIn35mmFilm as String] = job.focal }
             props[kCGImagePropertyExifDictionary as String] = ex
         }
@@ -1293,6 +1305,7 @@ final class CameraModel: NSObject, ObservableObject {
     let keys = ["mode", "ev", "sh", "iso", "wb", "look", "ratio", "file", "mp", "grid", "lens2", "shots"]
 
     func save() {
+        if Thread.isMainThread { syncControls() }
         UserDefaults.standard.set(mpWant, forKey: "bcam.mpWant")
         store.set(expSnap.sh ?? 0, forKey: "bcam.shVal"); store.set(expSnap.iso ?? 0, forKey: "bcam.isoVal")
         let v = [mode, evIdx, shIdx, isoIdx, wbIdx, lookIdx, ratioIdx, fileIdx, mpIdx, gridIdx, lensIdx, shots]

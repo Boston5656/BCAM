@@ -378,7 +378,7 @@ private struct RestBar: View {
     var body: some View {
         GeometryReader { g in
             let q = 1.76 * k, key = LEDBar.plain(cam.pillText)
-            let parts = ["B•CAM", key, Self.day.string(from: Date())].filter { !$0.isEmpty }
+            let parts = ["OSMK", key, Self.day.string(from: Date())].filter { !$0.isEmpty }
             let wide = parts.reduce(0) { $0 + EPix.w($1) } + (parts.count - 1) * 11
             let room = Int((g.size.width - 28 * k) / q)
             if wide <= room {

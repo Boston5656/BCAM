@@ -76,7 +76,7 @@ struct Viewfinder: View {
                 }
 
                 if !cam.authorized {
-                    Text("ALLOW CAMERA IN SETTINGS › B•CAM")
+                    Text("ALLOW CAMERA IN SETTINGS › OSUMIKA")
                         .font(.system(size: 14, weight: .semibold)).foregroundStyle(.white)
                         .frame(width: g.size.width, height: g.size.height)
                 }

@@ -217,7 +217,7 @@ extension CameraModel {
     }
 
     var deviceOptions: [(id: String, name: String)] {
-        [(RetroBar.builtIn, "RETRO BAR")] + (gripLink?.found ?? []).map { ($0.id, Self.gripText($0.name)) }
+        [(RetroBar.builtIn, "OSMK GRIP")] + (gripLink?.found ?? []).map { ($0.id, Self.gripText($0.name)) }
     }
 
     func pickDeviceOption(_ i: Int) {

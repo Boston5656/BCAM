@@ -54,10 +54,16 @@ enum LUTLoader {
         return (size, data)
     }
 
+    /// OSMK COLOR names for the built-in looks (the file names stay, so stars and edits keep pointing at them).
+    static let own = ["GR_Positive": "POSI", "GR_Negative": "NEGA", "GR_HighContrast_BW": "HC MONO", "GR_Night": "NIGHT",
+                      "HS_Natural": "NATURAL", "HS_Portrait": "PORTRAIT", "HS_Mono": "MONO",
+                      "TOY_Lomo": "LO-FI", "TOY_Holga": "PLASTIC", "8BIT_GameBoy": "POCKET", "8BIT_Color": "8BIT", "16BIT_Color": "16BIT"]
+
     static func shortName(_ s: String) -> String {
+        if let n = own[s] { return n }
         var n = s.uppercased()
         let map = ["HIGHCONTRAST": "HC", "POSITIVE": "POS", "NEGATIVE": "NEG", "NATURAL": "NAT",
-                   "PORTRAIT": "PORT", "GAMEBOY": "GB", "COLOR": "COL", "_": " "]
+                   "PORTRAIT": "PORT", "COLOR": "COL", "_": " "]
         for (k, v) in map { n = n.replacingOccurrences(of: k, with: v) }
         return n
     }
