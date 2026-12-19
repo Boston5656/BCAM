@@ -15,11 +15,11 @@ struct IslandBay: View {
 
     private var L: CGFloat { edge == .left ? size.height : size.width }
     // the island sits in the middle of its edge; the bay runs almost the whole edge
-    private let e0: CGFloat = 0.08, e1: CGFloat = 0.92,     // ends on the straight part of the edge, so the concave bend shows
+    private let e0: CGFloat = 0.06, e1: CGFloat = 0.94,     // ends on the straight part of the edge, so the concave bend shows
                  i0: CGFloat = 0.355, i1: CGFloat = 0.645
 
     var body: some View {
-        let s = depth * 1.35
+        let s = depth * 1.2
         let b = bay(L * e0, L * e1, s)
         ZStack(alignment: .topLeading) {
             b.stroke(Color.white.opacity(0.55), style: StrokeStyle(lineWidth: 3, lineJoin: .round))
