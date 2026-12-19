@@ -34,10 +34,16 @@ jobs:
           Copy-Item BCAM/LUTs/*.cube out/LUTs/
           try { Invoke-WebRequest -Uri "https://github.com/google/fonts/raw/main/ofl/doto/Doto%5BROND,wght%5D.ttf" -OutFile out/Doto.ttf } catch { Write-Host "font download failed" }
           Remove-Item out/*.pdb -ErrorAction SilentlyContinue
-          Compress-Archive -Path out/* -DestinationPath OSMK-Safelight-Windows.zip
+      - name: Setup.exe (Inno Setup)
+        shell: pwsh
+        run: |
+          choco install innosetup -y --no-progress
+          $env:SAFELIGHT_VER = "1.0.${{ github.run_number }}"
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" safelight-pc\installer.iss
+          if ($LASTEXITCODE -ne 0) { exit 1 }
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: safelight-${{ github.run_number }}
           name: OSMK SAFELIGHT for Windows ${{ github.run_number }}
-          files: OSMK-Safelight-Windows.zip
+          files: dist/OSMK-Safelight-Setup.exe
           make_latest: false
