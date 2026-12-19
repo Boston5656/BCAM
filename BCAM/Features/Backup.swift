@@ -154,14 +154,33 @@ final class BackupJob: ObservableObject {
     @Published private(set) var dest = ""
     private var stopAsked = false
 
-    struct Album: Identifiable { let id: String; let name: String }
+    struct Album: Identifiable { let id: String; let name: String; let count: Int; let cover: PHAsset? }
+    /// The whole library first (id ""), then Favorites, then the user's albums; each with how many items and a cover.
     static func albums() -> [Album] {
-        var out: [Album] = []
+        let all = PHAsset.fetchAssets(with: nil)
+        var out: [Album] = [Album(id: "", name: "WHOLE LIBRARY", count: all.count, cover: all.lastObject)]
+        func add(_ c: PHAssetCollection, _ name: String) {
+            let f = PHAsset.fetchAssets(in: c, options: nil)
+            if f.count > 0 { out.append(Album(id: c.localIdentifier, name: name, count: f.count, cover: f.lastObject)) }
+        }
         let fav = PHAssetCollection.fetchAssetCollections(with: .smartAlbum, subtype: .smartAlbumFavorites, options: nil)
-        fav.enumerateObjects { c, _, _ in out.append(Album(id: c.localIdentifier, name: "FAVORITES")) }
+        fav.enumerateObjects { c, _, _ in add(c, "FAVORITES") }
         let user = PHAssetCollection.fetchAssetCollections(with: .album, subtype: .any, options: nil)
-        user.enumerateObjects { c, _, _ in out.append(Album(id: c.localIdentifier, name: (c.localizedTitle ?? "ALBUM").uppercased())) }
+        user.enumerateObjects { c, _, _ in add(c, (c.localizedTitle ?? "ALBUM").uppercased()) }
         return out
+    }
+
+    /// How much would be sent for an album ("" = whole library): the original files' sizes, iCloud-only ones included.
+    nonisolated static func size(of id: String) -> Int64 {
+        let f: PHFetchResult<PHAsset>
+        if id.isEmpty { f = PHAsset.fetchAssets(with: nil) }
+        else if let c = PHAssetCollection.fetchAssetCollections(withLocalIdentifiers: [id], options: nil).firstObject { f = PHAsset.fetchAssets(in: c, options: nil) }
+        else { return 0 }
+        var t: Int64 = 0
+        f.enumerateObjects { a, _, _ in
+            for r in resources(a) { t += (r.value(forKey: "fileSize") as? NSNumber)?.int64Value ?? 0 }
+        }
+        return t
     }
 
     func stop() { stopAsked = true; line = "STOPPING" }
@@ -205,7 +224,8 @@ final class BackupJob: ObservableObject {
                                             "kind": a.mediaType == .video ? "video" : "photo"])
                         let answer = try await wire.hear()
                         if (answer["t"] as? String) == "skip" { continue }
-                        guard let file = await Self.write(r) else {
+                        let shown = name
+                        guard let file = await Self.write(r, cloud: { p in Task { @MainActor in self.current = "☁ ICLOUD \(Int(p * 100))% • " + shown } }) else {
                             failed += 1
                             try await wire.say(["t": "data", "size": 0]); _ = try await wire.hear()
                             continue
@@ -318,16 +338,17 @@ final class BackupJob: ObservableObject {
     }
 
     /// The original files: photo, RAW pair, video, the movie half of a Live Photo, and the edited version if there is one.
-    private static func resources(_ a: PHAsset) -> [PHAssetResource] {
+    nonisolated private static func resources(_ a: PHAsset) -> [PHAssetResource] {
         let keep: Set<PHAssetResourceType> = [.photo, .alternatePhoto, .video, .pairedVideo, .fullSizePhoto, .fullSizeVideo, .fullSizePairedVideo]
         return PHAssetResource.assetResources(for: a).filter { keep.contains($0.type) }
     }
 
     /// Copies one file out of Photos (downloads it from iCloud when only a small copy is on the phone).
-    private static func write(_ r: PHAssetResource) async -> URL? {
+    private static func write(_ r: PHAssetResource, cloud: @escaping (Double) -> Void = { _ in }) async -> URL? {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + "_" + r.originalFilename)
         let o = PHAssetResourceRequestOptions()
-        o.isNetworkAccessAllowed = true
+        o.isNetworkAccessAllowed = true                        // only on iCloud: download it to the phone first
+        o.progressHandler = { p in cloud(p) }                   // called only while it comes down from iCloud
         return await withCheckedContinuation { k in
             PHAssetResourceManager.default().writeData(for: r, toFile: url, options: o) { e in k.resume(returning: e == nil ? url : nil) }
         }
@@ -354,6 +375,7 @@ struct BackupPage: View {
     @State private var pc: LinkPC?
     @State private var scope: BackupJob.Scope = .all
     @State private var albums: [BackupJob.Album] = []
+    @State private var sizes: [String: Int64] = [:]
     @State private var asking = false
     @State private var typed = UserDefaults.standard.string(forKey: "osmk.link.ip") ?? ""
     @State private var access = PHPhotoLibrary.authorizationStatus(for: .readWrite)
@@ -383,8 +405,15 @@ struct BackupPage: View {
                             if let p = pc, !finder.found.contains(p) { Text(p.name).font(Theme.dot(12)).foregroundStyle(Theme.lit) }
                         }
                         head("2  WHAT")
-                        choice("WHOLE LIBRARY", on: scope == .all) { scope = .all }
-                        ForEach(albums) { a in choice(a.name, on: scope == .album(a.id)) { scope = .album(a.id) } }
+                        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: land ? 5 : 3), alignment: .leading, spacing: 16) {
+                            ForEach(albums) { a in
+                                let s: BackupJob.Scope = a.id.isEmpty ? .all : .album(a.id)
+                                albumCard(a, on: scope == s) { scope = s }
+                            }
+                        }
+                        if let a = albums.first(where: { ($0.id.isEmpty ? BackupJob.Scope.all : .album($0.id)) == scope }) {
+                            note("\(a.name) • \(a.count) ITEMS • " + (sizes[a.id].map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) } ?? "COUNTING SIZE…") + " (BEFORE SKIPPING WHAT THE PC ALREADY HAS). PHOTOS ONLY IN ICLOUD ARE DOWNLOADED TO THE PHONE FIRST, THEN SENT.")
+                        }
                         head("3  GO")
                         if job.running || job.line != "READY" {
                             VStack(alignment: .leading, spacing: 4) {
@@ -412,7 +441,16 @@ struct BackupPage: View {
         }
         .background(Color(white: 0.03))
         .ignoresSafeArea()
-        .onAppear { finder.start(); albums = BackupJob.albums() }
+        .onAppear {
+            finder.start(); albums = BackupJob.albums()
+            let ids = albums.map(\.id)
+            Task.detached(priority: .utility) {
+                for id in ids {
+                    let n = BackupJob.size(of: id)
+                    await MainActor.run { sizes[id] = n }
+                }
+            }
+        }
         .onDisappear { finder.stop() }
         .sheet(isPresented: $picking) {
             PhotoPicker { ids in
@@ -426,6 +464,30 @@ struct BackupPage: View {
             Button("OK") { UserDefaults.standard.set(typed, forKey: "osmk.link.ip"); pc = LinkFinder.manual(typed) }
             Button("CANCEL", role: .cancel) {}
         } message: { Text("Shown at the bottom of Safelight for Windows") }
+    }
+
+    /// One album as a card: cover, name, items • size, and a bar for its share of the whole library.
+    private func albumCard(_ a: BackupJob.Album, on: Bool, _ tap: @escaping () -> Void) -> some View {
+        let total = Double(max(1, sizes[""] ?? 1)), mine = sizes[a.id]
+        let share = a.id.isEmpty ? 1 : min(1, Double(mine ?? 0) / total)
+        return VStack(alignment: .leading, spacing: 5) {
+            Color.clear.aspectRatio(1, contentMode: .fit)
+                .overlay(AssetCover(asset: a.cover))
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(on ? Theme.accent : Color(white: 0.18), lineWidth: on ? 2.5 : 1))
+            Text(a.name).font(Theme.dot(11)).foregroundStyle(on ? Theme.lit : Color(white: 0.75)).lineLimit(1)
+            Text("\(a.count) • " + (mine.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) } ?? "…"))
+                .font(.system(size: 10, design: .monospaced)).foregroundStyle(Color(white: 0.55)).lineLimit(1)
+            GeometryReader { g in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(Color(white: 0.14))
+                    Capsule().fill(on ? Theme.accent : Color(white: 0.55)).frame(width: max(3, g.size.width * (mine == nil ? 0 : share)))
+                }
+            }
+            .frame(height: 4)
+        }
+        .contentShape(Rectangle())
+        .onTapGesture { Haptics.tick(); Sounds.shared.safe("tap"); tap() }
     }
 
     private func head(_ s: String) -> some View { Text(s).font(Theme.dot(13)).foregroundStyle(Theme.lit).padding(.top, 4) }
@@ -463,6 +525,27 @@ struct PhotoPicker: UIViewControllerRepresentable {
         init(_ d: @escaping ([String]) -> Void) { done = d }
         func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
             done(results.compactMap { $0.assetIdentifier })
+        }
+    }
+}
+
+/// A small square picture of an asset (from iCloud too, small size).
+struct AssetCover: View {
+    let asset: PHAsset?
+    @State private var img: UIImage?
+    var body: some View {
+        ZStack {
+            Color(white: 0.08)
+            if let img { Image(uiImage: img).resizable().scaledToFill() }
+        }
+        .clipped()
+        .onAppear {
+            guard img == nil, let a = asset else { return }
+            let o = PHImageRequestOptions()
+            o.isNetworkAccessAllowed = true; o.deliveryMode = .opportunistic; o.resizeMode = .fast
+            PHImageManager.default().requestImage(for: a, targetSize: CGSize(width: 260, height: 260), contentMode: .aspectFill, options: o) { i, _ in
+                if let i { DispatchQueue.main.async { img = i } }
+            }
         }
     }
 }
