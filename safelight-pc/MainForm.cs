@@ -511,7 +511,7 @@ sealed class MainForm : Form
         if (!thumbs.TryGetValue(p, out var t))
         {
             if (thumbAsked.Add(p) && !Store.Videos.Contains(Path.GetExtension(p).ToLowerInvariant()))
-                Task.Run(() => { Bitmap b = null; try { b = Engine.Read(p, 320); } catch { } Ui(() => { if (b != null) { thumbs[p] = b; Dirty(L.Strip); if (screen != "edit") Dirty(L.Screen); } }); });
+                Thumbs.Ask(p, b => Ui(() => { if (b != null) { thumbs[p] = b; Dirty(L.Strip); if (screen != "edit") Dirty(L.Screen); } }));
             return null;
         }
         c = new Bitmap(w, h, PixelFormat.Format32bppPArgb);
