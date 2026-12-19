@@ -2,8 +2,7 @@ import SwiftUI
 
 /// The Camera Control bay: a dark cut in the body exactly where iOS draws its own overlay for the side button
 /// (shape measured from iOS's overlay on 19-12). Its floor carries OSMK • METER (tap = measure · tap twice = use it · hold = AUTO).
-/// Held sideways, a separate little screen sits under it for iOS's value label: narrow for values (1/200),
-/// wider and lower when iOS opens its menu (SPEED…). Held upright there is no little screen: the label floats.
+/// iOS's own value label floats beside it (no little screen: iOS sends no signal for its menu, so nothing could follow it).
 struct CCNotch: View {
     enum Edge { case top, right }
     @ObservedObject var cam: CameraModel
@@ -14,18 +13,20 @@ struct CCNotch: View {
     private var L: CGFloat { edge == .top ? size.width : size.height }
     // fractions along the long side: outer start, flat start, flat end, outer end; depth in points
     private var shape: (CGFloat, CGFloat, CGFloat, CGFloat, CGFloat) {
-        edge == .top ? (0.582, 0.621, 0.757, 0.802, 17.5) : (0.563, 0.600, 0.775, 0.811, 19)
+        // measured on iOS's own bar while a value slides (screenshots 19-12 15:39): sideways and upright
+        edge == .top ? (0.575, 0.616, 0.761, 0.804, 16.5) : (0.575, 0.621, 0.767, 0.806, 17.3)
     }
     static let mid: CGFloat = 0.691
 
     var body: some View {
         let (o0, f0, f1, o1, d) = shape
         ZStack(alignment: .topLeading) {
-            bay(L * o0, L * f0, L * f1, L * o1, d)
-                .fill(Color(white: 0.012))
-                .shadow(color: .white.opacity(0.6), radius: 0, x: edge == .top ? 0 : -1.2, y: edge == .top ? 1.2 : 0)
+            // an even lip all round the bay, like the edge of every other screen: light rim outside, dark line inside
+            let b = bay(L * o0, L * f0, L * f1, L * o1, d)
+            b.stroke(Color.white.opacity(0.55), style: StrokeStyle(lineWidth: 3, lineJoin: .round))
+            b.fill(Color(white: 0.012))
+            b.stroke(Color.black.opacity(0.8), style: StrokeStyle(lineWidth: 1, lineJoin: .round))
             floor(L * f0, L * f1, d)
-            if tab && edge == .top { littleScreen(d) }
         }
         .frame(width: size.width, height: size.height, alignment: .topLeading)
     }
@@ -76,47 +77,5 @@ struct CCNotch: View {
             .onLongPressGesture(minimumDuration: 0.6) { cam.meterAuto() }
             .position(edge == .top ? CGPoint(x: (f0 + f1) / 2, y: (d + 24) / 2) : CGPoint(x: size.width - (d + 24) / 2, y: (f0 + f1) / 2))
             .accessibilityLabel("Meter. Tap to measure, tap twice to use, hold for auto")
-    }
-
-    /// Separate little screen under the bay (held sideways only). Narrow for a value; grows with iOS's menu.
-    private func littleScreen(_ d: CGFloat) -> some View {
-        // iOS sends no signal when its menu opens (tested 19-12: FULL stays on, no event), so the screen can't follow the steps.
-        // One size that holds both: the value just under the bar (step 1) and the menu title lower down (step 2).
-        let wide = false
-        let w: CGFloat = 104, h: CGFloat = 26
-        let top: CGFloat = d + 3.5
-        return ZStack {
-            Capsule().fill(Color(white: 0.012))
-                .overlay(Capsule().strokeBorder(Color.black.opacity(0.7), lineWidth: 1))
-                .shadow(color: .white.opacity(0.6), radius: 0, x: 0, y: 1.2)
-            if !cam.ccInUse {
-                Canvas { ctx, sz in
-                    let s = cam.zoomDisplay
-                    var px = DotPix(Font3.w(s) + 4, 7)
-                    px.text3b(s, 2, 1, Theme.lit)
-                    px.draw(ctx, sz, shape: .rect, pad: 0)
-                }
-                .frame(width: 22, height: 9)
-            }
-        }
-        .frame(width: w, height: h)
-        .position(x: L * Self.mid, y: top + h / 2)
-        .opacity(cam.portrait ? 0 : 1)                 // held upright: iOS's label runs sideways, no screen fits it
-        .animation(.spring(response: 0.32, dampingFraction: 0.82), value: wide)
-        .animation(.easeInOut(duration: 0.25), value: cam.portrait)
-        .allowsHitTesting(false)
-    }
-}
-
-/// TEMPORARY: what iOS tells the app about the side button, to learn which signal is which step.
-struct CCDebug: View {
-    @ObservedObject var cam: CameraModel
-    var body: some View {
-        Text(cam.ccLog)
-            .font(.system(size: 8, weight: .medium, design: .monospaced))
-            .foregroundStyle(Color.yellow.opacity(0.9))
-            .padding(3)
-            .background(Color.black.opacity(0.6))
-            .allowsHitTesting(false)
     }
 }

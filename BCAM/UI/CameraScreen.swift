@@ -16,7 +16,6 @@ struct CameraScreen: View {
                 place(fx, fy, Viewfinder(cam: cam).overlay { if cam.lensCaseOpen { LensCaseView(cam: cam) } }, 86, 76, 716, 440)   // centred on the screen
                 place(fx, fy, BottomStrip(cam: cam), 86, 530, 716, 42)
                 CCNotch(cam: cam, edge: .top, size: CGSize(width: W, height: H))
-                CCDebug(cam: cam).position(x: 160 * fx, y: 130 * fy)            // TEMPORARY
                 // top display (P / S / M + readout)
                 place(fx, fy, Group {
                     if cam.isRecording {
