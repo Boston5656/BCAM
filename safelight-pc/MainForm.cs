@@ -36,6 +36,9 @@ sealed class MainForm : Form
     bool folderMenu;
     int sel = -1;
     float stripScroll, stripTarget, menuScroll;
+    string screen = "edit";                                      // edit | library | backup
+    float libScroll, libTarget; int libSize = 1;
+    readonly List<string> recent = new();
     readonly Dictionary<string, Bitmap> thumbs = new();
     readonly Dictionary<string, Bitmap> cells = new();          // thumbs already cut to the cell, round corners
     readonly HashSet<string> thumbAsked = new();
@@ -122,8 +125,9 @@ sealed class MainForm : Form
         try { showIP = File.Exists(Path.Combine(Store.ConfigDir, "showip")); } catch { }
 
         link = new LinkServer(store);
-        link.Status += s => Ui(() => Tell(s, null));
-        link.Arrived += p => Ui(() => { if (view == null) { var keep = Current; files.Insert(0, p); if (keep != null) sel = files.IndexOf(keep); Dirty(L.Strip); } Dirty(L.Title); });
+        link.Status += s => Ui(() => { Tell(s, null); Dirty(L.Screen, L.Title); });
+        link.Progress += () => Ui(() => { if (screen == "backup") Dirty(L.Screen); });
+        link.Arrived += p => Ui(() => { recent.Insert(0, p); if (recent.Count > 40) recent.RemoveAt(40); if (view == null) { var keep = Current; files.Insert(0, p); if (keep != null) sel = files.IndexOf(keep); Dirty(L.Strip); } Dirty(L.Title); });
         try { link.Start(); } catch (Exception e) { note = "PORT " + LinkServer.Port + " BUSY • " + e.Message.ToUpperInvariant(); noteAt = DateTime.Now; }
 
         clock.Tick += (s, e) => Tick();
@@ -169,6 +173,8 @@ sealed class MainForm : Form
         }
         if (Math.Abs(stripScroll - stripTarget) > 0.3f) { stripScroll += (stripTarget - stripScroll) * 0.3f; Dirty(L.Strip); }
         else if (stripScroll != stripTarget) { stripScroll = stripTarget; Dirty(L.Strip); }
+        if (Math.Abs(libScroll - libTarget) > 0.3f) { libScroll += (libTarget - libScroll) * 0.3f; Dirty(L.Screen); }
+        else if (libScroll != libTarget) { libScroll = libTarget; Dirty(L.Screen); }
         if (Math.Abs(panelScroll - panelTarget) > 0.3f) { panelScroll += (panelTarget - panelScroll) * 0.3f; Dirty(L.Panel); }
         else if (panelScroll != panelTarget) { panelScroll = panelTarget; Dirty(L.Panel); }
         if (glitch > 0)
@@ -505,7 +511,7 @@ sealed class MainForm : Form
         if (!thumbs.TryGetValue(p, out var t))
         {
             if (thumbAsked.Add(p) && !Store.Videos.Contains(Path.GetExtension(p).ToLowerInvariant()))
-                Task.Run(() => { Bitmap b = null; try { b = Engine.Read(p, 320); } catch { } Ui(() => { if (b != null) { thumbs[p] = b; Dirty(L.Strip); } }); });
+                Task.Run(() => { Bitmap b = null; try { b = Engine.Read(p, 320); } catch { } Ui(() => { if (b != null) { thumbs[p] = b; Dirty(L.Strip); if (screen != "edit") Dirty(L.Screen); } }); });
             return null;
         }
         c = new Bitmap(w, h, PixelFormat.Format32bppPArgb);
@@ -533,9 +539,11 @@ sealed class MainForm : Form
     void OpenGroup(string g)
     {
         bool wasCrop = Cropping;
-        if (page == "tools" && g == group) { hidden = !hidden; if (hidden) Sound.Play("fold"); else Glitch("unfold"); }
+        if (screen != "edit" && page == "tools" && g == group) { screen = "edit"; hidden = false; Glitch("unfold"); }
+        else if (page == "tools" && g == group) { hidden = !hidden; if (hidden) Sound.Play("fold"); else Glitch("unfold"); }
         else
         {
+            screen = "edit";
             group = g; hidden = false; page = "tools"; panelScroll = panelTarget = 0; lutScroll = 0;
             Glitch("menu" + Math.Min(13, Array.IndexOf(Engine.Groups, g)));
             if (g == "LUT") LutThumbs();
@@ -634,15 +642,16 @@ sealed class MainForm : Form
         var lt = Layered(L.Title, new RectangleF(0, 0, W, TitleH), DrawTitle, false);
         var ls = Layered(L.Strip, RectangleF.Inflate(stripRect, S(4f), S(4f)), gg => DrawStrip(gg, stripRect), true);
         var lsc = Layered(L.Screen, RectangleF.Inflate(screenRect, S(4f), S(4f)), gg => DrawScreen(gg, screenRect), true);
-        var lp = Layered(L.Photo, photoRect, gg => DrawPhoto(gg, photoRect), true);
+        bool editing = screen == "edit";
+        var lp = editing ? Layered(L.Photo, photoRect, gg => DrawPhoto(gg, photoRect), true) : null;
         Layer lpa = null;
-        if (panelIn > 0.01f) lpa = Layered(L.Panel, RectangleF.Inflate(panelRect, S(6f), 0), gg => DrawPanel(gg, panelRect), true);
+        if (editing && panelIn > 0.01f) lpa = Layered(L.Panel, RectangleF.Inflate(panelRect, S(6f), 0), gg => DrawPanel(gg, panelRect), true);
         var lb = Layered(L.Bar, RectangleF.Inflate(barRect, S(2f), S(3f)), gg => DrawBar(gg, barRect), true);
 
         foreach (var l in new[] { lt, ls, lsc, lb }) if (l.Bmp != null) g.DrawImageUnscaled(l.Bmp, l.R.X, l.R.Y);
         var st = g.Save();
         using (var clip = Round(screenRect, S(24f))) g.SetClip(clip);
-        if (lp.Bmp != null) g.DrawImageUnscaled(lp.Bmp, lp.R.X, lp.R.Y);
+        if (lp?.Bmp != null) g.DrawImageUnscaled(lp.Bmp, lp.R.X, lp.R.Y);
         if (lpa?.Bmp != null) g.DrawImageUnscaled(lpa.Bmp, lpa.R.X, lpa.R.Y);
         g.Restore(st);
         overlay.Clear(); hits = overlay;
@@ -684,9 +693,8 @@ sealed class MainForm : Form
         Dots.Draw(g, lt, right, cy - Dots.Height(lp) / 2, lp, link.Phone.Length > 0 ? Green : Dim);
         right -= S(14f);
         right = TitlePill(g, right, cy, Sound.On ? "SOUND ON" : "SOUND OFF", Sound.On, Sound.Toggle, Color.FromArgb(242, 242, 242)).X - S(8f);
-        var folder = store.Root.Length == 0 ? "↓ BACKUP • PICK FOLDER" : "↓ BACKUP • " + store.Root.ToUpperInvariant();
-        folder = Dots.Fit(folder, S(260f), P(1.25f));
-        right = TitlePill(g, right, cy, folder, store.Root.Length == 0, ChooseFolder).X - S(8f);
+        right = TitlePill(g, right, cy, link.Busy ? "↓ BACKUP • " + link.NewFiles : "↓ BACKUP", screen == "backup" || link.Busy, () => ShowScreen("backup"), link.Busy ? Green : Color.FromArgb(242, 242, 242)).X - S(8f);
+        right = TitlePill(g, right, cy, "LIBRARY", screen == "library", () => ShowScreen("library"), Color.FromArgb(242, 242, 242)).X - S(8f);
         right = TitlePill(g, right, cy, "SETTINGS", page == "settings", ToggleSettings, Color.FromArgb(242, 242, 242)).X - S(14f);
         var t = Dots.Fit(info, right - x, P(1.25f));
         Dots.Draw(g, t, x + Math.Max(0, (right - x - Dots.Width(t, P(1.25f))) / 2), cy - Dots.Height(P(1.25f)) / 2, P(1.25f), Color.FromArgb(150, 150, 150));
@@ -699,8 +707,145 @@ sealed class MainForm : Form
         ScreenBox(g, s, S(24f), Skin.Grounds[ground], 1.5f);
         var st = g.Save();
         using (var clip = Round(s, S(24f))) g.SetClip(clip, CombineMode.Intersect);
-        DrawKeys(g, s);
+        if (screen == "library") DrawLibrary(g, s);
+        else if (screen == "backup") DrawBackup(g, s);
+        else DrawKeys(g, s);
         g.Restore(st);
+    }
+
+    // MARK: LIBRARY (all photos as a grid) and BACKUP (what the iPhone is sending)
+
+    RectangleF SmallPill(Graphics g, float x, float cy, string t, bool on, Action a)
+    {
+        float p = P(1.25f), w = Dots.Width(t, p) + S(22f), h = S(22f);
+        var r = new RectangleF(x, cy - h / 2, w, h);
+        using (var path = Round(r, h / 2))
+        {
+            using (var b = new SolidBrush(on ? Color.FromArgb(242, 242, 242) : Color.FromArgb(10, 10, 10))) g.FillPath(b, path);
+            using var pen = new Pen(on ? Color.FromArgb(242, 242, 242) : Color.FromArgb(70, 70, 70), S(1.2f)); g.DrawPath(pen, path);
+        }
+        Dots.Center(g, t, r, p, on ? Color.Black : Color.FromArgb(215, 215, 215));
+        hits.Add(new Hit { R = r, Click = () => { Sound.Play("tab1"); a(); Invalidate(); } });
+        return r;
+    }
+
+    void DrawLibrary(Graphics g, RectangleF s)
+    {
+        float pad = S(26f), hp = P(1.8f), cy = s.Y + S(34f);
+        Dots.Draw(g, "LIBRARY", s.X + pad, cy - Dots.Height(hp) / 2, hp, Lit);
+        float x = s.X + pad + Dots.Width("LIBRARY", hp) + S(16f);
+        var where = (view == null ? "ALL PHOTOS" : Path.GetFileName(view.TrimEnd(Path.DirectorySeparatorChar)).ToUpperInvariant()) + " • " + files.Count;
+        Dots.Draw(g, where, x, cy - Dots.Height(P(1.25f)) / 2, P(1.25f), Dim);
+        float rx = s.Right - pad;
+        foreach (var (n, k) in new[] { ("L", 2), ("M", 1), ("S", 0) })
+        {
+            float w = Dots.Width(n, P(1.25f)) + S(22f);
+            rx -= w; int kk = k; SmallPill(g, rx, cy, n, libSize == k, () => { libSize = kk; libTarget = libScroll = 0; }); rx -= S(6f);
+        }
+        SmallPill(g, rx - Dots.Width("EDIT", P(1.25f)) - S(22f) - S(10f), cy, "EDIT", false, () => ShowScreen("edit"));
+
+        var area = new RectangleF(s.X + pad, s.Y + S(64f), s.Width - pad * 2, s.Height - S(64f) - S(14f));
+        float want = S(new[] { 150f, 210f, 290f }[libSize]), gap = S(12f);
+        int cols = Math.Max(1, (int)((area.Width + gap) / (want + gap)));
+        float cw = MathF.Floor((area.Width - gap * (cols - 1)) / cols), ch = MathF.Floor(cw * 0.75f);
+        int rows = (files.Count + cols - 1) / cols;
+        float max = Math.Max(0, rows * (ch + gap) - gap - area.Height);
+        libTarget = Math.Clamp(libTarget, 0, max); libScroll = Math.Clamp(libScroll, 0, max);
+        if (files.Count == 0)
+        {
+            Dots.Draw(g, store.Root.Length == 0 ? "PICK THE BACKUP FOLDER IN ↓ BACKUP" : "NO PHOTOS YET • BACK UP FROM THE IPHONE OR + IMPORT", area.X, area.Y + S(10f), P(1.4f), Color.FromArgb(215, 215, 215));
+            return;
+        }
+        var st = g.Save();
+        g.SetClip(RectangleF.Inflate(area, S(4f), S(4f)), CombineMode.Intersect);
+        hits.Add(new Hit { R = area, Key = "lib" });
+        int first = Math.Max(0, (int)(libScroll / (ch + gap)) * cols), last = Math.Min(files.Count - 1, ((int)((libScroll + area.Height) / (ch + gap)) + 1) * cols + cols - 1);
+        using var rim = new SolidBrush(Rim); using var red = new SolidBrush(Red); using var led = new SolidBrush(Led); using var dark = new SolidBrush(Color.FromArgb(14, 14, 14));
+        for (int i = first; i <= last; i++)
+        {
+            var cr = new RectangleF(area.X + (i % cols) * (cw + gap), MathF.Round(area.Y + (i / cols) * (ch + gap) - libScroll), cw, ch);
+            bool on = i == sel, over = cr.Contains(hover);
+            using (var path = Round(RectangleF.Inflate(cr, on ? S(2.5f) : S(1f), on ? S(2.5f) : S(1f)), S(12f))) g.FillPath(on ? red : rim, path);
+            var c = Cell(files[i], (int)cw, (int)ch);
+            if (c != null) g.DrawImageUnscaled(c, (int)cr.X, (int)cr.Y);
+            else
+            {
+                using (var path = Round(cr, S(10f))) g.FillPath(dark, path);
+                if (Store.Videos.Contains(Path.GetExtension(files[i]).ToLowerInvariant())) Dots.Center(g, "VIDEO", cr, P(1.25f), Dim);
+            }
+            if (saved.ContainsKey(files[i])) g.FillEllipse(led, cr.Right - S(14f), cr.Y + S(7f), S(7f), S(7f));
+            if (over)
+            {
+                var nm = Dots.Fit(Path.GetFileName(files[i]).ToUpperInvariant(), cw - S(16f), P(1.1f));
+                var band = new RectangleF(cr.X, cr.Bottom - S(22f), cw, S(22f));
+                using (var bb = new SolidBrush(Color.FromArgb(170, 0, 0, 0))) g.FillRectangle(bb, band);
+                Dots.Draw(g, nm, band.X + S(8f), band.Y + (band.Height - Dots.Height(P(1.1f))) / 2, P(1.1f), Color.White);
+            }
+            int k = i;
+            hits.Add(new Hit { R = RectangleF.Intersect(cr, area), Key = "lib", Click = () => { Open(k); screen = "edit"; Invalidate(); } });
+        }
+        g.Restore(st);
+    }
+
+    void DrawBackup(Graphics g, RectangleF s)
+    {
+        float pad = S(30f), hp = P(1.8f), y = s.Y + S(26f), x = s.X + pad, w = s.Width - pad * 2;
+        Dots.Draw(g, "BACKUP", x, y, hp, Lit);
+        SmallPill(g, s.Right - pad - Dots.Width("EDIT", P(1.25f)) - S(22f), y + Dots.Height(hp) / 2, "EDIT", false, () => ShowScreen("edit"));
+        y += Dots.Height(hp) + S(26f);
+
+        // state
+        string state = link.Busy ? "● RECEIVING FROM " + link.Phone.ToUpperInvariant() : link.Phone.Length > 0 ? "● " + link.Phone.ToUpperInvariant() + " • READY" : "○ WAITING FOR THE IPHONE";
+        Dots.Draw(g, state, x, y, P(1.6f), link.Busy ? Green : link.Phone.Length > 0 ? Lit : Dim);
+        y += Dots.Height(P(1.6f)) + S(18f);
+
+        // progress: a row of LED dots
+        float frac = link.Total > 0 ? Math.Clamp(link.Index / (float)link.Total, 0, 1) : 0;
+        int n = Math.Max(20, (int)(w / S(9f))); float step = w / n, rr = S(2.6f);
+        int lit = (int)Math.Round(frac * n);
+        using (var on = new SolidBrush(link.Busy || frac >= 1 ? Green : Lit)) using (var off = new SolidBrush(Color.FromArgb(34, 34, 34)))
+            for (int i = 0; i < n; i++) g.FillEllipse(i < lit ? on : off, x + i * step + step / 2 - rr, y - rr, rr * 2, rr * 2);
+        y += S(20f);
+        string nums = link.Total > 0 ? $"{link.Index:N0} / {link.Total:N0} CHECKED • {link.NewFiles:N0} NEW • {link.Bytes / 1048576.0:0.0} MB" : link.NewFiles > 0 ? $"{link.NewFiles:N0} NEW • {link.Bytes / 1048576.0:0.0} MB" : "NOTHING RECEIVED YET";
+        if (link.Busy && link.Speed > 0) nums += $" • {link.Speed:0.0} MB/S";
+        Dots.Draw(g, nums, x, y, P(1.3f), Color.FromArgb(215, 215, 215));
+        y += Dots.Height(P(1.3f)) + S(10f);
+        if (link.Now.Length > 0) { Dots.Draw(g, "NOW  " + Dots.Fit(link.Now.ToUpperInvariant(), w - S(60f), P(1.3f)), x, y, P(1.3f), Dim); }
+        y += Dots.Height(P(1.3f)) + S(30f);
+
+        // where it goes + how the phone finds this PC
+        float colW = (w - S(30f)) / 2, x2 = x + colW + S(30f), y0 = y, lp = P(1.3f), lh = Dots.Height(lp) + S(12f);
+        Dots.Draw(g, "SAVE TO", x, y, lp, Dim); y += lh;
+        Dots.Draw(g, Dots.Fit(store.Root.Length == 0 ? "NOT CHOSEN" : store.Root.ToUpperInvariant(), colW, lp), x, y, lp, Lit); y += lh + S(4f);
+        var r1 = SmallPill(g, x, y + S(11f), "CHANGE", store.Root.Length == 0, ChooseFolder);
+        SmallPill(g, r1.Right + S(8f), y + S(11f), "OPEN", false, () => { if (store.Root.Length > 0) try { Process.Start(new ProcessStartInfo(store.Root) { UseShellExecute = true }); } catch { } });
+        float yb = y + S(40f);
+        y = y0;
+        Dots.Draw(g, "THIS PC", x2, y, lp, Dim); y += lh;
+        Dots.Draw(g, Environment.MachineName.ToUpperInvariant() + " • PORT " + LinkServer.Port, x2, y, lp, Lit); y += lh;
+        Dots.Draw(g, "IP " + (showIP ? LinkServer.Address() : "• • • •"), x2, y, lp, Lit); y += lh - S(6f);
+        SmallPill(g, x2, y + S(11f), showIP ? "HIDE IP" : "SHOW IP", showIP, ToggleIP);
+        y = Math.Max(yb, y + S(40f));
+
+        // how
+        Dots.Draw(g, "ON THE IPHONE: OSUMIKA → FILE → BACKUP • WHOLE LIBRARY, AN ALBUM OR PICK PHOTOS • KEEP THE APP OPEN", x, y, P(1.15f), Dim);
+        y += S(34f);
+
+        // the last ones that came in
+        Dots.Draw(g, "JUST ARRIVED", x, y, lp, Dim); y += lh;
+        float tw = S(132f), th = S(99f), gap = S(10f);
+        if (recent.Count == 0) { Dots.Draw(g, "NONE YET", x, y, lp, Dim); return; }
+        int fit = Math.Max(1, (int)((w + gap) / (tw + gap)));
+        using var rim = new SolidBrush(Rim);
+        for (int i = 0; i < Math.Min(fit, recent.Count) && y + th < s.Bottom - S(10f); i++)
+        {
+            var cr = new RectangleF(x + i * (tw + gap), y, tw, th);
+            using (var path = Round(RectangleF.Inflate(cr, S(1f), S(1f)), S(12f))) g.FillPath(rim, path);
+            var c = Cell(recent[i], (int)tw, (int)th);
+            if (c != null) g.DrawImageUnscaled(c, (int)cr.X, (int)cr.Y);
+            var p = recent[i];
+            hits.Add(new Hit { R = cr, Click = () => { int k = files.IndexOf(p); if (k >= 0) { Open(k); screen = "edit"; Invalidate(); } } });
+        }
     }
 
     void DrawKeys(Graphics g, RectangleF s)
@@ -1118,6 +1263,13 @@ sealed class MainForm : Form
         Flow(b, new (string, bool, Action)[] { (Sound.On ? "SOUND ON" : "SOUND OFF", Sound.On, Sound.Toggle) });
     }
 
+    void ShowScreen(string s)
+    {
+        screen = screen == s ? "edit" : s;
+        Glitch(screen == "edit" ? "fold" : "unfold");
+        Invalidate();
+    }
+
     void ToggleSettings()
     {
         if (page == "settings") { page = "tools"; Sound.Play("fold"); }
@@ -1456,21 +1608,30 @@ sealed class MainForm : Form
 
     // MARK: grading
 
+    /// The three colour wheels one under the other (easier to aim than three small ones side by side).
     void Grade(PanelBuild b)
     {
-        int cur = Mode; float W = b.C * Q, d = MathF.Floor(Math.Min(S(160f), (W - S(16f)) / 3)), gap = (W - d * 3) / 2;
+        int cur = Mode; float W = b.C * Q, d = MathF.Floor(Math.Min(S(170f), W * 0.46f)), gapY = S(14f);
         var names = new[] { "SHADOW", "MID", "HIGH" };
+        float top0 = b.Y * Q + S(4f);
         for (int z = 0; z < 3; z++)
         {
-            var r = new RectangleF(z * (d + gap), S(4f), d, d);
+            var r = new RectangleF(S(2f), top0 + z * (d + gapY), d, d);
             b.Discs.Add((z, r));
-            b.Hits.Add(new Hit { R = RectangleF.Inflate(r, S(4f), 0), Kind = Kind.Wheel, Zone = z, Len = d / Wheel.N * ((Wheel.N - 1) / 2f - 5) });
-            int w = EPix.W(names[z]), x = Math.Clamp((int)Math.Round((r.X + r.Width / 2) / Q) - w / 2, 0, b.C - w);
-            b.Body.Text(names[z], x, (int)Math.Ceiling(d / Q) + 6, z == cur ? EPix.On : EPix.Mid);
+            b.Hits.Add(new Hit { R = RectangleF.Inflate(r, S(4f), S(2f)), Kind = Kind.Wheel, Zone = z, Len = d / Wheel.N * ((Wheel.N - 1) / 2f - 5) });
+            int tx = (int)Math.Ceiling((r.Right + S(18f)) / Q), ty = (int)Math.Round((r.Y + d / 2) / Q) - 12;
+            bool on = z == cur;
+            b.Body.Text(names[z], tx, ty, on ? EPix.On : EPix.Mid);
+            int sat = recipe[z + "GS"], hue = recipe[z + "GH"], lum = recipe[z + "GL"];
+            b.Body.Text("HUE " + hue, tx, ty + 11, on ? EPix.On : EPix.Low);
+            b.Body.Text("SAT " + sat, tx, ty + 20, on ? EPix.On : EPix.Low);
+            b.Body.Text("LUM " + lum, tx, ty + 29, on ? EPix.On : EPix.Low);
+            int k = z;
+            b.Hits.Add(new Hit { R = new RectangleF(tx * Q - S(4f), (ty - 3) * Q, (b.C - tx) * Q, 40 * Q), Click = () => { mode["GRADING"] = k; Sound.Play("ball" + k); Invalidate(); } });
         }
-        b.Y = (int)Math.Ceiling(d / Q) + 16;
-        nameW = EPix.W("BALANCE") + 7;
-        Slider(b, new Param("LUM", cur + "GL"));
+        b.Y = (int)Math.Ceiling((top0 + 3 * d + 2 * gapY) / Q) + 8;
+        nameW = Math.Max(EPix.W("BALANCE"), EPix.W(names[cur] + " LUM")) + 7;
+        Slider(b, new Param(names[cur] + " LUM", cur + "GL"));
         Slider(b, new Param("BLEND", "BLEND", 0, 100));
         Slider(b, new Param("BALANCE"));
     }
@@ -1702,6 +1863,7 @@ sealed class MainForm : Form
         {
             var h = list.LastOrDefault(x => x.R.Contains(p)); if (h != null) return h;
         }
+        if (screen != "edit") return layers[L.Screen].Hits.LastOrDefault(x => x.R.Contains(p));
         if (panelIn > 0.5f)
         {
             var ph = layers[L.Panel].Hits;
@@ -1720,7 +1882,7 @@ sealed class MainForm : Form
         var h = At(e.Location);
         if (folderMenu && h?.Key != "menu" && h?.Key != "head") { folderMenu = false; Sound.Play("fold"); Dirty(L.Strip); return; }
         down = h; downAt = e.Location; button = e.Button; axis = 0; kept = false; knob = null;
-        scroll0 = h?.Key == "lut" ? lutScroll : h?.Key == "strip" ? stripTarget : panelTarget;
+        scroll0 = h?.Key == "lut" ? lutScroll : h?.Key == "strip" ? stripTarget : h?.Key == "lib" ? libTarget : panelTarget;
         if (h == null) return;
         if (e.Button == MouseButtons.Right) return;
         switch (h.Kind)
@@ -1886,6 +2048,7 @@ sealed class MainForm : Form
         var old = hover; hover = e.Location;
         if (old.Y < TitleH || hover.Y < TitleH) Dirty(L.Title);
         if (Masking && Cur?.Type == 3) Dirty(L.Photo);
+        if (screen == "library") Dirty(L.Screen);
         if (down == null) { var want = Masking && maskArm >= 0 && photoRect.Contains(e.Location) ? Cursors.Cross : Cursors.Default; if (Cursor != want) Cursor = want; }
         if (down == null || e.Button == MouseButtons.None) return;
         float dx = e.X - downAt.X, dy = e.Y - downAt.Y;
@@ -1904,6 +2067,7 @@ sealed class MainForm : Form
         {
             if (down.Key == "lut") { lutScroll = Math.Clamp(scroll0 - dy, 0, lutMax); Dirty(L.Panel); }
             else if (down.Key == "strip") { stripTarget = stripScroll = scroll0 - dy; Dirty(L.Strip); }
+            else if (down.Key == "lib") { libTarget = libScroll = scroll0 - dy; Dirty(L.Screen); }
             else { panelTarget = panelScroll = scroll0 - dy; Dirty(L.Panel); }
             return;
         }
@@ -2019,6 +2183,7 @@ sealed class MainForm : Form
     {
         var h = At(e.Location);
         if (folderMenu) { menuScroll = Math.Max(0, menuScroll - e.Delta / 2f); base.Invalidate(); return; }
+        if (screen == "library" && screenRect.Contains(e.Location)) { libTarget -= e.Delta * 1.2f; Dirty(L.Screen); return; }
         if (h?.Kind == Kind.Photo && !Cropping && (split ? halves.Count == 2 : imgRect.Width > 0))
         {
             // zoom where the mouse is (both halves together when BEFORE | AFTER)

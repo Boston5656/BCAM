@@ -133,6 +133,10 @@ sealed class LinkServer
     public event Action<string> Status;          // a short line for the bottom bar
     public event Action<string> Arrived;         // a new file is in the folder
     public string Phone = "";
+    public event Action Progress;                // counts below changed (the BACKUP page redraws)
+    public volatile bool Busy;
+    public int Total, Index, NewFiles; public long Bytes; public string Now = ""; public DateTime Started;
+    public double Speed => Busy && Bytes > 0 ? Bytes / 1048576.0 / Math.Max(1, (DateTime.Now - Started).TotalSeconds) : 0;
 
     public LinkServer(Store s) { store = s; }
 
@@ -172,12 +176,18 @@ sealed class LinkServer
                     case "hello":
                         Phone = m.RootElement.TryGetProperty("device", out var dv) ? dv.GetString() : "IPHONE";
                         Status?.Invoke("● LINK " + Phone.ToUpperInvariant());
+                        Busy = true; Total = 0; Index = 0; NewFiles = 0; Bytes = 0; Now = ""; Started = DateTime.Now; Progress?.Invoke();
                         Say(s, new { t = "ok", name = Environment.MachineName, dest = store.Root });
+                        break;
+                    case "plan":
+                        Total = m.RootElement.TryGetProperty("total", out var tt) ? tt.GetInt32() : 0; Progress?.Invoke();
                         break;
                     case "have":
                     {
                         var id = m.RootElement.GetProperty("id").GetString();
                         var name = m.RootElement.GetProperty("name").GetString();
+                        if (m.RootElement.TryGetProperty("n", out var nn)) Index = nn.GetInt32();
+                        Now = name; Progress?.Invoke();
                         var when = DateTimeOffset.FromUnixTimeMilliseconds((long)(m.RootElement.GetProperty("date").GetDouble() * 1000)).LocalDateTime;
                         if (store.Root.Length == 0 || store.Has(id)) { Say(s, new { t = "skip" }); break; }
                         Say(s, new { t = "send" });
@@ -191,7 +201,7 @@ sealed class LinkServer
                             File.Move(part, path);
                             File.SetCreationTime(path, when); File.SetLastWriteTime(path, when);
                             store.Remember(id, path);
-                            got += size; files++;
+                            got += size; files++; NewFiles = files; Bytes = got; Progress?.Invoke();
                             Status?.Invoke($"↓ BACKUP {files} • {got / 1048576} MB • {name}");
                             Arrived?.Invoke(path);
                         }
@@ -223,12 +233,14 @@ sealed class LinkServer
                         break;
                     }
                     case "end":
+                        Busy = false; Now = ""; if (Total > 0) Index = Total; Progress?.Invoke();
                         Status?.Invoke(files > 0 ? $"BACKUP DONE • {files} NEW" : "UP TO DATE");
                         return;
                 }
             }
         }
         catch (Exception e) { Status?.Invoke("LINK LOST • " + e.Message.ToUpperInvariant()); }
+        finally { if (Busy) { Busy = false; Progress?.Invoke(); } }
     }
 
     static JsonDocument ReadLine(Stream s)

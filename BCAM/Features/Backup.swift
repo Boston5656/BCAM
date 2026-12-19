@@ -185,7 +185,10 @@ final class BackupJob: ObservableObject {
                 let assets = Self.fetch(scope)
                 total = assets.count
                 line = "BACKUP → " + pcName
+                try await wire.say(["t": "plan", "total": total])        // the PC shows the progress too (older PCs ignore it)
+                var index = 0
                 for a in assets {
+                    index += 1
                     if stopAsked { break }
                     var sent = false
                     let list = Self.resources(a)
@@ -197,7 +200,7 @@ final class BackupJob: ObservableObject {
                         let name = [PHAssetResourceType.fullSizePhoto, .fullSizeVideo, .fullSizePairedVideo].contains(r.type) ? base + "_EDIT." + ext
                                  : (r.type == .pairedVideo ? base + "_LIVE." + ext : r.originalFilename)
                         current = name
-                        try await wire.say(["t": "have", "id": id, "name": name,
+                        try await wire.say(["t": "have", "id": id, "name": name, "n": index,
                                             "date": (a.creationDate ?? Date()).timeIntervalSince1970,
                                             "kind": a.mediaType == .video ? "video" : "photo"])
                         let answer = try await wire.hear()
