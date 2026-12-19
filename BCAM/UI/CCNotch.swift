@@ -14,7 +14,7 @@ struct CCNotch: View {
     // fractions along the long side: outer start, flat start, flat end, outer end; depth in points
     private var shape: (CGFloat, CGFloat, CGFloat, CGFloat, CGFloat) {
         // measured on iOS's own bar while a value slides (screenshots 19-12 15:39): sideways and upright
-        edge == .top ? (0.575, 0.616, 0.761, 0.804, 16.5) : (0.575, 0.621, 0.767, 0.806, 17.3)
+        edge == .top ? (0.5775, 0.6185, 0.761, 0.804, 16.5) : (0.575, 0.621, 0.767, 0.806, 17.3)
     }
     static let mid: CGFloat = 0.691
 

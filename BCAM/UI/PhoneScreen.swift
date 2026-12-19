@@ -73,7 +73,8 @@ struct PhoneScreen: View {
         let gap = H * 0.013
         let led = H * 0.042, info = H * 0.088, keys = H * 0.078, zoom = H * 0.068
         let top = H * 0.065, bottom = H * 0.035
-        let vf = H - top - bottom - led - info - keys - zoom - gap * 5
+        let vf = H - top - bottom - led - info - keys - zoom - gap * 5 - 5
+        let room = max(0, 30 - gap * 2)             // wider gap under the strip: iOS's label (1/200, SPEED) lands there
         let cc = max(0, 36 - pad)                    // room left for the side button's bar
         return ZStack(alignment: .topLeading) {
         VStack(spacing: gap) {
@@ -82,6 +83,7 @@ struct PhoneScreen: View {
                 .overlay { if cam.lensCaseOpen { LensCaseView(cam: cam) } }
                 .frame(width: w, alignment: .leading)
             BottomStrip(cam: cam).frame(width: w - cc, height: led).frame(width: w, alignment: .leading)
+            Color.clear.frame(height: room)
             PhoneInfo(cam: cam).frame(width: w - cc, height: info).frame(width: w, alignment: .leading)
             keyRow(width: w, height: keys)
             PhoneZoom(cam: cam).frame(width: w, height: zoom)
@@ -100,7 +102,7 @@ struct PhoneScreen: View {
         let rw = W * 0.326
         let vfW = W - leftPad - rw - gapH - W * 0.022
         let gap = ph * 0.028
-        let drop: CGFloat = 8                       // just clear of the side button's bay
+        let drop: CGFloat = 34                      // iOS's menu title (ISO, SPEED…) lands here, under the bay
         let cph = ph - drop
         let infoH = min(cph * 0.2, rw / 3.9), scrH = cph * 0.22, keysH = cph * 0.18, barH = cph * 0.11
         return HStack(alignment: .top, spacing: gapH) {
