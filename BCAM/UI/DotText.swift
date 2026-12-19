@@ -135,7 +135,10 @@ struct LEDBar: View {
         }
         let str = (short ? Self.fmtShort : Self.fmt).string(from: date)
         let tw = str.count * 6 - 1
-        let lo = d1 + 3, hi = lo + tw + 2, d2 = hi + 2
+        // histogram: a fixed share of the strip on the right; the clock sits centred in the space between
+        let hw = short ? max(8, min(cols - 2 - (d1 + tw + 8), 46)) : max(46, Int(Double(cols) * 0.27))
+        let h0 = cols - 2 - hw, d2 = h0 - 3
+        let lo = short ? d1 + 3 : max(d1 + 3, (d1 + 3 + d2 - 2 - tw) / 2), hi = lo + tw + 2
         let e = (date.timeIntervalSinceReferenceDate * 1000).truncatingRemainder(dividingBy: 5000)
         var show = true
         var cx = lo
@@ -149,8 +152,6 @@ struct LEDBar: View {
         if show { text(str, cx, Theme.lit, lo, hi) }
         for y in 2..<(rows - 2) { put(d2, y, sep) }
 
-        let hw = max(8, min(cols - 2 - (d2 + 3), 46))          // a short histogram at the far end, not the whole strip
-        let h0 = cols - 2 - hw
         let top = 2, bot = rows - 3, hh = bot - top + 1
         let hist = ease.step(LiveData.shared.hist)
         if hist.count > 1 {
