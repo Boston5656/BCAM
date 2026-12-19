@@ -37,7 +37,9 @@ sealed class MainForm : Form
     int sel = -1;
     float stripScroll, stripTarget, menuScroll;
     string screen = "edit";                                      // edit | library | backup
-    float libScroll, libTarget; int libSize = 1;
+    float libScroll, libTarget; int libSize = 1, libHover = -1;
+    readonly List<(RectangleF r, int i)> libCells = new();
+    int LibAt(Point p) { foreach (var (r, i) in libCells) if (r.Contains(p)) return i; return -1; }
     readonly List<string> recent = new();
     readonly Dictionary<string, Bitmap> thumbs = new();
     readonly Dictionary<string, Bitmap> cells = new();          // thumbs already cut to the cell, round corners
@@ -760,11 +762,13 @@ sealed class MainForm : Form
         g.SetClip(RectangleF.Inflate(area, S(4f), S(4f)), CombineMode.Intersect);
         hits.Add(new Hit { R = area, Key = "lib" });
         int first = Math.Max(0, (int)(libScroll / (ch + gap)) * cols), last = Math.Min(files.Count - 1, ((int)((libScroll + area.Height) / (ch + gap)) + 1) * cols + cols - 1);
+        libCells.Clear();
         using var rim = new SolidBrush(Rim); using var red = new SolidBrush(Red); using var led = new SolidBrush(Led); using var dark = new SolidBrush(Color.FromArgb(14, 14, 14));
         for (int i = first; i <= last; i++)
         {
             var cr = new RectangleF(area.X + (i % cols) * (cw + gap), MathF.Round(area.Y + (i / cols) * (ch + gap) - libScroll), cw, ch);
-            bool on = i == sel, over = cr.Contains(hover);
+            bool on = i == sel, over = i == libHover;
+            libCells.Add((RectangleF.Intersect(cr, area), i));
             using (var path = Round(RectangleF.Inflate(cr, on ? S(2.5f) : S(1f), on ? S(2.5f) : S(1f)), S(12f))) g.FillPath(on ? red : rim, path);
             var c = Cell(files[i], (int)cw, (int)ch);
             if (c != null) g.DrawImageUnscaled(c, (int)cr.X, (int)cr.Y);
@@ -2048,7 +2052,7 @@ sealed class MainForm : Form
         var old = hover; hover = e.Location;
         if (old.Y < TitleH || hover.Y < TitleH) Dirty(L.Title);
         if (Masking && Cur?.Type == 3) Dirty(L.Photo);
-        if (screen == "library") Dirty(L.Screen);
+        if (screen == "library") { int over = LibAt(e.Location); if (over != libHover) { libHover = over; Dirty(L.Screen); } }
         if (down == null) { var want = Masking && maskArm >= 0 && photoRect.Contains(e.Location) ? Cursors.Cross : Cursors.Default; if (Cursor != want) Cursor = want; }
         if (down == null || e.Button == MouseButtons.None) return;
         float dx = e.X - downAt.X, dy = e.Y - downAt.Y;

@@ -23,6 +23,12 @@ static class Thumbs
     static int running;
     static readonly int most = Math.Clamp(Environment.ProcessorCount - 1, 2, 6);
 
+    static Thumbs()
+    {
+        // we already decode a few photos side by side: don't let each one also take every core (that froze the window)
+        try { ImageMagick.ResourceLimits.Thread = (ulong)Math.Max(2, Environment.ProcessorCount / 2); } catch { }
+    }
+
     public static void Ask(string path, Action<Bitmap> done)
     {
         lock (gate)
