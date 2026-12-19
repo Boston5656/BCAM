@@ -141,7 +141,7 @@ final class LinkWire {
 
 @MainActor
 final class BackupJob: ObservableObject {
-    enum Scope: Hashable { case all, album(String), picked([String]) }
+    enum Scope: Hashable { case all, album(String), albums([String]), picked([String]) }
     @Published private(set) var running = false
     @Published private(set) var line = "READY"
     @Published private(set) var done = 0
@@ -201,12 +201,12 @@ final class BackupJob: ObservableObject {
                 pcName = (hi["name"] as? String ?? pc.name).uppercased()
                 dest = hi["dest"] as? String ?? ""
                 if dest.isEmpty { line = "PICK A FOLDER ON THE PC FIRST"; Sounds.shared.safe("no"); return }
-                let assets = Self.fetch(scope)
+                let assets = Self.fetch(scope)                   // (photo, the album folder it goes in on the PC)
                 total = assets.count
                 line = "BACKUP → " + pcName
                 try await wire.say(["t": "plan", "total": total])        // the PC shows the progress too (older PCs ignore it)
                 var index = 0
-                for a in assets {
+                for (a, folder) in assets {
                     index += 1
                     if stopAsked { break }
                     var sent = false
@@ -219,9 +219,11 @@ final class BackupJob: ObservableObject {
                         let name = [PHAssetResourceType.fullSizePhoto, .fullSizeVideo, .fullSizePairedVideo].contains(r.type) ? base + "_EDIT." + ext
                                  : (r.type == .pairedVideo ? base + "_LIVE." + ext : r.originalFilename)
                         current = name
-                        try await wire.say(["t": "have", "id": id, "name": name, "n": index,
-                                            "date": (a.creationDate ?? Date()).timeIntervalSince1970,
-                                            "kind": a.mediaType == .video ? "video" : "photo"])
+                        var ask: [String: Any] = ["t": "have", "id": id, "name": name, "n": index,
+                                                  "date": (a.creationDate ?? Date()).timeIntervalSince1970,
+                                                  "kind": a.mediaType == .video ? "video" : "photo"]
+                        if let folder { ask["album"] = folder }
+                        try await wire.say(ask)
                         let answer = try await wire.hear()
                         if (answer["t"] as? String) == "skip" { continue }
                         let shown = name
@@ -319,21 +321,23 @@ final class BackupJob: ObservableObject {
         return id.flatMap { PHAssetCollection.fetchAssetCollections(withLocalIdentifiers: [$0], options: nil).firstObject }
     }
 
-    private static func fetch(_ s: Scope) -> [PHAsset] {
+    /// What to send, oldest first, and the album folder each goes in on the PC (nil: the year/month folders).
+    private static func fetch(_ s: Scope) -> [(PHAsset, String?)] {
         let o = PHFetchOptions()
         o.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: true)]
-        let r: PHFetchResult<PHAsset>
-        switch s {
-        case .all: r = PHAsset.fetchAssets(with: o)
-        case .album(let id):
-            guard let c = PHAssetCollection.fetchAssetCollections(withLocalIdentifiers: [id], options: nil).firstObject else { return [] }
-            r = PHAsset.fetchAssets(in: c, options: o)
-        case .picked(let ids):
-            r = PHAsset.fetchAssets(withLocalIdentifiers: ids, options: o)
+        var out: [(PHAsset, String?)] = []
+        func take(_ r: PHFetchResult<PHAsset>, _ folder: String?) { r.enumerateObjects { a, _, _ in out.append((a, folder)) } }
+        func albumIn(_ id: String) {
+            guard let c = PHAssetCollection.fetchAssetCollections(withLocalIdentifiers: [id], options: nil).firstObject else { return }
+            let title = c.assetCollectionSubtype == .smartAlbumFavorites ? "Favorites" : (c.localizedTitle ?? "Album")
+            take(PHAsset.fetchAssets(in: c, options: o), title)
         }
-        var out: [PHAsset] = []
-        out.reserveCapacity(r.count)
-        r.enumerateObjects { a, _, _ in out.append(a) }
+        switch s {
+        case .all: take(PHAsset.fetchAssets(with: o), nil)
+        case .album(let id): albumIn(id)
+        case .albums(let ids): ids.forEach(albumIn)
+        case .picked(let ids): take(PHAsset.fetchAssets(withLocalIdentifiers: ids, options: o), "OSMK BACKUP")
+        }
         return out
     }
 
@@ -374,6 +378,7 @@ struct BackupPage: View {
     @StateObject private var job = BackupJob()
     @State private var pc: LinkPC?
     @State private var scope: BackupJob.Scope = .all
+    @State private var chosen: [String] = []                 // albums ticked (in the order they were ticked); empty = whole library
     @State private var albums: [BackupJob.Album] = []
     @State private var sizes: [String: Int64] = [:]
     @State private var asking = false
@@ -404,16 +409,24 @@ struct BackupPage: View {
                             PageKey(text: "BY IP") { asking = true }
                             if let p = pc, !finder.found.contains(p) { Text(p.name).font(Theme.dot(12)).foregroundStyle(Theme.lit) }
                         }
-                        head("2  WHAT")
+                        HStack(spacing: 10) {
+                            head("2  WHAT")
+                            Spacer()
+                            PageKey(text: "SELECT ALL", on: !chosen.isEmpty && chosen.count == albums.count - 1) {
+                                chosen = albums.filter { !$0.id.isEmpty }.map(\.id); scope = .albums(chosen)
+                            }
+                            PageKey(text: "CLEAR") { chosen = []; scope = .all }
+                        }
                         LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: land ? 5 : 3), alignment: .leading, spacing: 16) {
                             ForEach(albums) { a in
-                                let s: BackupJob.Scope = a.id.isEmpty ? .all : .album(a.id)
-                                albumCard(a, on: scope == s) { scope = s }
+                                albumCard(a, on: a.id.isEmpty ? chosen.isEmpty : chosen.contains(a.id), mark: chosen.firstIndex(of: a.id).map { $0 + 1 }) {
+                                    if a.id.isEmpty { chosen = [] }
+                                    else if let i = chosen.firstIndex(of: a.id) { chosen.remove(at: i) } else { chosen.append(a.id) }
+                                    scope = chosen.isEmpty ? .all : .albums(chosen)
+                                }
                             }
                         }
-                        if let a = albums.first(where: { ($0.id.isEmpty ? BackupJob.Scope.all : .album($0.id)) == scope }) {
-                            note("\(a.name) • \(a.count) ITEMS • " + (sizes[a.id].map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) } ?? "COUNTING SIZE…") + " (BEFORE SKIPPING WHAT THE PC ALREADY HAS). PHOTOS ONLY IN ICLOUD ARE DOWNLOADED TO THE PHONE FIRST, THEN SENT.")
-                        }
+                        note(summary())
                         head("3  GO")
                         if job.running || job.line != "READY" {
                             VStack(alignment: .leading, spacing: 4) {
@@ -443,8 +456,9 @@ struct BackupPage: View {
         .ignoresSafeArea()
         .onAppear {
             finder.start(); albums = BackupJob.albums()
-            let ids = albums.map(\.id)
-            Task.detached(priority: .utility) {
+            // sizes: small albums first (they finish fast), the whole library last
+            let ids = albums.sorted { ($0.id.isEmpty ? Int.max : $0.count) < ($1.id.isEmpty ? Int.max : $1.count) }.map(\.id)
+            Task.detached(priority: .userInitiated) {
                 for id in ids {
                     let n = BackupJob.size(of: id)
                     await MainActor.run { sizes[id] = n }
@@ -466,8 +480,23 @@ struct BackupPage: View {
         } message: { Text("Shown at the bottom of Safelight for Windows") }
     }
 
+    /// What BACKUP will do, in one line.
+    private func summary() -> String {
+        func gb(_ n: Int64?) -> String { n.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) } ?? "COUNTING…" }
+        let tail = " • PHOTOS ONLY IN ICLOUD ARE DOWNLOADED FIRST • WHAT THE PC ALREADY HAS IS SKIPPED"
+        if chosen.isEmpty {
+            let a = albums.first
+            return "WHOLE LIBRARY • \(a?.count ?? 0) ITEMS • " + gb(sizes[""]) + " → PC FOLDERS BY YEAR/MONTH" + tail
+        }
+        let picked = albums.filter { chosen.contains($0.id) }
+        let items = picked.reduce(0) { $0 + $1.count }
+        let known = picked.allSatisfy { sizes[$0.id] != nil }
+        let bytes: Int64? = known ? picked.reduce(Int64(0)) { $0 + (sizes[$1.id] ?? 0) } : nil
+        return "\(picked.count) ALBUM" + (picked.count == 1 ? "" : "S") + " • \(items) ITEMS • " + gb(bytes) + " → PC FOLDER ALBUMS/<ALBUM NAME>" + tail
+    }
+
     /// One album as a card: cover, name, items • size, and a bar for its share of the whole library.
-    private func albumCard(_ a: BackupJob.Album, on: Bool, _ tap: @escaping () -> Void) -> some View {
+    private func albumCard(_ a: BackupJob.Album, on: Bool, mark: Int? = nil, _ tap: @escaping () -> Void) -> some View {
         let total = Double(max(1, sizes[""] ?? 1)), mine = sizes[a.id]
         let share = a.id.isEmpty ? 1 : min(1, Double(mine ?? 0) / total)
         return VStack(alignment: .leading, spacing: 5) {
@@ -475,6 +504,16 @@ struct BackupPage: View {
                 .overlay(AssetCover(asset: a.cover))
                 .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(on ? Theme.accent : Color(white: 0.18), lineWidth: on ? 2.5 : 1))
+                .overlay(alignment: .topTrailing) {
+                    if on {
+                        ZStack {
+                            Circle().fill(Theme.accent)
+                            if let mark { Text("\(mark)").font(.system(size: 11, weight: .bold, design: .monospaced)).foregroundStyle(.black) }
+                            else { Image(systemName: "checkmark").font(.system(size: 10, weight: .bold)).foregroundStyle(.black) }
+                        }
+                        .frame(width: 22, height: 22).padding(6)
+                    }
+                }
             Text(a.name).font(Theme.dot(11)).foregroundStyle(on ? Theme.lit : Color(white: 0.75)).lineLimit(1)
             Text("\(a.count) • " + (mine.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) } ?? "…"))
                 .font(.system(size: 10, design: .monospaced)).foregroundStyle(Color(white: 0.55)).lineLimit(1)

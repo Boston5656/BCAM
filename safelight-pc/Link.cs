@@ -23,7 +23,7 @@ sealed class Store
     public string Outbox => Path.Combine(Root, "OUTBOX");
     public string Edits => Path.Combine(Root, "EDITS");
     string IndexFile => Path.Combine(Root, ".osmk", "index.txt");
-    readonly HashSet<string> have = new();
+    readonly Dictionary<string, string> have = new();         // id → path (relative to ROOT)
     readonly object gate = new();
 
     public static Store Load()
@@ -49,16 +49,18 @@ sealed class Store
         {
             have.Clear();
             if (Root.Length == 0 || !File.Exists(IndexFile)) return;
-            foreach (var l in File.ReadLines(IndexFile)) { var t = l.IndexOf('\t'); if (t > 0) have.Add(l[..t]); }
+            foreach (var l in File.ReadLines(IndexFile)) { var t = l.IndexOf('\t'); if (t > 0) have[l[..t]] = l[(t + 1)..]; }
         }
     }
 
-    public bool Has(string id) { lock (gate) return have.Contains(id); }
+    public bool Has(string id) { lock (gate) return have.ContainsKey(id); }
+    public string PathOf(string id) { lock (gate) return have.TryGetValue(id, out var r) ? Path.Combine(Root, r) : null; }
 
     /// A free name in ROOT\yyyy\yyyy-MM for a new file.
-    public string PlaceFor(string name, DateTime when)
+    public string PlaceFor(string name, DateTime when, string album = null)
     {
-        var dir = Path.Combine(Root, when.ToString("yyyy"), when.ToString("yyyy-MM"));
+        var dir = string.IsNullOrWhiteSpace(album) ? Path.Combine(Root, when.ToString("yyyy"), when.ToString("yyyy-MM"))
+                                                   : Path.Combine(Root, "ALBUMS", Clean(album));
         Directory.CreateDirectory(dir);
         name = string.Concat(name.Select(c => Path.GetInvalidFileNameChars().Contains(c) ? '_' : c));
         var path = Path.Combine(dir, name);
@@ -66,11 +68,18 @@ sealed class Store
         return path;
     }
 
+    /// An album's name as a folder name (Thai and other letters kept).
+    public static string Clean(string s)
+    {
+        s = string.Concat(s.Trim().Select(c => Path.GetInvalidFileNameChars().Contains(c) ? '_' : c)).TrimEnd('.', ' ');
+        return s.Length == 0 ? "ALBUM" : s;
+    }
+
     public void Remember(string id, string path)
     {
         lock (gate)
         {
-            have.Add(id);
+            have[id] = Path.GetRelativePath(Root, path);
             Directory.CreateDirectory(Path.GetDirectoryName(IndexFile));
             File.AppendAllText(IndexFile, id + "\t" + Path.GetRelativePath(Root, path) + "\n");
         }
@@ -189,18 +198,34 @@ sealed class LinkServer
                         if (m.RootElement.TryGetProperty("n", out var nn)) Index = nn.GetInt32();
                         Now = name; Progress?.Invoke();
                         var when = DateTimeOffset.FromUnixTimeMilliseconds((long)(m.RootElement.GetProperty("date").GetDouble() * 1000)).LocalDateTime;
-                        if (store.Root.Length == 0 || store.Has(id)) { Say(s, new { t = "skip" }); break; }
+                        var album = m.RootElement.TryGetProperty("album", out var al) ? al.GetString() : null;
+                        if (store.Root.Length == 0) { Say(s, new { t = "skip" }); break; }
+                        if (!string.IsNullOrWhiteSpace(album))
+                        {
+                            // an album goes in its own folder (ROOT\ALBUMS\name); a photo the PC already has is copied there, not sent again
+                            var key = id + "@" + album;
+                            if (store.Has(key)) { Say(s, new { t = "skip" }); break; }
+                            var had = store.PathOf(id);
+                            if (had != null && File.Exists(had))
+                            {
+                                var dest = store.PlaceFor(name, when, album);
+                                try { File.Copy(had, dest); store.Remember(key, dest); Arrived?.Invoke(dest); } catch { }
+                                Say(s, new { t = "skip" }); break;
+                            }
+                        }
+                        else if (store.Has(id)) { Say(s, new { t = "skip" }); break; }
                         Say(s, new { t = "send" });
                         var d = ReadLine(s);
                         long size = d.RootElement.GetProperty("size").GetInt64();
                         if (size > 0)
                         {
-                            var path = store.PlaceFor(name, when);
+                            var path = store.PlaceFor(name, when, album);
                             var part = path + ".part";
                             using (var f = File.Create(part)) Copy(s, f, size);
                             File.Move(part, path);
                             File.SetCreationTime(path, when); File.SetLastWriteTime(path, when);
                             store.Remember(id, path);
+                            if (!string.IsNullOrWhiteSpace(album)) store.Remember(id + "@" + album, path);
                             got += size; files++; NewFiles = files; Bytes = got; Progress?.Invoke();
                             Status?.Invoke($"↓ BACKUP {files} • {got / 1048576} MB • {name}");
                             Arrived?.Invoke(path);
