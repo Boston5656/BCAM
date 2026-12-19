@@ -15,18 +15,21 @@ struct IslandBay: View {
 
     private var L: CGFloat { edge == .left ? size.height : size.width }
     // the island sits in the middle of its edge; the bay runs almost the whole edge
-    private let e0: CGFloat = 0.06, e1: CGFloat = 0.94,     // ends on the straight part of the edge, so the concave bend shows
-                 i0: CGFloat = 0.355, i1: CGFloat = 0.645
+    // the bay starts halfway round the screen's corner (corner ≈ 62 pt) and runs to the same point at the other end
+    private let cornerHalf: CGFloat = 31
+    private let i0: CGFloat = 0.355, i1: CGFloat = 0.645            // the island along its edge
 
     var body: some View {
-        let s = depth * 1.2
-        let b = bay(L * e0, L * e1, s)
+        let s = depth * 0.9                                   // short slope: the flat floor runs as long as it can
+        let a0 = cornerHalf, a1 = L - cornerHalf
+        let b = bay(a0, a1, s)
         ZStack(alignment: .topLeading) {
             b.stroke(Color.white.opacity(0.55), style: StrokeStyle(lineWidth: 3, lineJoin: .round))
             b.fill(Color(white: 0.012))
             b.stroke(Color.black.opacity(0.8), style: StrokeStyle(lineWidth: 1, lineJoin: .round))
-            slot(first, from: L * e0 + s * 0.5, to: L * i0 - 6)
-            slot(second, from: L * i1 + 6, to: L * e1 - s * 0.5)
+            // the touch screens stay on the flat floor, so their dots never cross the bay's edge
+            slot(first, from: a0 + s + 4, to: L * i0 - 6)
+            slot(second, from: L * i1 + 6, to: a1 - s - 4)
         }
         .frame(width: size.width, height: size.height, alignment: .topLeading)
         .onChange(of: size, initial: true) { _, s in RestArt.prepare(s) }        // the rest screen's case is drawn before it is needed
@@ -49,7 +52,7 @@ struct IslandBay: View {
 
     /// One touch screen inside the bay, between `from` and `to` along the edge.
     @ViewBuilder private func slot(_ k: Slot, from a: CGFloat, to b: CGFloat) -> some View {
-        let len = max(10, b - a), th = depth * 0.62
+        let len = max(10, b - a), th = depth * (k == .hist ? 0.6 : 0.4)        // text smaller than the histogram
         let centre = P((a + b) / 2, depth * 0.5)
         Group {
             switch k {
@@ -69,10 +72,9 @@ struct IslandBay: View {
             Canvas { ctx, sz in
                 let name = DotPix.plainOK(cam.label("LOOK"))
                 let txt = Glitch.shared.render("bay.look", name, tl.date)
-                let cols = max(DotPix.w7(txt) + 4, Int(sz.width / (sz.height / 14)))
-                var px = DotPix(cols, 14)
-                px.text3b("COLOR", (cols - Font3.w("COLOR")) / 2, 0, Theme.accent)
-                px.text7(txt, (cols - DotPix.w7(txt)) / 2, 7, Theme.lit)
+                let cols = max(DotPix.w7(txt) + 4, Int(sz.width / (sz.height / 9)))
+                var px = DotPix(cols, 9)
+                px.text7(txt, (cols - DotPix.w7(txt)) / 2, 1, Theme.lit)
                 px.draw(ctx, sz, shape: .rect, pad: 0)
             }
         }
