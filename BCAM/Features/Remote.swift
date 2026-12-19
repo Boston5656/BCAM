@@ -22,6 +22,7 @@ final class LinkSession: ObservableObject {
     @Published private(set) var dest = ""
     @Published private(set) var free: Int64 = 0
     @Published private(set) var code = ""
+    @Published private(set) var via = ""
 
     // what the PC shows right now
     @Published var values: [String: Int] = [:]
@@ -37,6 +38,9 @@ final class LinkSession: ObservableObject {
     @Published private(set) var ratio = 0
     @Published private(set) var freeCrop = false
     @Published private(set) var hist: [Double] = []
+    @Published private(set) var catalog: [ToolDef] = []  // every tool and slider of Safelight
+    @Published private(set) var choices: [String: [String]] = [:]
+    @Published private(set) var picked: [String: Int] = [:]   // LUT / FILTER / FX / WATERMARK / PRESETS: which one is on
     @Published private(set) var photo: UIImage?          // edited, cropped (MASK)
     @Published private(set) var photoWhole: UIImage?     // edited, not cropped (CROP)
 
@@ -93,7 +97,7 @@ final class LinkSession: ObservableObject {
             pcName = ((first["name"] as? String) ?? p.name).uppercased()
             dest = first["dest"] as? String ?? ""
             free = (first["free"] as? NSNumber)?.int64Value ?? 0
-            phase = .linked
+            phase = .linked; via = w.via
             Sounds.shared.safe("save"); Haptics.tap()
             let pinger = Task { [weak self] in
                 while !Task.isCancelled {
@@ -114,11 +118,29 @@ final class LinkSession: ObservableObject {
                         if (m["whole"] as? Bool) == true { photoWhole = img } else { photo = img }
                     }
                 case "state": apply(m)
+                case "catalog": readCatalog(m)
                 case "cmd": onCommand?(m["do"] as? String ?? "")
                 default: break
                 }
             }
         } catch {}
+    }
+
+    private func readCatalog(_ m: [String: Any]) {
+        var out: [ToolDef] = []
+        for g in m["groups"] as? [[String: Any]] ?? [] {
+            let name = g["g"] as? String ?? ""
+            let modes = g["modes"] as? [String] ?? []
+            let ps: [[ParamDef]] = (g["p"] as? [[[String: Any]]] ?? []).map { list in
+                list.map { q in
+                    ParamDef(name: q["name"] as? String ?? "", key: q["key"] as? String ?? "",
+                             lo: (q["lo"] as? NSNumber)?.intValue ?? -100, hi: (q["hi"] as? NSNumber)?.intValue ?? 100, div: (q["div"] as? NSNumber)?.intValue ?? 1)
+                }
+            }
+            out.append(ToolDef(id: name, modes: modes, params: ps))
+        }
+        catalog = out
+        choices = m["choices"] as? [String: [String]] ?? [:]
     }
 
     private func apply(_ m: [String: Any]) {
@@ -146,6 +168,9 @@ final class LinkSession: ObservableObject {
         ratio = (m["ratio"] as? NSNumber)?.intValue ?? 0
         freeCrop = (m["free"] as? Bool) ?? false
         hist = (m["hist"] as? [NSNumber] ?? []).map(\.doubleValue)
+        var pk: [String: Int] = [:]
+        for (g, k) in [("LUT", "look"), ("FILTER", "mist"), ("FX", "fx"), ("WATERMARK", "mark"), ("PRESETS", "preset")] { pk[g] = (m[k] as? NSNumber)?.intValue ?? 0 }
+        picked = pk
         if newFile { photo = nil; photoWhole = nil; if remoteOpen { askPhotos() } }
     }
 
@@ -182,6 +207,9 @@ final class LinkSession: ObservableObject {
     func askPhotos() { send(["t": "photo", "whole": 0]); send(["t": "photo", "whole": 1]) }
     func askPhoto(whole: Bool) { send(["t": "photo", "whole": whole ? 1 : 0]) }
 }
+
+struct ParamDef: Hashable { let name: String; let key: String; let lo: Int; let hi: Int; let div: Int }
+struct ToolDef: Identifiable { let id: String; let modes: [String]; let params: [[ParamDef]] }
 
 // MARK: - QR: scan the code on the PC's BACKUP page ("osmk:IP:PORT:NAME")
 
@@ -259,21 +287,22 @@ struct DotSlider: View {
     let name: String
     let value: Int
     var lo = -100, hi = 100
+    var div = 1
     let change: (Int) -> Void
     var end: () -> Void = {}
     @State private var start: Int?
     var body: some View {
         HStack(spacing: 10) {
-            Text(name).font(Theme.dot(10)).foregroundStyle(value != 0 ? Theme.lit : Color(white: 0.6)).frame(width: 92, alignment: .leading).lineLimit(1)
+            Text(name).font(Theme.dot(11)).foregroundStyle(value != 0 ? Theme.lit : Color(white: 0.6)).frame(width: 108, alignment: .leading).lineLimit(1).minimumScaleFactor(0.7)
             GeometryReader { g in
                 Canvas { ctx, size in
                     let n = max(10, Int(size.width / 5)); let pitch = size.width / CGFloat(n)
-                    var f = DotField(pitch: pitch, origin: CGPoint(x: 0, y: (size.height - pitch * 3) / 2))
+                    var f = DotField(pitch: pitch, origin: CGPoint(x: 0, y: (size.height - pitch * 4) / 2))
                     let pos = Int(Double(value - lo) / Double(hi - lo) * Double(n - 1))
                     let zero = lo < 0 ? Int(Double(-lo) / Double(hi - lo) * Double(n - 1)) : 0
                     for i in 0..<n {
                         let on = (i >= min(pos, zero) && i <= max(pos, zero))
-                        for j in 0..<3 { f.dot(i, j, i == pos ? .white : (on ? Theme.lit.opacity(0.85) : Color(white: 0.16))) }
+                        for j in 0..<4 { f.dot(i, j, i == pos ? .white : (on ? Theme.lit.opacity(0.85) : Color(white: 0.16))) }
                     }
                     f.draw(ctx)
                 }
@@ -286,8 +315,9 @@ struct DotSlider: View {
                     if c != value { if c == 0 || c == lo || c == hi { Haptics.tick() }; change(c) }
                 }.onEnded { _ in start = nil; end() })
             }
-            .frame(height: 22)
-            Text("\(value)").font(Theme.dot(10)).foregroundStyle(Theme.lit).frame(width: 38, alignment: .trailing)
+            .frame(height: 30)
+            Text(div > 1 ? String(format: div >= 20 ? "%.2f" : "%.1f", Double(value) / Double(div)) : "\(value)")
+                .font(Theme.dot(11)).foregroundStyle(Theme.lit).frame(width: 46, alignment: .trailing)
         }
     }
 }
@@ -322,18 +352,22 @@ struct RemotePage: View {
                     BackWord(text: "DONE") { close() }
                 }
                 .frame(height: 36)
-                HStack(spacing: 8) {
-                    ForEach(["CURVE", "GRADING", "MASK", "CROP"], id: \.self) { n in
-                        PageKey(text: n, on: tab == n) { tab = n }
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(link.catalog.isEmpty ? ["CURVE", "GRADING", "MASK", "CROP"] : link.catalog.map(\.id), id: \.self) { n in
+                            PageKey(text: n, on: tab == n) { tab = n }
+                        }
                     }
-                    Spacer()
                 }
+                .frame(height: 36)
                 Group {
                     switch tab {
                     case "GRADING": GradePad(link: link)
                     case "MASK": MaskPad(link: link)
                     case "CROP": CropPad(link: link)
-                    default: CurvePad(link: link)
+                    case "CURVE": CurvePad(link: link)
+                    case "LUT", "FILTER", "FX", "WATERMARK", "PRESETS": ChoicePad(link: link, group: tab, wide: land)
+                    default: BarsPad(link: link, group: tab, wide: land)
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -349,8 +383,72 @@ struct RemotePage: View {
         .onDisappear { link.remoteOpen = false; if before { link.send(["t": "before", "on": 0]) } }
         .onChange(of: tab) { _, t in
             link.tool(t)
+            Haptics.tick(); Sounds.shared.safe("tap")
             if t == "MASK" { link.askPhoto(whole: false) }
             if t == "CROP" { link.askPhoto(whole: true) }
+        }
+    }
+}
+
+// MARK: the other tools: every slider as a big dot bar
+
+struct BarsPad: View {
+    @ObservedObject var link: LinkSession
+    let group: String
+    let wide: Bool
+    @State private var mode = 0
+
+    var body: some View {
+        let def = link.catalog.first { $0.id == group }
+        let list = def.map { $0.params[safe: min(mode, $0.params.count - 1)] ?? [] } ?? []
+        VStack(alignment: .leading, spacing: 12) {
+            if let def, !def.modes.isEmpty {
+                HStack(spacing: 8) {
+                    ForEach(0..<def.modes.count, id: \.self) { m in
+                        PageKey(text: def.modes[m], on: mode == m) { mode = m; link.send(["t": "mode", "g": group, "i": m]) }
+                    }
+                }
+            }
+            if list.isEmpty { Text("WAITING FOR THE PC…").font(Theme.dot(11)).foregroundStyle(Color(white: 0.5)) }
+            ScrollView(.vertical, showsIndicators: false) {
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 28), count: wide && list.count > 4 ? 2 : 1), alignment: .leading, spacing: 14) {
+                    ForEach(list, id: \.self) { p in
+                        DotSlider(name: p.name, value: link.values[p.key] ?? 0, lo: p.lo, hi: p.hi, div: p.div) { v in
+                            link.holding = p.key; link.set(p.key, v)
+                        } end: { link.holding = nil }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// LUT, FILTER, FX, WATERMARK, PRESETS: pick one (keys), and its AMOUNT as a bar.
+struct ChoicePad: View {
+    @ObservedObject var link: LinkSession
+    let group: String
+    let wide: Bool
+
+    var body: some View {
+        let names = link.choices[group] ?? []
+        let on = link.picked[group] ?? 0
+        let first = group == "LUT" ? -1 : 0                     // LUT: -1 = none
+        let bars = link.catalog.first { $0.id == group }?.params.first ?? []
+        VStack(alignment: .leading, spacing: 14) {
+            ForEach(bars, id: \.self) { p in
+                DotSlider(name: p.name, value: link.values[p.key] ?? 0, lo: p.lo, hi: p.hi, div: p.div) { v in
+                    link.holding = p.key; link.set(p.key, v)
+                } end: { link.holding = nil }
+            }
+            ScrollView(.vertical, showsIndicators: false) {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: wide ? 150 : 120), spacing: 8)], alignment: .leading, spacing: 8) {
+                    if group == "LUT" { PageKey(text: "NONE", on: on == -1) { link.send(["t": "choose", "g": group, "i": -1]) } }
+                    ForEach(0..<names.count, id: \.self) { i in
+                        PageKey(text: names[i], on: on == i) { link.send(["t": "choose", "g": group, "i": i]) }
+                    }
+                }
+            }
+            if names.isEmpty && first == 0 { Text(group == "PRESETS" ? "NO PRESETS SAVED ON THE PC YET" : "WAITING FOR THE PC…").font(Theme.dot(11)).foregroundStyle(Color(white: 0.5)) }
         }
     }
 }

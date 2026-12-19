@@ -772,6 +772,29 @@ sealed class MainForm : Form
         Key("NO", r.X + cw / 2 + S(10f), false);
     }
 
+    /// Every tool and slider, so the phone can show the whole panel as bars (sent once when it links).
+    void SendCatalog()
+    {
+        var ses = link.Link; if (ses == null) return;
+        var groups = Engine.Groups.Select(g =>
+        {
+            var modes = Engine.Modes(g);
+            int n = Math.Max(1, modes.Length);
+            return new
+            {
+                g, modes,
+                p = Enumerable.Range(0, n).Select(m => Engine.Params(g, m).Select(q => new { name = q.Name, key = q.Key, lo = q.Lo, hi = q.Hi, div = q.Div }).ToArray()).ToArray(),
+            };
+        }).ToArray();
+        var choices = new Dictionary<string, string[]>
+        {
+            ["LUT"] = looks.Select(l => l.Name.ToUpperInvariant()).ToArray(),
+            ["FILTER"] = Engine.MistNames, ["FX"] = Engine.FxNames, ["WATERMARK"] = Engine.MarkNames,
+            ["PRESETS"] = presets.Select((_, i) => $"MY {i + 1}").ToArray(),
+        };
+        ses.Send(new { t = "catalog", groups, choices });
+    }
+
     /// What the phone needs to draw its remote: the photo's place in the list, the tool, every value, masks and the crop frame.
     void SendState()
     {
@@ -785,6 +808,7 @@ sealed class MainForm : Form
             v = recipe.V, masks, sel = maskPick ? -1 : maskSel, frame, ratio = recipe.Ratio, free = recipe.Fw >= 0,
             curve = mode.TryGetValue("CURVE", out var cm) ? cm : 0, zone = mode.TryGetValue("GRADING", out var gz) ? gz : 0,
             aspect = cropH > 0 ? cropW / (double)cropH : 0, hist,
+            look = recipe.Look, mist = recipe.Mist, fx = recipe.Fx, mark = recipe.Mark, preset = presetSel,
         });
     }
 
@@ -817,7 +841,21 @@ sealed class MainForm : Form
         remoteAt = DateTime.Now; Dirty(L.Title);
         switch (t)
         {
-            case "hi": stateDirty = true; break;
+            case "hi": stateDirty = true; SendCatalog(); break;
+            case "choose":
+            {
+                var g = Str("g"); int i = (int)D("i");
+                switch (g)
+                {
+                    case "LUT": Tool(g); Step("film" + ((i + 4) % 4), () => recipe.Look = Math.Clamp(i, -1, looks.Count - 1)); break;
+                    case "FILTER": Tool(g); Step("glass" + (Math.Max(0, i) % 4), () => recipe.Mist = Math.Clamp(i, 0, Engine.MistNames.Length - 1)); break;
+                    case "FX": Tool(g); Step("bit" + (Math.Max(0, i) % 5), () => recipe.Fx = Math.Clamp(i, 0, Engine.FxNames.Length - 1)); break;
+                    case "WATERMARK": Tool(g); Step("stamp" + (Math.Max(0, i) % 5), () => recipe.Mark = Math.Clamp(i, 0, Engine.MarkNames.Length - 1)); break;
+                    case "PRESETS": if (i >= 0 && i < presets.Count) { Tool(g); presetSel = i; Step("mine" + (i % 4), () => recipe = recipe.Wear(presets[i])); } break;
+                }
+                stateDirty = true;
+                break;
+            }
             case "pick": phonePick = Str("text"); Dirty(L.Screen); break;
             case "group": { var g = Str("g"); if (Array.IndexOf(Engine.Groups, g) >= 0) Tool(g); stateDirty = true; break; }
             case "mode": { var g = Str("g"); if (g.Length > 0) { mode[g] = (int)D("i"); Dirty(L.Panel); } break; }
@@ -1466,10 +1504,12 @@ sealed class MainForm : Form
         b.Y = 4;
         Sect("LINK");
         Row("PC", Environment.MachineName);
-        Row("IP", showIP ? LinkServer.Address() : "• • • •");
+        var ips = LinkServer.Addresses();
+        if (ips.Count == 0) Row("IP", "NO NETWORK");
+        foreach (var (ip, kind) in ips) Row(kind, showIP ? ip : "• • • •");
         Row("PORT", LinkServer.Port.ToString());
         Row("PHONE", link.Link != null ? link.Link.Device : "NOT LINKED");
-        Row("NETWORK", LinkServer.OnHotspot ? "IPHONE HOTSPOT" : "WI-FI / LAN");
+        Row("NETWORK", ips.Any(a => a.kind == "IPHONE CABLE") ? "IPHONE CABLE" : LinkServer.OnHotspot ? "IPHONE HOTSPOT" : "WI-FI / LAN");
         b.Y += 3;
         Flow(b, new (string, bool, Action)[] { (showIP ? "HIDE IP" : "SHOW IP", showIP, ToggleIP) });
         Sect("IPHONES ALLOWED");

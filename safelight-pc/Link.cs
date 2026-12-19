@@ -374,6 +374,21 @@ sealed class LinkServer
     }
 
     /// The address to type on the phone when Bonjour is blocked (guest Wi-Fi, some routers).
+    /// Every address this PC has right now, with what it is (Wi-Fi, a cable to the iPhone, LAN).
+    public static List<(string ip, string kind)> Addresses()
+    {
+        var o = new List<(string, string)>();
+        foreach (var ni in NetworkInterface.GetAllNetworkInterfaces())
+        {
+            if (ni.OperationalStatus != OperationalStatus.Up || ni.NetworkInterfaceType == NetworkInterfaceType.Loopback) continue;
+            var kind = ni.Description.Contains("Apple", StringComparison.OrdinalIgnoreCase) ? "IPHONE CABLE"
+                     : ni.NetworkInterfaceType == NetworkInterfaceType.Wireless80211 ? "WI-FI" : "LAN";
+            foreach (var a in ni.GetIPProperties().UnicastAddresses)
+                if (a.Address.AddressFamily == AddressFamily.InterNetwork && !a.Address.ToString().StartsWith("169.254.")) o.Add((a.Address.ToString(), kind));
+        }
+        return o;
+    }
+
     public static string Address()
     {
         foreach (var ni in NetworkInterface.GetAllNetworkInterfaces())

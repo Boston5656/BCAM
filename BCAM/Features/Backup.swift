@@ -68,6 +68,14 @@ final class LinkWire {
     private var buffer = Data()
     private let q = DispatchQueue(label: "osmk.link")
 
+    /// How this line reaches the PC: Wi-Fi, or the iPhone's own hotspot (by Wi-Fi or by the USB cable).
+    var via: String {
+        guard let p = c.currentPath else { return "" }
+        if p.usesInterfaceType(.wifi) { return "WI-FI" }
+        if p.usesInterfaceType(.wiredEthernet) { return "CABLE" }
+        return "HOTSPOT / CABLE"
+    }
+
     init(_ e: NWEndpoint) {
         let tcp = NWProtocolTCP.Options()
         tcp.enableKeepalive = true
@@ -530,7 +538,7 @@ struct BackupPage: View {
         switch ph {
         case .connecting: return "LINKING…"
         case .pairing: return "CHECK THIS CODE ON THE PC, THEN PRESS ALLOW THERE"
-        case .linked: return "LINKED • " + (link.dest.isEmpty ? "PICK A FOLDER ON THE PC" : link.dest) + (link.free > 0 ? " • " + ByteCountFormatter.string(fromByteCount: link.free, countStyle: .file) + " FREE" : "")
+        case .linked: return "LINKED" + (link.via.isEmpty ? "" : " VIA " + link.via) + " • " + (link.dest.isEmpty ? "PICK A FOLDER ON THE PC" : link.dest) + (link.free > 0 ? " • " + ByteCountFormatter.string(fromByteCount: link.free, countStyle: .file) + " FREE" : "")
         case .lost: return "LINK LOST • LOOKING AGAIN…"
         case .denied: return "THE PC SAID NO"
         case .idle: return ""

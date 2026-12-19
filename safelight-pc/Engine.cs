@@ -313,7 +313,7 @@ static class Engine
         "COLOR MIX" => Hues.Select((h, i) => new Param(h, mode + "X" + h, hue: i)).ToArray(),
         "GRADING" => new[] { new Param("HUE", mode + "GH", 0, 360), new Param("AMOUNT", mode + "GS", 0, 100), new Param("LUM", mode + "GL"), new Param("BLEND", "BLEND", 0, 100), new Param("BALANCE") },
         "DETAIL" => new[] { new Param("SHARPEN", lo: 0), new Param("RADIUS", lo: 0), new Param("MASKING", lo: 0), new Param("NOISE", lo: 0), new Param("COLOR NR", lo: 0) },
-        "EFFECTS" => new[] { new Param("TEXTURE"), new Param("CLARITY"), new Param("DEHAZE"), new Param("VIGNETTE"), new Param("GRAIN", lo: 0), new Param("GRAIN SIZE", lo: 0) },
+        "EFFECTS" => new[] { new Param("TEXTURE"), new Param("CLARITY"), new Param("DEHAZE"), new Param("VIGNETTE"), new Param("VIG SIZE", "VIGS"), new Param("VIG FEATHER", "VIGF"), new Param("VIG SHAPE", "VIGR"), new Param("GRAIN", lo: 0), new Param("GRAIN SIZE", lo: 0) },
         "LUT" => new[] { new Param("AMOUNT", "LOOKA", 0, 100) },
         "FILTER" => new[] { new Param("AMOUNT", "FILA", 0, 100) },
         "FX" => new[] { new Param("AMOUNT", "FXA", 0, 100) },
@@ -521,7 +521,7 @@ static class Engine
         if (r.Fx > 0) { var q = p.Clone(); if (r.Fx <= 2) Pixel(q, r.Fx); else Tape.Run(q, r.Fx == 3); Mix(p, q, r["FXA"] / 100f); }
 
         float vig = r["VIGNETTE"] / 100f;
-        if (vig != 0) Vignette(p, vig);
+        if (vig != 0) Vignette(p, vig, r["VIGS"] / 100f, r["VIGF"] / 100f, r["VIGR"] / 100f);
         float gr = r["GRAIN"] / 100f;
         if (gr > 0) Grain(p, gr, r["GRAIN SIZE"] / 100f);
         if (crop && r.Circle) Circle(p);
@@ -623,16 +623,32 @@ static class Engine
         });
     }
 
-    static void Vignette(Pix p, float v)
+    /// v: how deep (− dark, + light). size: − thicker band / + thinner (starts further out).
+    /// feather: − hard edge / + very soft. shape: − round circle, 0 = follows the photo, + towards a rounded rectangle.
+    static void Vignette(Pix p, float v, float size = 0, float feather = 0, float shape = 0)
     {
         float half = MathF.Sqrt(p.W * (float)p.W + p.H * (float)p.H) / 2, a = Math.Min(1, Math.Abs(v)) * (v < 0 ? 0.92f : 0.8f), target = v < 0 ? 0 : 255;
-        float k = MathF.Sqrt((float)p.W / p.H), sx = MathF.Sqrt(k), sy = 1 / MathF.Sqrt(k);
+        float k = MathF.Sqrt((float)p.W / p.H), round = Math.Clamp(-shape, 0, 1);
+        k = k + (1 - k) * round;                                     // − : the oval becomes a circle
+        float sx = MathF.Sqrt(k), sy = 1 / MathF.Sqrt(k);
+        float pw = 2 + Math.Max(0, shape) * 6;                       // + : towards a rounded rectangle
+        float start = half * Math.Clamp(0.38f + size * 0.3f, 0.02f, 0.9f);
+        float width = half * 0.68f * (feather >= 0 ? 1 + feather * 0.9f : 1 + feather * 0.88f);
+        width = Math.Max(half * 0.03f, width);
+        if (pw > 2.01f)
+        {
+            // a rectangle-ish shape measures the edge with its own aspect
+            sx = p.W / 2f; sy = p.H / 2f;
+            start = Math.Clamp(0.55f + size * 0.35f, 0.05f, 0.98f); width = Math.Max(0.02f, 0.5f * (feather >= 0 ? 1 + feather * 0.9f : 1 + feather * 0.88f));
+        }
         Parallel.For(0, p.H, y =>
         {
             for (int x = 0; x < p.W; x++)
             {
-                float dx = (x - p.W / 2f) / sx, dy = (y - p.H / 2f) / sy, d = MathF.Sqrt(dx * dx + dy * dy);
-                float t = Math.Clamp((d - half * 0.38f) / (half * 0.68f), 0, 1) * a;
+                float dx = (x - p.W / 2f) / sx, dy = (y - p.H / 2f) / sy, d;
+                if (pw > 2.01f) d = MathF.Pow(MathF.Pow(Math.Abs(dx), pw) + MathF.Pow(Math.Abs(dy), pw), 1 / pw);
+                else d = MathF.Sqrt(dx * dx + dy * dy);
+                float t = Math.Clamp((d - start) / width, 0, 1) * a;
                 int i = (y * p.W + x) * 4;
                 for (int c = 0; c < 3; c++) p.D[i + c] = (byte)(p.D[i + c] + (target - p.D[i + c]) * t + 0.5f);
             }
