@@ -74,6 +74,7 @@ sealed class MainForm : Form
     RectangleF screenRect, panelRect, photoRect, imgRect, barRect, stripRect;
     int imgW, imgH;                                              // size of the picture on screen (before scaling)
     PanelBuild pb;
+    readonly List<(RectangleF box, RectangleF img)> halves = new();
 
     // layers
     enum L { Title, Strip, Screen, Photo, Panel, Bar }
@@ -97,7 +98,7 @@ sealed class MainForm : Form
     public MainForm()
     {
         Text = "OSMK • SAFELIGHT";
-        FormBorderStyle = FormBorderStyle.None;
+        FormBorderStyle = FormBorderStyle.Sizable;
         try { Icon = new Icon(Path.Combine(AppContext.BaseDirectory, "osmk.ico")); } catch { }
         BackColor = BodyC;
         DoubleBuffered = true;
@@ -138,8 +139,9 @@ sealed class MainForm : Form
     string Current => sel >= 0 && sel < files.Count ? files[sel] : null;
     static string RecipeFile => Path.Combine(Store.ConfigDir, "recipes3.json");
     static string PresetFile => Path.Combine(Store.ConfigDir, "presets3.json");
-    float S(float x) => x * DeviceDpi / 96f;
-    int S(int x) => (int)(x * DeviceDpi / 96f);
+    float U = 1;                                                 // grows with big windows, so a big screen is not all empty
+    float S(float x) => x * DeviceDpi / 96f * U;
+    int S(int x) => (int)(x * DeviceDpi / 96f * U);
     float P(float logical) => MathF.Max(1, MathF.Round(S(logical)));
     float Q => MathF.Max(2, MathF.Round(S(1.75f)));
     void Ui(Action a) { if (IsHandleCreated) BeginInvoke(a); }
@@ -179,47 +181,72 @@ sealed class MainForm : Form
     // MARK: our own title bar (like LINE): still moves, snaps and resizes
 
     [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr h, int attr, ref int value, int size);
+    [DllImport("dwmapi.dll")] static extern int DwmExtendFrameIntoClientArea(IntPtr h, ref Margins m);
+    [DllImport("user32.dll")] static extern int GetSystemMetricsForDpi(int index, uint dpi);
+    [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int w, int hh, uint flags);
+    [StructLayout(LayoutKind.Sequential)] struct Margins { public int L, R, T, B; }
+    [StructLayout(LayoutKind.Sequential)] struct Rect { public int L, T, R, B; }
 
-    protected override CreateParams CreateParams
-    {
-        get
-        {
-            var cp = base.CreateParams;
-            cp.Style |= 0x00020000 | 0x00010000 | 0x00080000;
-            cp.ClassStyle |= 0x00020000;
-            return cp;
-        }
-    }
-
+    /// A normal Windows window (snaps, maximizes on any screen, Win+arrows, shadow) whose title bar and frame we draw ourselves:
+    /// WM_NCCALCSIZE gives the whole window to us; when maximized the frame Windows hangs off the screen is taken back.
     protected override void OnHandleCreated(EventArgs e)
     {
         base.OnHandleCreated(e);
         try { int round = 2; DwmSetWindowAttribute(Handle, 33, ref round, 4); } catch { }
+        try { var mg = new Margins { T = 1 }; DwmExtendFrameIntoClientArea(Handle, ref mg); } catch { }
+        SetWindowPos(Handle, IntPtr.Zero, 0, 0, 0, 0, 0x0027);
     }
 
     float TitleH => S(40f);
 
+    int Frame()
+    {
+        try { uint d = (uint)DeviceDpi; return GetSystemMetricsForDpi(32, d) + GetSystemMetricsForDpi(92, d); }
+        catch { return 8; }
+    }
+
     protected override void WndProc(ref Message m)
     {
-        if (m.Msg == 0x84)
+        switch (m.Msg)
         {
-            var p = PointToClient(new Point(unchecked((short)(long)m.LParam), unchecked((short)((long)m.LParam >> 16))));
-            if (WindowState != FormWindowState.Maximized)
+            case 0x83 when m.WParam != IntPtr.Zero:                       // WM_NCCALCSIZE
+                if (WindowState == FormWindowState.Maximized)
+                {
+                    var r = Marshal.PtrToStructure<Rect>(m.LParam);
+                    int f = Frame();
+                    r.L += f; r.T += f; r.R -= f; r.B -= f;
+                    Marshal.StructureToPtr(r, m.LParam, false);
+                }
+                m.Result = IntPtr.Zero;
+                return;
+            case 0x86:                                                   // WM_NCACTIVATE
+                m.Result = (IntPtr)1;
+                return;
+            case 0x84:                                                   // WM_NCHITTEST
             {
-                int b = S(6), W = ClientSize.Width, H = ClientSize.Height;
-                bool l = p.X < b, r = p.X >= W - b, t = p.Y < b, bo = p.Y >= H - b;
-                int hit = t && l ? 13 : t && r ? 14 : bo && l ? 16 : bo && r ? 17 : l ? 10 : r ? 11 : t ? 12 : bo ? 15 : 0;
-                if (hit != 0) { m.Result = (IntPtr)hit; return; }
+                var p = PointToClient(new Point(unchecked((short)(long)m.LParam), unchecked((short)((long)m.LParam >> 16))));
+                if (WindowState != FormWindowState.Maximized)
+                {
+                    int b = S(6), W = ClientSize.Width, H = ClientSize.Height;
+                    bool l = p.X < b, r = p.X >= W - b, t = p.Y < b, bo = p.Y >= H - b;
+                    int hit = t && l ? 13 : t && r ? 14 : bo && l ? 16 : bo && r ? 17 : l ? 10 : r ? 11 : t ? 12 : bo ? 15 : 0;
+                    if (hit != 0) { m.Result = (IntPtr)hit; return; }
+                }
+                if (p.Y >= 0 && p.Y < TitleH && !layers[L.Title].Hits.Any(h => h.R.Contains(p))) { m.Result = (IntPtr)2; return; }
+                m.Result = (IntPtr)1;
+                return;
             }
-            if (p.Y < TitleH && !layers[L.Title].Hits.Any(h => h.R.Contains(p))) { m.Result = (IntPtr)2; return; }
         }
         base.WndProc(ref m);
     }
 
-    void Maximize()
+    void Maximize() => WindowState = WindowState == FormWindowState.Maximized ? FormWindowState.Normal : FormWindowState.Maximized;
+
+    protected override void OnDpiChanged(DpiChangedEventArgs e)
     {
-        if (WindowState == FormWindowState.Maximized) WindowState = FormWindowState.Normal;
-        else { MaximizedBounds = Screen.FromHandle(Handle).WorkingArea; WindowState = FormWindowState.Maximized; }
+        base.OnDpiChanged(e);
+        cells.Clear(); barGrid?.Dispose(); barGrid = null;
+        Invalidate();
     }
 
     // MARK: photos
@@ -541,14 +568,16 @@ sealed class MainForm : Form
 
     void Arrange(float W, float H)
     {
+        float u = Math.Clamp(H * 96f / DeviceDpi / 860f, 1f, 1.6f);
+        if (Math.Abs(u - U) > 0.01f) { U = u; cells.Clear(); barGrid?.Dispose(); barGrid = null; foreach (var l in layers.Values) l.Dirty = true; }
         float m = S(14f), stripW = S(150f), barH = S(42f), top = TitleH + S(12f);
         stripRect = new RectangleF(m, top, stripW, H - top - m);
         float x0 = stripRect.Right + S(18f);
         barRect = new RectangleF(x0, H - m - barH, W - m - x0, barH);
         screenRect = new RectangleF(x0, top, W - m - x0, barRect.Y - S(12f) - top);
         var s = screenRect;
-        bool curve = group == "CURVE" && page == "tools";
-        float pw = curve ? Math.Min(S(470f), s.Width * 0.46f) : S(340f);
+        bool wide = group is "CURVE" or "GRADING" && page == "tools";
+        float pw = wide ? Math.Min(S(520f), s.Width * 0.46f) : S(340f);
         float slide = (1 - panelIn) * (pw + S(40f));
         panelRect = new RectangleF(s.Right - S(20f) - pw + slide, s.Y + S(14f), pw, s.Height - S(22f));
         float right = s.Right - S(12f) - (pw + S(32f)) * panelIn;
@@ -703,8 +732,10 @@ sealed class MainForm : Form
             if (split && original != null && !Cropping)
             {
                 float gap = S(6f), w = (r.Width - gap) / 2;
-                Fit(g, original, new RectangleF(r.X, r.Y, w, r.Height), 1, PointF.Empty, "BEFORE");
-                Fit(g, after, new RectangleF(r.X + w + gap, r.Y, w, r.Height), 1, PointF.Empty, "AFTER");
+                var lb = new RectangleF(r.X, r.Y, w, r.Height); var rb = new RectangleF(r.X + w + gap, r.Y, w, r.Height);
+                halves.Clear();
+                halves.Add((lb, Fit(g, original, lb, zoom, pan, "BEFORE")));
+                halves.Add((rb, Fit(g, after, rb, zoom, pan, "AFTER")));
             }
             else
             {
@@ -1241,7 +1272,7 @@ sealed class MainForm : Form
             var nm = Mask.Names[n];
             b.Body.Text(nm, x0 + (w - EPix.W(nm)) / 2, y0 + h + 3, armed ? EPix.On : EPix.Mid);
             int k = n;
-            b.Hits.Add(new Hit { R = new RectangleF(x0 * Q - S(2f), (y0 - 5) * Q, cw * Q, (h + 20) * Q), Click = () => { maskArm = k; Sound.Play("tab" + (k % 4)); Tell(k == 3 ? "PAINT ON THE PHOTO" : "CLICK ON THE PHOTO", null); Invalidate(); } });
+            b.Hits.Add(new Hit { R = new RectangleF(x0 * Q - S(2f), (y0 - 5) * Q, cw * Q, (h + 20) * Q), Key = "maskkind:" + k, Click = () => NewMask(k, null) });
         }
         b.Y = 5 + ((Mask.Names.Length + cols - 1) / cols) * (h + 20);
     }
@@ -1319,7 +1350,7 @@ sealed class MainForm : Form
 
     void Grade(PanelBuild b)
     {
-        int cur = Mode; float W = b.C * Q, d = MathF.Floor(Math.Min(S(104f), (W - S(16f)) / 3)), gap = (W - d * 3) / 2;
+        int cur = Mode; float W = b.C * Q, d = MathF.Floor(Math.Min(S(160f), (W - S(16f)) / 3)), gap = (W - d * 3) / 2;
         var names = new[] { "SHADOW", "MID", "HIGH" };
         for (int z = 0; z < 3; z++)
         {
@@ -1653,26 +1684,27 @@ sealed class MainForm : Form
         return new RectangleF(x, y, w, h);
     }
 
-    // masks: a knob, a new mask, or the brush
+    /// A new mask: in the middle of the photo (click), or where it was dropped (dragged onto the photo).
+    void NewMask(int kind, Point? at)
+    {
+        if (imgRect.Width <= 0) return;
+        var (u, v) = Into(at ?? new Point((int)(imgRect.X + imgRect.Width / 2), (int)(imgRect.Y + imgRect.Height / 2)));
+        Step("point2", () =>
+        {
+            var nm = new Mask { Type = kind, U = u, V = v };
+            nm.Set["EXP"] = 10;
+            if (kind == 0) { nm.A = 90; nm.Edge = 60; }
+            if (kind == 1) { double w = imgRect.Width / imgRect.Height; nm.Rx = Math.Min(w, 1) * 0.22; nm.Ry = 0.22; }
+            if (kind == 2) { nm.A = 90; nm.Reach = 0.5; }
+            recipe.Masks.Add(nm); maskSel = recipe.Masks.Count - 1; maskPick = false; maskTab = kind == 3 ? 0 : 1; maskShow = true;
+        });
+        Tell(kind == 3 ? "PAINT ON THE PHOTO" : "DRAG THE POINTS ON THE PHOTO", null);
+    }
+
+    // masks: a knob, or the brush
     void MaskGrab(Point p)
     {
         var m = Cur;
-        if (maskPick && maskArm >= 0)
-        {
-            var (u, v) = Into(p);
-            Keep();
-            var nm = new Mask { Type = maskArm, U = u, V = v };
-            nm.Set["EXP"] = 10;
-            if (maskArm == 0) { nm.A = 90; nm.Edge = 60; }
-            if (maskArm == 1) { nm.Rx = 0.18; nm.Ry = 0.18; }
-            if (maskArm == 2) { nm.A = 90; nm.Reach = 0.5; }
-            if (maskArm == 3) nm.Pts.Add(new List<double> { u, v });
-            recipe.Masks.Add(nm); maskSel = recipe.Masks.Count - 1; maskPick = false; maskTab = maskArm == 3 ? 0 : 1;
-            knob = maskArm == 3 ? "paint" : "move"; ku = 0; kv = 0; mask0 = nm.Copy();
-            maskArm = -1; maskHold = true;
-            Sound.Play("point2"); Changed(true);
-            return;
-        }
         if (m == null || maskPick) return;
         if (m.Type == 3)
         {
@@ -1724,6 +1756,11 @@ sealed class MainForm : Form
         if (down == null || e.Button == MouseButtons.None) return;
         float dx = e.X - downAt.X, dy = e.Y - downAt.Y;
         if (button == MouseButtons.Right) return;
+        if (down.Key != null && down.Key.StartsWith("maskkind:"))
+        {
+            if (axis == 0 && Math.Sqrt(dx * dx + dy * dy) >= 6) { axis = 3; Cursor = Cursors.Hand; }
+            return;
+        }
         if (axis == 0)
         {
             if (Math.Sqrt(dx * dx + dy * dy) < 4) return;
@@ -1796,6 +1833,12 @@ sealed class MainForm : Form
     protected override void OnMouseUp(MouseEventArgs e)
     {
         var h = down; down = null;
+        if (axis == 3 && h?.Key != null && h.Key.StartsWith("maskkind:"))
+        {
+            Cursor = Cursors.Default; axis = 0;
+            if (imgRect.Contains(e.Location)) NewMask(int.Parse(h.Key[9..]), e.Location);
+            return;
+        }
         if (maskHold) { maskHold = false; Dirty(L.Photo); }
         if (kept) { kept = false; knob = null; Changed(); return; }
         knob = null;
@@ -1831,7 +1874,7 @@ sealed class MainForm : Form
     protected override void OnMouseDoubleClick(MouseEventArgs e)
     {
         var h = At(e.Location);
-        if (h?.Kind == Kind.Photo && !split && !Masking)
+        if (h?.Kind == Kind.Photo && !Masking)
         {
             if (zoom != 1 || pan != PointF.Empty) { zoom = 1; pan = PointF.Empty; Sound.Play("zoom0"); Dirty(L.Photo); }        // back to the whole picture
             return;
@@ -1842,14 +1885,16 @@ sealed class MainForm : Form
     {
         var h = At(e.Location);
         if (folderMenu) { menuScroll = Math.Max(0, menuScroll - e.Delta / 2f); base.Invalidate(); return; }
-        if (h?.Kind == Kind.Photo && !split && imgRect.Width > 0)
+        if (h?.Kind == Kind.Photo && !Cropping && (split ? halves.Count == 2 : imgRect.Width > 0))
         {
-            // zoom where the mouse is
+            // zoom where the mouse is (both halves together when BEFORE | AFTER)
             float nz = Math.Clamp(zoom * (e.Delta > 0 ? 1.2f : 1 / 1.2f), 1, 8);
             if (nz < 1.03f) nz = 1;
             float k = nz / zoom;
-            float cx = imgRect.X + imgRect.Width / 2, cy = imgRect.Y + imgRect.Height / 2;
-            float bx = photoRect.X + photoRect.Width / 2, by = photoRect.Y + photoRect.Height / 2;
+            var box = photoRect; var pic = imgRect;
+            if (split) { var hv = halves.FirstOrDefault(x => x.box.Contains(e.Location)); if (hv.box.Width == 0) hv = halves[0]; box = hv.box; pic = hv.img; }
+            float cx = pic.X + pic.Width / 2, cy = pic.Y + pic.Height / 2;
+            float bx = box.X + box.Width / 2, by = box.Y + box.Height / 2;
             // the picture's centre moves away from the mouse by the same factor
             float ncx = e.X + (cx - e.X) * k, ncy = e.Y + (cy - e.Y) * k;
             zoom = nz;
