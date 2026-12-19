@@ -1,0 +1,425 @@
+import Foundation
+import Network
+import Photos
+import SwiftUI
+
+// MARK: - OSMK LINK: find Safelight for Windows on the same Wi-Fi and talk to it
+//
+// Wire (TCP, one JSON object per line, file bytes raw after a "data" line):
+//   phone → PC  {"t":"hello","device":"…"}                     PC → phone {"t":"ok","name":"…","dest":"…"}
+//   phone → PC  {"t":"have","id":"…","name":"…","date":…}      PC → phone {"t":"skip"} | {"t":"send"}
+//   phone → PC  {"t":"data","size":N}  + N bytes                PC → phone {"t":"done"}
+//   phone → PC  {"t":"end"}
+
+/// A Safelight for Windows that answered on the network.
+struct LinkPC: Identifiable, Hashable {
+    let id: String
+    let name: String
+    let endpoint: NWEndpoint
+}
+
+/// Looks for Safelight for Windows (Bonjour "_osmk._tcp") while the page is open.
+final class LinkFinder: ObservableObject {
+    @Published private(set) var found: [LinkPC] = []
+    @Published private(set) var state = "LOOKING"
+    private var browser: NWBrowser?
+
+    func start() {
+        guard browser == nil else { return }
+        let p = NWParameters()
+        p.includePeerToPeer = false
+        let b = NWBrowser(for: .bonjour(type: "_osmk._tcp", domain: nil), using: p)
+        b.stateUpdateHandler = { [weak self] s in
+            DispatchQueue.main.async {
+                switch s {
+                case .ready: self?.state = "LOOKING"
+                case .failed, .waiting: self?.state = "NO LOCAL NETWORK ACCESS"
+                default: break
+                }
+            }
+        }
+        b.browseResultsChangedHandler = { [weak self] results, _ in
+            let list = results.compactMap { r -> LinkPC? in
+                if case let .service(name, _, _, _) = r.endpoint { return LinkPC(id: name, name: name.uppercased(), endpoint: r.endpoint) }
+                return nil
+            }.sorted { $0.name < $1.name }
+            DispatchQueue.main.async { self?.found = list }
+        }
+        b.start(queue: .main)
+        browser = b
+    }
+
+    func stop() { browser?.cancel(); browser = nil }
+
+    /// Typed in by hand ("192.168.1.20" or "192.168.1.20:47820") when Bonjour is blocked on the network.
+    static func manual(_ text: String) -> LinkPC? {
+        let parts = text.trimmingCharacters(in: .whitespaces).split(separator: ":")
+        guard let host = parts.first, !host.isEmpty else { return nil }
+        let port = parts.count > 1 ? UInt16(parts[1]) ?? 47820 : 47820
+        guard let p = NWEndpoint.Port(rawValue: port) else { return nil }
+        return LinkPC(id: text, name: String(host), endpoint: .hostPort(host: NWEndpoint.Host(String(host)), port: p))
+    }
+}
+
+/// One TCP line-and-bytes conversation, written as async calls.
+final class LinkWire {
+    private let c: NWConnection
+    private var buffer = Data()
+    private let q = DispatchQueue(label: "osmk.link")
+
+    init(_ e: NWEndpoint) {
+        let tcp = NWProtocolTCP.Options()
+        tcp.enableKeepalive = true
+        c = NWConnection(to: e, using: NWParameters(tls: nil, tcp: tcp))
+    }
+
+    func open() async throws {
+        try await withCheckedThrowingContinuation { (k: CheckedContinuation<Void, Error>) in
+            var done = false
+            c.stateUpdateHandler = { s in
+                guard !done else { return }
+                switch s {
+                case .ready: done = true; k.resume()
+                case .failed(let e): done = true; k.resume(throwing: e)
+                case .waiting(let e): done = true; k.resume(throwing: e)
+                case .cancelled: done = true; k.resume(throwing: CancellationError())
+                default: break
+                }
+            }
+            c.start(queue: q)
+        }
+    }
+
+    func close() { c.cancel() }
+
+    func send(_ d: Data) async throws {
+        try await withCheckedThrowingContinuation { (k: CheckedContinuation<Void, Error>) in
+            c.send(content: d, completion: .contentProcessed { e in if let e { k.resume(throwing: e) } else { k.resume() } })
+        }
+    }
+
+    func say(_ o: [String: Any]) async throws {
+        var d = try JSONSerialization.data(withJSONObject: o)
+        d.append(0x0A)
+        try await send(d)
+    }
+
+    /// Exactly n raw bytes (after a line).
+    func take(_ n: Int, _ got: (Int) -> Void) async throws -> Data {
+        var out = Data(); out.reserveCapacity(n)
+        if !buffer.isEmpty { let k = min(n, buffer.count); out.append(buffer.prefix(k)); buffer.removeFirst(k); got(k) }
+        while out.count < n {
+            let more: Data = try await withCheckedThrowingContinuation { k in
+                c.receive(minimumIncompleteLength: 1, maximumLength: min(1 << 20, n - out.count)) { d, _, end, e in
+                    if let e { k.resume(throwing: e) } else if let d, !d.isEmpty { k.resume(returning: d) } else if end { k.resume(throwing: CancellationError()) } else { k.resume(returning: Data()) }
+                }
+            }
+            out.append(more); got(more.count)
+        }
+        return out
+    }
+
+    func hear() async throws -> [String: Any] {
+        while true {
+            if let i = buffer.firstIndex(of: 0x0A) {
+                let line = buffer[buffer.startIndex..<i]
+                buffer.removeSubrange(buffer.startIndex...i)
+                return (try? JSONSerialization.jsonObject(with: line) as? [String: Any]) ?? [:]
+            }
+            let more: Data = try await withCheckedThrowingContinuation { k in
+                c.receive(minimumIncompleteLength: 1, maximumLength: 64 * 1024) { d, _, end, e in
+                    if let e { k.resume(throwing: e) } else if let d, !d.isEmpty { k.resume(returning: d) } else if end { k.resume(throwing: CancellationError()) } else { k.resume(returning: Data()) }
+                }
+            }
+            buffer.append(more)
+        }
+    }
+}
+
+// MARK: - OSMK BACKUP: the Photos library (or one album) to the PC, only what it does not have yet
+
+@MainActor
+final class BackupJob: ObservableObject {
+    enum Scope: Hashable { case all, album(String) }
+    @Published private(set) var running = false
+    @Published private(set) var line = "READY"
+    @Published private(set) var done = 0, skipped = 0, failed = 0, total = 0
+    @Published private(set) var current = ""
+    @Published private(set) var bytes: Int64 = 0
+    @Published private(set) var pcName = ""
+    @Published private(set) var dest = ""
+    private var stopAsked = false
+
+    struct Album: Identifiable { let id: String; let name: String }
+    static func albums() -> [Album] {
+        var out: [Album] = []
+        let fav = PHAssetCollection.fetchAssetCollections(with: .smartAlbum, subtype: .smartAlbumFavorites, options: nil)
+        fav.enumerateObjects { c, _, _ in out.append(Album(id: c.localIdentifier, name: "FAVORITES")) }
+        let user = PHAssetCollection.fetchAssetCollections(with: .album, subtype: .any, options: nil)
+        user.enumerateObjects { c, _, _ in out.append(Album(id: c.localIdentifier, name: (c.localizedTitle ?? "ALBUM").uppercased())) }
+        return out
+    }
+
+    func stop() { stopAsked = true; line = "STOPPING" }
+
+    func run(to pc: LinkPC, scope: Scope) {
+        guard !running else { return }
+        running = true; stopAsked = false
+        done = 0; skipped = 0; failed = 0; total = 0; bytes = 0; current = ""
+        line = "CONNECTING"
+        UIApplication.shared.isIdleTimerDisabled = true           // iOS only lets the app work while it is open
+        Task {
+            let wire = LinkWire(pc.endpoint)
+            defer { wire.close(); UIApplication.shared.isIdleTimerDisabled = false; running = false }
+            do {
+                try await wire.open()
+                try await wire.say(["t": "hello", "device": UIDevice.current.name, "app": "OSMK"])
+                let hi = try await wire.hear()
+                pcName = (hi["name"] as? String ?? pc.name).uppercased()
+                dest = hi["dest"] as? String ?? ""
+                if dest.isEmpty { line = "PICK A FOLDER ON THE PC FIRST"; Sounds.shared.safe("no"); return }
+                let assets = Self.fetch(scope)
+                total = assets.count
+                line = "BACKUP → " + pcName
+                for a in assets {
+                    if stopAsked { break }
+                    var sent = false
+                    let list = Self.resources(a)
+                    let base = ((list.first { $0.type == .photo || $0.type == .video }?.originalFilename ?? "IMG") as NSString).deletingPathExtension
+                    for r in list {
+                        if stopAsked { break }
+                        let id = a.localIdentifier + "|" + String(r.type.rawValue)
+                        let ext = (r.originalFilename as NSString).pathExtension
+                        let name = [PHAssetResourceType.fullSizePhoto, .fullSizeVideo, .fullSizePairedVideo].contains(r.type) ? base + "_EDIT." + ext
+                                 : (r.type == .pairedVideo ? base + "_LIVE." + ext : r.originalFilename)
+                        current = name
+                        try await wire.say(["t": "have", "id": id, "name": name,
+                                            "date": (a.creationDate ?? Date()).timeIntervalSince1970,
+                                            "kind": a.mediaType == .video ? "video" : "photo"])
+                        let answer = try await wire.hear()
+                        if (answer["t"] as? String) == "skip" { continue }
+                        guard let file = await Self.write(r) else {
+                            failed += 1
+                            try await wire.say(["t": "data", "size": 0]); _ = try await wire.hear()
+                            continue
+                        }
+                        defer { try? FileManager.default.removeItem(at: file) }
+                        let size = (try? FileManager.default.attributesOfItem(atPath: file.path)[.size] as? NSNumber)?.int64Value ?? 0
+                        try await wire.say(["t": "data", "size": size])
+                        try await Self.stream(file, wire) { n in self.bytes += Int64(n) }
+                        _ = try await wire.hear()
+                        sent = true
+                    }
+                    if sent { done += 1 } else { skipped += 1 }
+                }
+                try? await wire.say(["t": "end"])
+                line = stopAsked ? "STOPPED" : "DONE"
+                Sounds.shared.safe("save"); Feel.shared.latch()
+            } catch {
+                line = "LINK LOST"
+                Sounds.shared.safe("no")
+            }
+        }
+    }
+
+
+    /// GET FROM PC: what Safelight put in its OUTBOX comes into Photos (album OSUMIKA).
+    func receive(from pc: LinkPC) {
+        guard !running else { return }
+        running = true; stopAsked = false
+        done = 0; skipped = 0; failed = 0; total = 0; bytes = 0; current = ""
+        line = "CONNECTING"
+        UIApplication.shared.isIdleTimerDisabled = true
+        Task {
+            let wire = LinkWire(pc.endpoint)
+            defer { wire.close(); UIApplication.shared.isIdleTimerDisabled = false; running = false }
+            do {
+                try await wire.open()
+                try await wire.say(["t": "hello", "device": UIDevice.current.name, "app": "OSMK"])
+                let hi = try await wire.hear()
+                pcName = (hi["name"] as? String ?? pc.name).uppercased()
+                try await wire.say(["t": "inbox"])
+                let list = try await wire.hear()
+                let names = list["files"] as? [String] ?? []
+                total = names.count
+                line = names.isEmpty ? "NOTHING TO GET" : "GET ← " + pcName
+                for n in names {
+                    if stopAsked { break }
+                    current = n
+                    try await wire.say(["t": "get", "name": n])
+                    let head = try await wire.hear()
+                    let size = (head["size"] as? NSNumber)?.intValue ?? 0
+                    guard size > 0 else { failed += 1; continue }
+                    let data = try await wire.take(size) { k in self.bytes += Int64(k) }
+                    let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + "_" + n)
+                    try data.write(to: url)
+                    let ok = await Self.toPhotos(url)
+                    try? FileManager.default.removeItem(at: url)
+                    if ok { done += 1; try await wire.say(["t": "got", "name": n]) } else { failed += 1 }
+                }
+                try? await wire.say(["t": "end"])
+                if !names.isEmpty { line = stopAsked ? "STOPPED" : "DONE" }
+                Sounds.shared.safe("save"); Feel.shared.latch()
+            } catch {
+                line = "LINK LOST"
+                Sounds.shared.safe("no")
+            }
+        }
+    }
+
+    private static func toPhotos(_ url: URL) async -> Bool {
+        let album = Self.album()
+        let video = ["mov", "mp4", "m4v"].contains(url.pathExtension.lowercased())
+        return await withCheckedContinuation { k in
+            PHPhotoLibrary.shared().performChanges({
+                let req = PHAssetCreationRequest.forAsset()
+                req.addResource(with: video ? .video : .photo, fileURL: url, options: nil)
+                if let album, let place = req.placeholderForCreatedAsset {
+                    PHAssetCollectionChangeRequest(for: album)?.addAssets([place] as NSArray)
+                }
+            }) { ok, _ in k.resume(returning: ok) }
+        }
+    }
+
+    /// The album OSUMIKA (made the first time).
+    private static func album() -> PHAssetCollection? {
+        let o = PHFetchOptions(); o.predicate = NSPredicate(format: "title == %@", "OSUMIKA")
+        if let a = PHAssetCollection.fetchAssetCollections(with: .album, subtype: .any, options: o).firstObject { return a }
+        var id: String?
+        try? PHPhotoLibrary.shared().performChangesAndWait {
+            id = PHAssetCollectionChangeRequest.creationRequestForAssetCollection(withTitle: "OSUMIKA").placeholderForCreatedAssetCollection.localIdentifier
+        }
+        return id.flatMap { PHAssetCollection.fetchAssetCollections(withLocalIdentifiers: [$0], options: nil).firstObject }
+    }
+
+    private static func fetch(_ s: Scope) -> [PHAsset] {
+        let o = PHFetchOptions()
+        o.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: true)]
+        let r: PHFetchResult<PHAsset>
+        switch s {
+        case .all: r = PHAsset.fetchAssets(with: o)
+        case .album(let id):
+            guard let c = PHAssetCollection.fetchAssetCollections(withLocalIdentifiers: [id], options: nil).firstObject else { return [] }
+            r = PHAsset.fetchAssets(in: c, options: o)
+        }
+        var out: [PHAsset] = []
+        out.reserveCapacity(r.count)
+        r.enumerateObjects { a, _, _ in out.append(a) }
+        return out
+    }
+
+    /// The original files: photo, RAW pair, video, the movie half of a Live Photo, and the edited version if there is one.
+    private static func resources(_ a: PHAsset) -> [PHAssetResource] {
+        let keep: Set<PHAssetResourceType> = [.photo, .alternatePhoto, .video, .pairedVideo, .fullSizePhoto, .fullSizeVideo, .fullSizePairedVideo]
+        return PHAssetResource.assetResources(for: a).filter { keep.contains($0.type) }
+    }
+
+    /// Copies one file out of Photos (downloads it from iCloud when only a small copy is on the phone).
+    private static func write(_ r: PHAssetResource) async -> URL? {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + "_" + r.originalFilename)
+        let o = PHAssetResourceRequestOptions()
+        o.isNetworkAccessAllowed = true
+        return await withCheckedContinuation { k in
+            PHAssetResourceManager.default().writeData(for: r, toFile: url, options: o) { e in k.resume(returning: e == nil ? url : nil) }
+        }
+    }
+
+    private static func stream(_ url: URL, _ wire: LinkWire, _ sent: (Int) -> Void) async throws {
+        guard let h = try? FileHandle(forReadingFrom: url) else { throw CancellationError() }
+        defer { try? h.close() }
+        while true {
+            let chunk = try h.read(upToCount: 1 << 20) ?? Data()
+            if chunk.isEmpty { break }
+            try await wire.send(chunk)
+            sent(chunk.count)
+        }
+    }
+}
+
+// MARK: - page (ABOUT › BACKUP)
+
+struct BackupPage: View {
+    @ObservedObject var cam: CameraModel
+    @StateObject private var finder = LinkFinder()
+    @StateObject private var job = BackupJob()
+    @State private var pc: LinkPC?
+    @State private var scope: BackupJob.Scope = .all
+    @State private var albums: [BackupJob.Album] = []
+    @State private var asking = false
+    @State private var typed = UserDefaults.standard.string(forKey: "osmk.link.ip") ?? ""
+    @State private var access = PHPhotoLibrary.authorizationStatus(for: .readWrite)
+
+    var body: some View {
+        GeometryReader { g in
+            let land = g.size.width > g.size.height
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 10) {
+                    DotText(segments: [DotSegment(text: "OSMK BACKUP")], rows: 9).frame(width: 170, height: 22)
+                    Spacer()
+                    BackWord { if job.running { job.stop() } else { finder.stop(); cam.backupOpen = false; Haptics.tap(); Sounds.shared.safe("fold") } }
+                }
+                .frame(height: 32)
+                ScrollView(.vertical, showsIndicators: false) {
+                    VStack(alignment: .leading, spacing: 14) {
+                        note("Copies the photos and videos in Photos to Safelight for Windows on the same Wi-Fi, as the original files. Only what the PC does not have yet is sent. Keep this page open until it says DONE.")
+                        if access != .authorized {
+                            note("Photos: only some photos are allowed. For the whole library choose Full Access in Settings › Privacy › Photos › OSUMIKA.", red: true)
+                        }
+                        head("1  PC")
+                        if finder.found.isEmpty { note(finder.state == "LOOKING" ? "LOOKING FOR SAFELIGHT ON THIS WI-FI…" : finder.state, red: finder.state != "LOOKING") }
+                        ForEach(finder.found) { p in choice(p.name, on: pc?.id == p.id) { pc = p } }
+                        HStack(spacing: 10) {
+                            PageKey(text: "BY IP") { asking = true }
+                            if let p = pc, !finder.found.contains(p) { Text(p.name).font(Theme.dot(12)).foregroundStyle(Theme.lit) }
+                        }
+                        head("2  WHAT")
+                        choice("WHOLE LIBRARY", on: scope == .all) { scope = .all }
+                        ForEach(albums) { a in choice(a.name, on: scope == .album(a.id)) { scope = .album(a.id) } }
+                        head("3  GO")
+                        if job.running || job.line != "READY" {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(job.line).font(Theme.dot(14)).foregroundStyle(job.line == "LINK LOST" ? Theme.red : Theme.accent)
+                                Text("\(job.done) NEW • \(job.skipped) ALREADY THERE • \(job.failed) FAILED • OF \(job.total)").font(.system(size: 11, design: .monospaced)).foregroundStyle(Color(white: 0.8))
+                                Text(ByteCountFormatter.string(fromByteCount: job.bytes, countStyle: .file) + (job.current.isEmpty ? "" : " • " + job.current)).font(.system(size: 11, design: .monospaced)).foregroundStyle(Color(white: 0.6))
+                                if !job.dest.isEmpty { Text("PC FOLDER: " + job.dest).font(.system(size: 11, design: .monospaced)).foregroundStyle(Color(white: 0.6)) }
+                            }
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                HStack(spacing: 12) {
+                    PageKey(text: job.running ? "STOP" : "START BACKUP", on: pc != nil && !job.running) {
+                        if job.running { job.stop() } else if let p = pc { job.run(to: p, scope: scope) }
+                    }
+                    if !job.running {
+                        PageKey(text: "GET FROM PC") { if let p = pc { job.receive(from: p) } }
+                    }
+                }
+                .frame(maxWidth: .infinity)
+            }
+            .padding(.horizontal, land ? 70 : 20).padding(.top, land ? 18 : 70).padding(.bottom, land ? 22 : 44)
+        }
+        .background(Color(white: 0.03))
+        .ignoresSafeArea()
+        .onAppear { finder.start(); albums = BackupJob.albums() }
+        .onDisappear { finder.stop() }
+        .alert("PC ADDRESS", isPresented: $asking) {
+            TextField("192.168.1.20", text: $typed).keyboardType(.numbersAndPunctuation).autocorrectionDisabled()
+            Button("OK") { UserDefaults.standard.set(typed, forKey: "osmk.link.ip"); pc = LinkFinder.manual(typed) }
+            Button("CANCEL", role: .cancel) {}
+        } message: { Text("Shown at the bottom of Safelight for Windows") }
+    }
+
+    private func head(_ s: String) -> some View { Text(s).font(Theme.dot(13)).foregroundStyle(Theme.lit).padding(.top, 4) }
+    private func note(_ s: String, red: Bool = false) -> some View {
+        Text(s).font(.system(size: 12, design: .monospaced)).foregroundStyle(red ? Theme.red : Color(white: 0.75)).fixedSize(horizontal: false, vertical: true)
+    }
+    private func choice(_ s: String, on: Bool, _ a: @escaping () -> Void) -> some View {
+        HStack(spacing: 8) {
+            Circle().fill(on ? Theme.accent : Color.clear).overlay(Circle().strokeBorder(Theme.lit.opacity(0.5), lineWidth: 1)).frame(width: 10, height: 10)
+            Text(s).font(Theme.dot(12)).foregroundStyle(on ? Theme.lit : Color(white: 0.7)).lineLimit(1)
+        }
+        .contentShape(Rectangle())
+        .onTapGesture { Haptics.tick(); Sounds.shared.safe("tap"); a() }
+    }
+}

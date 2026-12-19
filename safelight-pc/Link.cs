@@ -1,0 +1,298 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Threading.Tasks;
+using System.Threading;
+using System.Net;
+using System.Net.NetworkInformation;
+using System.Net.Sockets;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Text.Json;
+
+namespace Safelight;
+
+/// Where things are kept. The user picks the folder; everything else lives inside it.
+sealed class Store
+{
+    public static readonly string ConfigDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "OSMK", "Safelight");
+    static string ConfigFile => Path.Combine(ConfigDir, "settings.json");
+
+    public string Root = "";
+    public string Outbox => Path.Combine(Root, "OUTBOX");
+    public string Edits => Path.Combine(Root, "EDITS");
+    string IndexFile => Path.Combine(Root, ".osmk", "index.txt");
+    readonly HashSet<string> have = new();
+    readonly object gate = new();
+
+    public static Store Load()
+    {
+        var s = new Store();
+        try { var d = JsonSerializer.Deserialize<Dictionary<string, string>>(File.ReadAllText(ConfigFile)); s.Root = d.GetValueOrDefault("root", ""); } catch { }
+        if (s.Root.Length > 0 && !Directory.Exists(s.Root)) s.Root = "";
+        s.LoadIndex();
+        return s;
+    }
+
+    public void SetRoot(string r)
+    {
+        Root = r;
+        Directory.CreateDirectory(ConfigDir);
+        File.WriteAllText(ConfigFile, JsonSerializer.Serialize(new Dictionary<string, string> { ["root"] = r }));
+        LoadIndex();
+    }
+
+    void LoadIndex()
+    {
+        lock (gate)
+        {
+            have.Clear();
+            if (Root.Length == 0 || !File.Exists(IndexFile)) return;
+            foreach (var l in File.ReadLines(IndexFile)) { var t = l.IndexOf('\t'); if (t > 0) have.Add(l[..t]); }
+        }
+    }
+
+    public bool Has(string id) { lock (gate) return have.Contains(id); }
+
+    /// A free name in ROOT\yyyy\yyyy-MM for a new file.
+    public string PlaceFor(string name, DateTime when)
+    {
+        var dir = Path.Combine(Root, when.ToString("yyyy"), when.ToString("yyyy-MM"));
+        Directory.CreateDirectory(dir);
+        name = string.Concat(name.Select(c => Path.GetInvalidFileNameChars().Contains(c) ? '_' : c));
+        var path = Path.Combine(dir, name);
+        for (int i = 1; File.Exists(path); i++) path = Path.Combine(dir, Path.GetFileNameWithoutExtension(name) + "_" + i + Path.GetExtension(name));
+        return path;
+    }
+
+    public void Remember(string id, string path)
+    {
+        lock (gate)
+        {
+            have.Add(id);
+            Directory.CreateDirectory(Path.GetDirectoryName(IndexFile));
+            File.AppendAllText(IndexFile, id + "\t" + Path.GetRelativePath(Root, path) + "\n");
+        }
+    }
+
+    public static readonly string[] Pictures = { ".jpg", ".jpeg", ".png", ".heic", ".heif", ".tif", ".tiff", ".dng", ".webp", ".bmp" };
+    public static readonly string[] Videos = { ".mov", ".mp4", ".m4v" };
+
+    /// Every photo and video in the folder (not OUTBOX), newest first.
+    public List<string> All()
+    {
+        if (Root.Length == 0) return new();
+        var list = new List<(string, DateTime)>();
+        try
+        {
+            foreach (var f in Directory.EnumerateFiles(Root, "*", SearchOption.AllDirectories))
+            {
+                if (f.StartsWith(Outbox, StringComparison.OrdinalIgnoreCase) || f.Contains(Path.DirectorySeparatorChar + ".osmk")) continue;
+                var e = Path.GetExtension(f).ToLowerInvariant();
+                if (Pictures.Contains(e) || Videos.Contains(e)) list.Add((f, File.GetLastWriteTime(f)));
+            }
+        }
+        catch { }
+        return list.OrderByDescending(x => x.Item2).Select(x => x.Item1).ToList();
+    }
+
+    public List<string> OutboxFiles()
+    {
+        if (Root.Length == 0 || !Directory.Exists(Outbox)) return new();
+        return Directory.EnumerateFiles(Outbox).Where(f => Pictures.Contains(Path.GetExtension(f).ToLowerInvariant()) || Videos.Contains(Path.GetExtension(f).ToLowerInvariant())).Select(Path.GetFileName).ToList();
+    }
+}
+
+/// OSMK LINK server: the iPhone connects here (TCP 47820), found by Bonjour "_osmk._tcp".
+sealed class LinkServer
+{
+    public const int Port = 47820;
+    readonly Store store;
+    TcpListener listener;
+    public event Action<string> Status;          // a short line for the bottom bar
+    public event Action<string> Arrived;         // a new file is in the folder
+    public string Phone = "";
+
+    public LinkServer(Store s) { store = s; }
+
+    public void Start()
+    {
+        listener = new TcpListener(IPAddress.Any, Port);
+        listener.Start();
+        Task.Run(Accept);
+        Bonjour.Register(Environment.MachineName, Port);
+    }
+
+    async Task Accept()
+    {
+        while (true)
+        {
+            TcpClient c;
+            try { c = await listener.AcceptTcpClientAsync(); } catch { return; }
+            _ = Task.Run(() => Serve(c));
+        }
+    }
+
+    void Serve(TcpClient c)
+    {
+        using var client = c;
+        c.NoDelay = true;
+        var s = new BufferedStream(c.GetStream(), 1 << 16);
+        long got = 0; int files = 0;
+        try
+        {
+            while (true)
+            {
+                var m = ReadLine(s);
+                if (m == null) break;
+                var t = m.RootElement.GetProperty("t").GetString();
+                switch (t)
+                {
+                    case "hello":
+                        Phone = m.RootElement.TryGetProperty("device", out var dv) ? dv.GetString() : "IPHONE";
+                        Status?.Invoke("● LINK " + Phone.ToUpperInvariant());
+                        Say(s, new { t = "ok", name = Environment.MachineName, dest = store.Root });
+                        break;
+                    case "have":
+                    {
+                        var id = m.RootElement.GetProperty("id").GetString();
+                        var name = m.RootElement.GetProperty("name").GetString();
+                        var when = DateTimeOffset.FromUnixTimeMilliseconds((long)(m.RootElement.GetProperty("date").GetDouble() * 1000)).LocalDateTime;
+                        if (store.Root.Length == 0 || store.Has(id)) { Say(s, new { t = "skip" }); break; }
+                        Say(s, new { t = "send" });
+                        var d = ReadLine(s);
+                        long size = d.RootElement.GetProperty("size").GetInt64();
+                        if (size > 0)
+                        {
+                            var path = store.PlaceFor(name, when);
+                            var part = path + ".part";
+                            using (var f = File.Create(part)) Copy(s, f, size);
+                            File.Move(part, path);
+                            File.SetCreationTime(path, when); File.SetLastWriteTime(path, when);
+                            store.Remember(id, path);
+                            got += size; files++;
+                            Status?.Invoke($"↓ BACKUP {files} • {got / 1048576} MB • {name}");
+                            Arrived?.Invoke(path);
+                        }
+                        Say(s, new { t = "done" });
+                        break;
+                    }
+                    case "inbox":
+                        Say(s, new { t = "list", files = store.OutboxFiles() });
+                        break;
+                    case "get":
+                    {
+                        var n = Path.GetFileName(m.RootElement.GetProperty("name").GetString());
+                        var p = Path.Combine(store.Outbox, n);
+                        if (!File.Exists(p)) { Say(s, new { t = "file", size = 0 }); break; }
+                        var len = new FileInfo(p).Length;
+                        Say(s, new { t = "file", size = len });
+                        using (var f = File.OpenRead(p)) f.CopyTo(s);
+                        s.Flush();
+                        Status?.Invoke("↑ SENT " + n);
+                        break;
+                    }
+                    case "got":
+                    {
+                        var n = Path.GetFileName(m.RootElement.GetProperty("name").GetString());
+                        var p = Path.Combine(store.Outbox, n);
+                        var sent = Path.Combine(store.Outbox, "SENT");
+                        Directory.CreateDirectory(sent);
+                        if (File.Exists(p)) { var q = Path.Combine(sent, n); if (File.Exists(q)) File.Delete(q); File.Move(p, q); }
+                        break;
+                    }
+                    case "end":
+                        Status?.Invoke(files > 0 ? $"BACKUP DONE • {files} NEW" : "UP TO DATE");
+                        return;
+                }
+            }
+        }
+        catch (Exception e) { Status?.Invoke("LINK LOST • " + e.Message.ToUpperInvariant()); }
+    }
+
+    static JsonDocument ReadLine(Stream s)
+    {
+        var b = new List<byte>(256);
+        while (true)
+        {
+            int x = s.ReadByte();
+            if (x < 0) return null;
+            if (x == '\n') break;
+            b.Add((byte)x);
+        }
+        return JsonDocument.Parse(b.ToArray());
+    }
+
+    static void Say(Stream s, object o)
+    {
+        var d = JsonSerializer.SerializeToUtf8Bytes(o);
+        s.Write(d); s.WriteByte((byte)'\n'); s.Flush();
+    }
+
+    static void Copy(Stream from, Stream to, long n)
+    {
+        var buf = new byte[1 << 20];
+        while (n > 0)
+        {
+            int k = from.Read(buf, 0, (int)Math.Min(buf.Length, n));
+            if (k <= 0) throw new IOException("cut off");
+            to.Write(buf, 0, k); n -= k;
+        }
+    }
+
+    /// The address to type on the phone when Bonjour is blocked (guest Wi-Fi, some routers).
+    public static string Address()
+    {
+        foreach (var ni in NetworkInterface.GetAllNetworkInterfaces())
+        {
+            if (ni.OperationalStatus != OperationalStatus.Up || ni.NetworkInterfaceType == NetworkInterfaceType.Loopback) continue;
+            if (ni.GetIPProperties().GatewayAddresses.Count == 0) continue;
+            foreach (var a in ni.GetIPProperties().UnicastAddresses)
+                if (a.Address.AddressFamily == AddressFamily.InterNetwork) return a.Address.ToString();
+        }
+        return "—";
+    }
+}
+
+/// Windows 10/11's own mDNS (no Bonjour install needed).
+static class Bonjour
+{
+    [StructLayout(LayoutKind.Sequential)]
+    struct Request
+    {
+        public uint Version;
+        public uint InterfaceIndex;
+        public IntPtr Instance;
+        public IntPtr Callback;
+        public IntPtr Context;
+        public IntPtr Credentials;
+        public int Unicast;
+    }
+
+    [UnmanagedFunctionPointer(CallingConvention.Winapi)]
+    delegate void Done(uint status, IntPtr context, IntPtr instance);
+
+    [DllImport("dnsapi.dll", CharSet = CharSet.Unicode)]
+    static extern IntPtr DnsServiceConstructInstance(string service, string host, IntPtr ip4, IntPtr ip6, ushort port, ushort priority, ushort weight, uint count, IntPtr keys, IntPtr values);
+
+    [DllImport("dnsapi.dll")]
+    static extern uint DnsServiceRegister(ref Request r, IntPtr cancel);
+
+    static Done keep;
+    static Request req;
+    public static bool Ok;
+
+    public static void Register(string name, int port)
+    {
+        try
+        {
+            var host = Environment.MachineName + ".local";
+            var inst = DnsServiceConstructInstance(name + "._osmk._tcp.local", host, IntPtr.Zero, IntPtr.Zero, (ushort)port, 0, 0, 0, IntPtr.Zero, IntPtr.Zero);
+            keep = (s, c, i) => { Ok = s == 0; };
+            req = new Request { Version = 1, Instance = inst, Callback = Marshal.GetFunctionPointerForDelegate(keep) };
+            Ok = DnsServiceRegister(ref req, IntPtr.Zero) == 9506;       // DNS_REQUEST_PENDING
+        }
+        catch { Ok = false; }
+    }
+}

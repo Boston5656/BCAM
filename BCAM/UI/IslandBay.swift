@@ -100,7 +100,7 @@ struct IslandBay: View {
         }
         .contentShape(Rectangle())
         .onTapGesture {
-            guard !cam.restShown && cam.edit == nil && cam.export == nil && !cam.permsOpen && !cam.testOpen else { return }
+            guard !cam.restShown && cam.edit == nil && cam.export == nil && !cam.permsOpen && !cam.testOpen && !cam.backupOpen else { return }
             Haptics.tap(); Sounds.shared.safe("press"); cam.startRest()
         }
         .accessibilityLabel("Rest")

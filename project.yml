@@ -30,7 +30,7 @@ targets:
       properties:
         CFBundleDisplayName: "OSUMIKA"
         CFBundleShortVersionString: "1.12.0"
-        CFBundleVersion: "81"
+        CFBundleVersion: "82"
         UILaunchScreen:
           UIColorName: LaunchBlack
         UISupportedInterfaceOrientations: [UIInterfaceOrientationLandscapeRight, UIInterfaceOrientationPortrait]
@@ -46,6 +46,8 @@ targets:
         NSPhotoLibraryAddUsageDescription: "Saves the photos and videos you take."
         NSPhotoLibraryUsageDescription: "Saves, shows, edits and deletes the photos you pick. With full access OSUMIKA can see every photo on this iPhone. You can also allow only some of them."
         NSLocationWhenInUseUsageDescription: "Adds the place to new photos, only while you are shooting. Anyone who gets the file may see it."
+        NSLocalNetworkUsageDescription: "Finds Safelight for Windows on your Wi-Fi to back up photos and send edits both ways. Nothing leaves your own network."
+        NSBonjourServices: [_osmk._tcp]
         LSSupportsOpeningDocumentsInPlace: true
         UIFileSharingEnabled: true
         UIAppFonts: [Doto.ttf]

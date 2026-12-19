@@ -10,7 +10,7 @@ extension CameraModel {
     static let vresNames = ["4K", "1080P"]
     static let fpsValues = [24, 30, 60]
     static let onOff = ["OFF", "ON"]
-    static let actionTiles: Set<String> = ["GRIP", "LEARN", "LENSTEST", "LUT+", "3DIMPORT", "GALLERY", "RESET", "ABOUT", "NAME"]
+    static let actionTiles: Set<String> = ["GRIP", "LEARN", "LENSTEST", "BACKUP", "LUT+", "3DIMPORT", "GALLERY", "RESET", "ABOUT", "NAME"]
     static let pillNames = ["DASH", "TEXT", "CLOCK", "SHOTS"]
 
     // MARK: - option sub-menu (small ••• list and big grid both open this)

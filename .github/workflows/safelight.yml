@@ -1,0 +1,43 @@
+name: Safelight for Windows
+on:
+  push:
+    branches: [main]
+    paths: ['safelight-pc/**', 'BCAM/Edit/EditCore.*', 'BCAM/LUTs/**', '.github/workflows/safelight.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - name: Colour core (same C as the iPhone)
+        shell: cmd
+        run: cl /nologo /O2 /std:c11 /LD BCAM\Edit\EditCore.c /Fe:osmk_core.dll /link /EXPORT:bc_edit_cube /EXPORT:bc_edit_curve
+      - name: Build Safelight.exe
+        shell: pwsh
+        run: |
+          dotnet publish safelight-pc/Safelight.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o out 2>&1 | Tee-Object build.log
+          if ($LASTEXITCODE -ne 0) { Select-String -Path build.log -Pattern "error" | ForEach-Object { Write-Host "::error::$($_.Line)" }; exit 1 }
+      - name: Package
+        shell: pwsh
+        run: |
+          Copy-Item osmk_core.dll out/
+          Copy-Item safelight-pc/osmk.ico out/
+          New-Item -ItemType Directory out/LUTs | Out-Null
+          Copy-Item BCAM/LUTs/*.cube out/LUTs/
+          try { Invoke-WebRequest -Uri "https://github.com/google/fonts/raw/main/ofl/doto/Doto%5BROND,wght%5D.ttf" -OutFile out/Doto.ttf } catch { Write-Host "font download failed" }
+          Remove-Item out/*.pdb -ErrorAction SilentlyContinue
+          Compress-Archive -Path out/* -DestinationPath OSMK-Safelight-Windows.zip
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: safelight-${{ github.run_number }}
+          name: OSMK SAFELIGHT for Windows ${{ github.run_number }}
+          files: OSMK-Safelight-Windows.zip
+          make_latest: false

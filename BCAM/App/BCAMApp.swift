@@ -59,6 +59,7 @@ struct RootView: View {
             if cam.screenFlashOn { Color.white.ignoresSafeArea().allowsHitTesting(false) }
             if let j = cam.export { ExportPage(cam: cam, job: j).transition(.opacity).zIndex(4) }
             if cam.testOpen { LensTestPage(cam: cam).zIndex(5) }
+            if cam.backupOpen { BackupPage(cam: cam).zIndex(5) }
             if cam.permsOpen { PermissionPage(grip: grip, first: false) { cam.permsOpen = false; Sounds.shared.safe("fold") }.zIndex(5) }
             if asking {
                 PermissionPage(grip: grip) {
