@@ -106,9 +106,9 @@ struct PhoneScreen: View {
         let cph = ph - drop
         let infoH = min(cph * 0.2, rw / 3.9), scrH = cph * 0.22, keysH = cph * 0.18, barH = cph * 0.11
         return HStack(alignment: .top, spacing: gapH) {
-            Viewfinder(cam: cam).frame(width: vfW, height: ph - 4)
+            Viewfinder(cam: cam).frame(width: vfW, height: ph - 12)
                 .overlay { if cam.lensCaseOpen { LensCaseView(cam: cam) } }
-                .padding(.top, 4)                                 // clear of the side button's bay
+                .padding(.top, 12)                                // clear of iOS's bar even when its menu is open
             VStack(spacing: gap) {
                 Color.clear.frame(height: drop - gap)          // room for the side button's notch + little screen
                 PhoneInfo(cam: cam).frame(width: rw, height: infoH)

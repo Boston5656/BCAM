@@ -13,7 +13,7 @@ struct CameraScreen: View {
             let k1 = min(fx, fy)
             ZStack(alignment: .topLeading) {
                 BodyBackground()
-                place(fx, fy, Viewfinder(cam: cam).overlay { if cam.lensCaseOpen { LensCaseView(cam: cam) } }, 86, 34, 774, 482)   // as big as the space allows: clear of the bay above and the keys on the right
+                place(fx, fy, Viewfinder(cam: cam).overlay { if cam.lensCaseOpen { LensCaseView(cam: cam) } }, 86, 46, 774, 472)   // as big as the space allows: clear of the bay above and the keys on the right
                 place(fx, fy, BottomStrip(cam: cam), 86, 528, 774, 42)
                 CCNotch(cam: cam, edge: .top, size: CGSize(width: W, height: H))
                 // top display (P / S / M + readout)
