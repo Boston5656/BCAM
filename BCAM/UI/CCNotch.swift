@@ -80,9 +80,11 @@ struct CCNotch: View {
 
     /// Separate little screen under the bay (held sideways only). Narrow for a value; grows with iOS's menu.
     private func littleScreen(_ d: CGFloat) -> some View {
-        let wide = cam.ccStep == 2
-        let w: CGFloat = wide ? 104 : 46, h: CGFloat = wide ? 27 : 20
-        let top: CGFloat = wide ? 33 : d + 4
+        // iOS sends no signal when its menu opens (tested 19-12: FULL stays on, no event), so the screen can't follow the steps.
+        // One size that holds both: the value just under the bar (step 1) and the menu title lower down (step 2).
+        let wide = false
+        let w: CGFloat = 104, h: CGFloat = 26
+        let top: CGFloat = d + 3.5
         return ZStack {
             Capsule().fill(Color(white: 0.012))
                 .overlay(Capsule().strokeBorder(Color.black.opacity(0.7), lineWidth: 1))

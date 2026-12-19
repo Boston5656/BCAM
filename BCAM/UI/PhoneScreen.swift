@@ -74,13 +74,15 @@ struct PhoneScreen: View {
         let led = H * 0.042, info = H * 0.088, keys = H * 0.078, zoom = H * 0.068
         let top = H * 0.065, bottom = H * 0.035
         let vf = H - top - bottom - led - info - keys - zoom - gap * 5
+        let cc = max(0, 36 - pad)                    // room left for the side button's bar
         return ZStack(alignment: .topLeading) {
         VStack(spacing: gap) {
-            Viewfinder(cam: cam).frame(width: w, height: vf)
+            // these three sit beside the side button: they stop short so iOS's bar (up to ~29 pt deep) never covers them
+            Viewfinder(cam: cam).frame(width: w - cc, height: vf)
                 .overlay { if cam.lensCaseOpen { LensCaseView(cam: cam) } }
-            // the strip leaves room at its end for the little screen of the side button
-            BottomStrip(cam: cam).frame(width: w, height: led)
-            PhoneInfo(cam: cam).frame(width: w, height: info)
+                .frame(width: w, alignment: .leading)
+            BottomStrip(cam: cam).frame(width: w - cc, height: led).frame(width: w, alignment: .leading)
+            PhoneInfo(cam: cam).frame(width: w - cc, height: info).frame(width: w, alignment: .leading)
             keyRow(width: w, height: keys)
             PhoneZoom(cam: cam).frame(width: w, height: zoom)
         }

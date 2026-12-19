@@ -113,7 +113,7 @@ extension CameraModel {
     /// for a moment = step 2 (iOS's menu). To be checked on the phone with the log below.
     func ccTick() {
         let now = Date()
-        let step = ccInUse && now.timeIntervalSince(ccPickAt) > 1.0 && now.timeIntervalSince(ccEvents.last(where: { $0.0 == "FULL+" || $0.0 == "ACTIVE" })?.1 ?? .distantPast) > 0.6 ? 2 : 1
+        let step = 1                                   // iOS gives no signal for its menu (tested 19-12)
         if step != ccStep { ccStep = step }
         // no running clock in the text: it changes only when a signal arrives (cheap)
         let lines = ccEvents.reversed().enumerated().map { "\($0.offset == 0 ? ">" : " ") \($0.element.0)" }

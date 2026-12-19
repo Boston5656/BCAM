@@ -36,7 +36,7 @@ struct CameraScreen: View {
                     px.center7("FN", 5, cam.fnHeld ? Theme.accent : Theme.lit)
                 }
                 .frame(width: 58 * k1, height: 58 * k1)
-                .position(x: 1004 * fx, y: 98 * fy)
+                .position(x: 1012 * fx, y: 100 * fy)
                 place(fx, fy, GlitchPanel(key: "shot", text: { "SHOT " + String(format: "%04d", cam.shots) }), 1040, 74, 210, 40)
                 // shutter · PHOTO/VIDEO · play
                 shutterKey.frame(width: 64 * k1, height: 64 * k1).position(x: 912 * fx, y: 176 * fy)
