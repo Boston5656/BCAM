@@ -58,7 +58,7 @@ final class LinkFinder: ObservableObject {
         guard let host = parts.first, !host.isEmpty else { return nil }
         let port = parts.count > 1 ? UInt16(parts[1]) ?? 47820 : 47820
         guard let p = NWEndpoint.Port(rawValue: port) else { return nil }
-        return LinkPC(id: text, name: String(host), endpoint: .hostPort(host: NWEndpoint.Host(String(host)), port: p))
+        return LinkPC(id: text, name: "PC BY IP", endpoint: .hostPort(host: NWEndpoint.Host(String(host)), port: p))       // the IP is private: never shown
     }
 }
 
@@ -390,6 +390,7 @@ struct BackupPage: View {
     @State private var albums: [BackupJob.Album] = []
     @State private var sizes: [String: Int64] = [:]
     @State private var asking = false
+    @State private var ipWarn = false
     @State private var typed = UserDefaults.standard.string(forKey: "osmk.link.ip") ?? ""
     @State private var access = PHPhotoLibrary.authorizationStatus(for: .readWrite)
     @State private var picking = false
@@ -419,7 +420,7 @@ struct BackupPage: View {
                         ForEach(finder.found) { p in choice(p.name, on: pc?.id == p.id) { pc = p } }
                         HStack(spacing: 10) {
                             if QRScanner.ready { PageKey(text: "SCAN QR") { scanning = true } }
-                            PageKey(text: "BY IP") { asking = true }
+                            PageKey(text: "BY IP") { ipWarn = true }
                             if let p = pc, !finder.found.contains(p) { Text(p.name).font(Theme.dot(12)).foregroundStyle(Theme.lit) }
                         }
                         HStack(spacing: 10) {
@@ -503,11 +504,17 @@ struct BackupPage: View {
             }
             .ignoresSafeArea()
         }
+        .alert("YOUR IP ADDRESS IS PRIVATE", isPresented: $ipWarn) {
+            Button("I UNDERSTAND") { asking = true }
+            Button("CANCEL", role: .cancel) {}
+        } message: {
+            Text("It says where your PC is on your network. Don't show it, screenshot it, stream it or send it to anyone. Use it only to link your own iPhone. OSUMIKA keeps it on this phone only and shows it as PC BY IP.")
+        }
         .alert("PC ADDRESS", isPresented: $asking) {
             TextField("192.168.1.20", text: $typed).keyboardType(.numbersAndPunctuation).autocorrectionDisabled()
             Button("OK") { UserDefaults.standard.set(typed, forKey: "osmk.link.ip"); pc = LinkFinder.manual(typed) }
             Button("CANCEL", role: .cancel) {}
-        } message: { Text("Shown at the bottom of Safelight for Windows") }
+        } message: { Text("In Safelight for Windows: SETTINGS › SHOW IP. Keep it to yourself.") }
     }
 
     /// The PC we talk to: linking, the code to check, linked, or lost.

@@ -128,7 +128,7 @@ sealed class MainForm : Form
                 try { var l = Look.Load(c); if (l != null) looks.Add(l); } catch { }
         try { saved = JsonSerializer.Deserialize<Dictionary<string, Recipe>>(File.ReadAllText(RecipeFile), Recipe.Opt) ?? new(); } catch { }
         try { presets = JsonSerializer.Deserialize<List<Recipe>>(File.ReadAllText(PresetFile), Recipe.Opt) ?? new(); } catch { }
-        try { showIP = File.Exists(Path.Combine(Store.ConfigDir, "showip")); } catch { }
+        try { File.Delete(Path.Combine(Store.ConfigDir, "showip")); } catch { }    // the IP always starts hidden
 
         link = new LinkServer(store);
         link.Status += s => Ui(() => { Tell(s, null); Dirty(L.Screen, L.Title); });
@@ -180,6 +180,7 @@ sealed class MainForm : Form
     {
         if (stateDirty && link.Link != null && (DateTime.Now - stateAt).TotalMilliseconds > 90) { stateDirty = false; stateAt = DateTime.Now; SendState(); }
         if (remoteSettle != default && (DateTime.Now - remoteSettle).TotalMilliseconds > 280) { remoteSettle = default; Changed(); }
+        if (showIP && (DateTime.Now - ipAt).TotalMinutes >= 2) { showIP = false; Invalidate(); }
         if (pairWait != null && (DateTime.Now - pairAt).TotalSeconds > 90) { pairWait.TrySetResult(false); pairWait = null; Invalidate(); }
         float target = (page != "tools" || !hidden) ? 1 : 0;
         if (Math.Abs(panelIn - target) > 0.001f)
@@ -548,10 +549,45 @@ sealed class MainForm : Form
         return c;
     }
 
+    /// The IP is private: showing it asks first (with a warning), and it hides again by itself after 2 minutes.
+    bool ipAsk; DateTime ipAt;
     void ToggleIP()
     {
-        showIP = !showIP;
-        try { var m = Path.Combine(Store.ConfigDir, "showip"); Directory.CreateDirectory(Store.ConfigDir); if (showIP) File.WriteAllText(m, "1"); else File.Delete(m); } catch { }
+        if (showIP) { showIP = false; Sound.Play("fold"); }
+        else { ipAsk = true; Sound.Play("unfold"); }
+        Invalidate();
+    }
+
+    void DrawIpAsk(Graphics g, float W, float H)
+    {
+        overlay.Add(new Hit { R = new RectangleF(0, 0, W, H), Key = "pairblock" });
+        using (var dim = new SolidBrush(Color.FromArgb(190, 0, 0, 0))) g.FillRectangle(dim, 0, 0, W, H);
+        float cw = S(560f), ch = S(300f);
+        var r = new RectangleF((W - cw) / 2, (H - ch) / 2, cw, ch);
+        using (var p = Round(r, S(18f))) { using (var b = new SolidBrush(Color.FromArgb(12, 12, 12))) g.FillPath(b, p); using var pen = new Pen(Led, S(1.2f)); g.DrawPath(pen, p); }
+        float y = r.Y + S(26f), x = r.X + S(28f), lp = P(1.25f);
+        Dots.Draw(g, "SHOW THE IP ADDRESS?", x, y, P(1.6f), Led); y += S(40f);
+        foreach (var line in new[]
+        {
+            "YOUR IP ADDRESS IS PRIVATE. IT SAYS WHERE THIS PC IS",
+            "ON YOUR NETWORK.",
+            "DON'T SHOW IT, SCREENSHOT IT, STREAM IT OR SEND IT",
+            "TO ANYONE. USE IT ONLY TO LINK YOUR OWN IPHONE.",
+            "IT HIDES AGAIN BY ITSELF AFTER 2 MINUTES.",
+        }) { Dots.Draw(g, line, x, y, lp, Color.FromArgb(220, 220, 220)); y += S(24f); }
+        void Key(string t, float kx, bool yes)
+        {
+            var kr = new RectangleF(kx, r.Bottom - S(54f), S(150f), S(34f));
+            using (var p = Round(kr, kr.Height / 2))
+            {
+                using (var b = new SolidBrush(yes ? Led : Color.FromArgb(10, 10, 10))) g.FillPath(b, p);
+                using var pen = new Pen(yes ? Led : Color.FromArgb(90, 90, 90), S(1.2f)); g.DrawPath(pen, p);
+            }
+            Dots.Center(g, t, kr, P(1.4f), yes ? Color.Black : Lit);
+            overlay.Add(new Hit { R = kr, Click = () => { ipAsk = false; if (yes) { showIP = true; ipAt = DateTime.Now; } Sound.Play(yes ? "save" : "fold"); Invalidate(); } });
+        }
+        Key("I UNDERSTAND", r.X + cw / 2 - S(160f), true);
+        Key("CANCEL", r.X + cw / 2 + S(10f), false);
     }
 
     void OpenGroup(string g)
@@ -676,6 +712,7 @@ sealed class MainForm : Form
         Prep(g);
         if (folderMenu) DrawMenu(g);
         if (pairWait != null) DrawPair(g, W, H);
+        else if (ipAsk) DrawIpAsk(g, W, H);
     }
 
     // MARK: title bar
@@ -1076,7 +1113,17 @@ sealed class MainForm : Form
         // how + QR for the phone
         Dots.Draw(g, "ON THE IPHONE: OSUMIKA → FILE → BACKUP • OR SCAN THE CODE • KEEP THE APP OPEN", x, y, P(1.15f), Dim);
         {
-            var qr = Qr.Make("osmk:" + LinkServer.Address() + ":" + LinkServer.Port + ":" + Environment.MachineName);
+            var qr = showIP ? Qr.Make("osmk:" + LinkServer.Address() + ":" + LinkServer.Port + ":" + Environment.MachineName) : null;
+            if (!showIP)
+            {
+                // the code holds the IP: hidden the same way
+                float box = S(150f), qx = s.Right - pad - box, qy = s.Y + S(76f);
+                var qrr = new RectangleF(qx, qy, box, box);
+                using (var p = Round(qrr, S(10f))) { using (var bb = new SolidBrush(Color.FromArgb(14, 14, 14))) g.FillPath(bb, p); using var pen = new Pen(Color.FromArgb(70, 70, 70), S(1f)) { DashStyle = DashStyle.Dot }; g.DrawPath(pen, p); }
+                Dots.Center(g, "QR HIDDEN", new RectangleF(qx, qy + box / 2 - S(22f), box, S(20f)), P(1.1f), Dim);
+                Dots.Center(g, "SHOW IP TO SEE IT", new RectangleF(qx, qy + box / 2 + S(2f), box, S(20f)), P(1f), Dim);
+                hits.Add(new Hit { R = qrr, Click = ToggleIP });
+            }
             if (qr != null)
             {
                 int qn = qr.GetLength(0); float box = S(150f), cell = MathF.Floor((box - S(16f)) / qn), qx = s.Right - pad - box, qy = s.Y + S(76f);
