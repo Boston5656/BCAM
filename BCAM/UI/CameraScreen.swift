@@ -59,7 +59,7 @@ struct CameraScreen: View {
                 place(fx, fy, pillKey, 1036, 368, 214, 48)
                 place(fx, fy, InfoPanel(cam: cam), 880, 428, 370, 142)
                 // bay round the Dynamic Island: colour look (tap = next) and REST
-                IslandBay(cam: cam, edge: .left, size: CGSize(width: W, height: H), depth: 78 * fx, first: .look, second: .rest)
+                IslandBay(cam: cam, edge: .left, size: CGSize(width: W, height: H), depth: 50, first: .look, second: .rest)
             }
             .frame(width: W, height: H, alignment: .topLeading)
         }

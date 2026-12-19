@@ -11,10 +11,12 @@ struct IslandBay: View {
     var depth: CGFloat
     var first: Slot                   // before the island (top end when the bay is on the left, left end when on top)
     var second: Slot
+    @State private var ease = HistEase()
 
     private var L: CGFloat { edge == .left ? size.height : size.width }
     // the island sits in the middle of its edge; the bay runs almost the whole edge
-    private let e0: CGFloat = 0.03, e1: CGFloat = 0.97, i0: CGFloat = 0.355, i1: CGFloat = 0.645
+    private let e0: CGFloat = 0.08, e1: CGFloat = 0.92,     // ends on the straight part of the edge, so the concave bend shows
+                 i0: CGFloat = 0.355, i1: CGFloat = 0.645
 
     var body: some View {
         let s = depth * 1.35
@@ -23,8 +25,8 @@ struct IslandBay: View {
             b.stroke(Color.white.opacity(0.55), style: StrokeStyle(lineWidth: 3, lineJoin: .round))
             b.fill(Color(white: 0.012))
             b.stroke(Color.black.opacity(0.8), style: StrokeStyle(lineWidth: 1, lineJoin: .round))
-            slot(first, from: L * e0 + s * 0.8, to: L * i0 - 6)
-            slot(second, from: L * i1 + 6, to: L * e1 - s * 0.8)
+            slot(first, from: L * e0 + s * 0.5, to: L * i0 - 6)
+            slot(second, from: L * i1 + 6, to: L * e1 - s * 0.5)
         }
         .frame(width: size.width, height: size.height, alignment: .topLeading)
         .onChange(of: size, initial: true) { _, s in RestArt.prepare(s) }        // the rest screen's case is drawn before it is needed
@@ -67,10 +69,10 @@ struct IslandBay: View {
             Canvas { ctx, sz in
                 let name = DotPix.plainOK(cam.label("LOOK"))
                 let txt = Glitch.shared.render("bay.look", name, tl.date)
-                let cols = max(DotPix.w7(txt) + 4, Int(sz.width / (sz.height / 11)))
-                var px = DotPix(cols, 11)
-                px.text3b("COLOR", 1, 0, Theme.accent)
-                px.text7(txt, (cols - DotPix.w7(txt)) / 2, 4, Theme.lit)
+                let cols = max(DotPix.w7(txt) + 4, Int(sz.width / (sz.height / 14)))
+                var px = DotPix(cols, 14)
+                px.text3b("COLOR", (cols - Font3.w("COLOR")) / 2, 0, Theme.accent)
+                px.text7(txt, (cols - DotPix.w7(txt)) / 2, 7, Theme.lit)
                 px.draw(ctx, sz, shape: .rect, pad: 0)
             }
         }
@@ -102,11 +104,12 @@ struct IslandBay: View {
     }
 
     private func histView(_ len: CGFloat, _ th: CGFloat) -> some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 15)) { _ in
+        TimelineView(.animation(minimumInterval: 1.0 / 20)) { tl in
             Canvas { ctx, sz in
+                _ = tl.date                                          // a new frame each tick (the histogram lives outside SwiftUI)
                 let rows = 9, cols = max(16, Int(sz.width / (sz.height / CGFloat(rows))))
                 var px = DotPix(cols, rows)
-                let hist = LiveData.shared.hist
+                let hist = ease.step(LiveData.shared.hist)
                 if hist.count > 1 {
                     for i in 0..<cols {
                         let f = Double(i) / Double(max(1, cols - 1)) * Double(hist.count - 1)

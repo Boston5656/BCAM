@@ -39,7 +39,7 @@ struct PhoneScreen: View {
                 if H > W { portrait(W, H) } else { landscape(W, H) }
                 // bay round the Dynamic Island: REST and the live histogram
                 IslandBay(cam: cam, edge: H > W ? .top : .left, size: CGSize(width: W, height: H),
-                          depth: H > W ? 54 : 52, first: H > W ? .rest : .hist, second: H > W ? .hist : .rest)
+                          depth: 49, first: H > W ? .rest : .hist, second: H > W ? .hist : .rest)
                 if Self.touchDebug, let t = touch {
                     ZStack {
                         Circle().fill(Color.red.opacity(0.85)).frame(width: 20, height: 20)
