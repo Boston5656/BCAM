@@ -42,7 +42,8 @@ sealed class MainForm : Form
     Engine.Pix source, fast, small;
     Bitmap original, shown;
     bool shownWhole;                                             // `shown` is the uncut picture (CROP)
-    float[] hist = new float[64];
+    float[] hist = new float[64], rgbHist = new float[192];
+    double drawU, drawV;
     string info = "";
     Mark.Info markInfo = new();
 
@@ -193,6 +194,10 @@ sealed class MainForm : Form
     {
         base.OnHandleCreated(e);
         try { int round = 2; DwmSetWindowAttribute(Handle, 33, ref round, 4); } catch { }
+        // dark everywhere Windows might still draw something of its own (no white edge after maximize → restore)
+        try { int on = 1; DwmSetWindowAttribute(Handle, 20, ref on, 4); } catch { }
+        try { int black = 0x00000000; DwmSetWindowAttribute(Handle, 35, ref black, 4); } catch { }
+        try { int rim = 0x00303030; DwmSetWindowAttribute(Handle, 34, ref rim, 4); } catch { }
         try { var mg = new Margins { T = 1 }; DwmExtendFrameIntoClientArea(Handle, ref mg); } catch { }
         SetWindowPos(Handle, IntPtr.Zero, 0, 0, 0, 0, 0x0027);
     }
@@ -209,6 +214,9 @@ sealed class MainForm : Form
     {
         switch (m.Msg)
         {
+            case 0x83 when m.WParam == IntPtr.Zero:                       // WM_NCCALCSIZE (no rect list): all client too
+                m.Result = IntPtr.Zero;
+                return;
             case 0x83 when m.WParam != IntPtr.Zero:                       // WM_NCCALCSIZE
                 if (WindowState == FormWindowState.Maximized)
                 {
@@ -241,6 +249,19 @@ sealed class MainForm : Form
     }
 
     void Maximize() => WindowState = WindowState == FormWindowState.Maximized ? FormWindowState.Normal : FormWindowState.Maximized;
+
+    FormWindowState lastState = FormWindowState.Normal;
+    protected override void OnSizeChanged(EventArgs e)
+    {
+        base.OnSizeChanged(e);
+        if (WindowState != lastState)
+        {
+            lastState = WindowState;
+            if (IsHandleCreated) BeginInvoke(new Action(() => { SetWindowPos(Handle, IntPtr.Zero, 0, 0, 0, 0, 0x0027); Invalidate(); }));
+        }
+    }
+
+    protected override void OnPaintBackground(PaintEventArgs e) => e.Graphics.Clear(Color.Black);
 
     protected override void OnDpiChanged(DpiChangedEventArgs e)
     {
@@ -298,11 +319,11 @@ sealed class MainForm : Form
             Engine.Pix o;
             try { o = Engine.Run(src, r, looks, !whole, mi); }
             catch (Exception e) { Ui(() => Tell("EDIT ERROR • " + e.Message.ToUpperInvariant(), "no")); return; }
-            var h = Engine.Histogram(o); var bmp = Engine.ToBitmap(o);
+            var h = Engine.Histogram(o); var hr = Engine.HistogramRGB(o); var bmp = Engine.ToBitmap(o);
             Ui(() =>
             {
                 if (ticket != renderTicket) { bmp.Dispose(); return; }
-                shown?.Dispose(); shown = bmp; shownWhole = whole; hist = h;
+                shown?.Dispose(); shown = bmp; shownWhole = whole; hist = h; rgbHist = hr;
                 Dirty(L.Photo, L.Panel);
             });
         });
@@ -666,7 +687,7 @@ sealed class MainForm : Form
         var folder = store.Root.Length == 0 ? "↓ BACKUP • PICK FOLDER" : "↓ BACKUP • " + store.Root.ToUpperInvariant();
         folder = Dots.Fit(folder, S(260f), P(1.25f));
         right = TitlePill(g, right, cy, folder, store.Root.Length == 0, ChooseFolder).X - S(8f);
-        right = TitlePill(g, right, cy, showIP ? "IP " + LinkServer.Address() : "IP ••••", false, ToggleIP).X - S(14f);
+        right = TitlePill(g, right, cy, "SETTINGS", page == "settings", ToggleSettings, Color.FromArgb(242, 242, 242)).X - S(14f);
         var t = Dots.Fit(info, right - x, P(1.25f));
         Dots.Draw(g, t, x + Math.Max(0, (right - x - Dots.Width(t, P(1.25f))) / 2), cy - Dots.Height(P(1.25f)) / 2, P(1.25f), Color.FromArgb(150, 150, 150));
     }
@@ -963,6 +984,9 @@ sealed class MainForm : Form
         float room = r.Height - HeadRows * q;
         switch (page)
         {
+            case "settings":
+                SettingsPage(b);
+                break;
             case "save":
                 Histogram(b);
                 b.Body.Text("SAVE", 0, 3, EPix.On); b.Body.Text("THE ORIGINAL IS KEPT", 0, 14, EPix.Mid); b.Y = 28;
@@ -976,8 +1000,10 @@ sealed class MainForm : Form
                 break;
             default:
                 if (group == "MASK") MaskHeader(b);
-                else { if (group != "CURVE") Histogram(b); Header(b); }
+                else { Histogram(b); Header(b); }
+                if (group != "CURVE" && group != "MASK") RgbGraph(b);
                 Tools(b, room);
+                if (b.ThumbsTop < 0) InfoBlock(b);
                 break;
         }
         pb = b;
@@ -1006,15 +1032,97 @@ sealed class MainForm : Form
         }
     }
 
+    /// The head of the panel: the tool's name (the big RGB histogram sits under it).
     void Histogram(PanelBuild b)
     {
-        for (int i = 0; i < 48; i++)
+        var t = page == "save" ? "SAVE" : group;
+        b.Head.Text(t, 0, 5, EPix.On);
+    }
+
+    /// Red, green and blue, as on the draft: full panel width, where they overlap the dots go white.
+    void RgbGraph(PanelBuild b)
+    {
+        const int H = 34;
+        int top = b.Y + 2, C = b.C;
+        var inks = new byte[8];
+        for (int m = 1; m < 8; m++)
         {
-            int j = (int)(i * 64 / 48.0);
-            float v = Math.Max(hist[j], hist[Math.Min(63, j + 1)]);
-            int t = (int)Math.Round(v * 14);
-            for (int k = 0; k < Math.Max(1, t); k++) b.Head.Set(i, 16 - k, t == 0 ? EPix.Low : (k == t - 1 ? EPix.On : EPix.Mid));
+            bool r = (m & 1) != 0, gg = (m & 2) != 0, bb = (m & 4) != 0;
+            inks[m] = b.Body.Ink(Color.FromArgb(r ? 245 : 55, gg ? 235 : 55, bb ? 245 : 70));
         }
+        byte rim = b.Body.Ink(Color.FromArgb(38, 38, 38));
+        for (int x = 0; x < C; x++)
+        {
+            float f = x * 63f / Math.Max(1, C - 1); int i0 = (int)f, i1 = Math.Min(63, i0 + 1); float t = f - i0;
+            int Hgt(int ch) => (int)Math.Round((rgbHist[ch * 64 + i0] * (1 - t) + rgbHist[ch * 64 + i1] * t) * (H - 1));
+            int hr = Hgt(0), hg = Hgt(1), hb = Hgt(2);
+            for (int k = 0; k < H; k++)
+            {
+                int m = (hr > k ? 1 : 0) | (hg > k ? 2 : 0) | (hb > k ? 4 : 0);
+                b.Body.Set(x, top + H - 1 - k, m == 0 ? (k == 0 ? rim : EPix.None) : inks[m]);
+            }
+        }
+        b.Y = top + H + 6;
+    }
+
+    /// Under the tools: the file and how it was taken, and how many steps can be undone.
+    void InfoBlock(PanelBuild b)
+    {
+        b.Y += 10;
+        for (int x = 0; x < b.C; x += 2) b.Body.Set(x, b.Y, EPix.Low);
+        b.Y += 6;
+        b.Body.Text("INFO", 0, b.Y, EPix.Mid); b.Y += 12;
+        void Line(string s) { if (string.IsNullOrWhiteSpace(s)) return; b.Body.Text(Dots.Fit(s.ToUpperInvariant(), b.C, 1), 0, b.Y, EPix.On); b.Y += 11; }
+        Line(info);
+        Line(markInfo?.Line1);
+        Line(markInfo?.Date);
+        b.Y += 4;
+        b.Body.Text("HISTORY", 0, b.Y, EPix.Mid); b.Y += 12;
+        Line("STEPS " + undo.Count + "  •  REDO " + redo.Count + (recipe.Masks.Count > 0 ? "  •  MASKS " + recipe.Masks.Count : ""));
+        b.Y += 6;
+    }
+
+    /// Settings: how the phone finds this PC (the IP lives here now), the backup folder, sound.
+    void SettingsPage(PanelBuild b)
+    {
+        b.Head.Text("SETTINGS", 0, 5, EPix.On);
+        {
+            var s = "DONE"; int w = EPix.W(s) + 14, x = b.C - w;
+            b.Head.Pill(x, 1, w, 15); b.Head.Text(s, x + 7, 5, EPix.None);
+            b.HeadHits.Add(new Hit { R = new RectangleF(x * Q - S(4f), -S(6f), w * Q + S(8f), HeadRows * Q + S(6f)), Click = () => { page = "tools"; Sound.Play("fold"); Invalidate(); } });
+        }
+        void Sect(string s) { b.Y += 4; b.Body.Text(s, 0, b.Y, EPix.Mid); b.Y += 13; }
+        void Row(string k, string v)
+        {
+            b.Body.Text(k, 0, b.Y, EPix.Mid);
+            var t = Dots.Fit(v.ToUpperInvariant(), b.C - 40, 1);
+            b.Body.Text(t, b.C - EPix.W(t), b.Y, EPix.On); b.Y += 12;
+        }
+        b.Y = 4;
+        Sect("LINK");
+        Row("PC", Environment.MachineName);
+        Row("IP", showIP ? LinkServer.Address() : "• • • •");
+        Row("PORT", LinkServer.Port.ToString());
+        Row("PHONE", link.Phone.Length > 0 ? link.Phone : "NOT LINKED");
+        b.Y += 3;
+        Flow(b, new (string, bool, Action)[] { (showIP ? "HIDE IP" : "SHOW IP", showIP, ToggleIP) });
+        Sect("BACKUP FOLDER");
+        Row("TO", store.Root.Length == 0 ? "NOT CHOSEN" : store.Root);
+        b.Y += 3;
+        Flow(b, new (string, bool, Action)[]
+        {
+            ("CHANGE", store.Root.Length == 0, ChooseFolder),
+            ("OPEN", false, () => { if (store.Root.Length > 0) try { Process.Start(new ProcessStartInfo(store.Root) { UseShellExecute = true }); } catch { } }),
+        });
+        Sect("SOUND");
+        Flow(b, new (string, bool, Action)[] { (Sound.On ? "SOUND ON" : "SOUND OFF", Sound.On, Sound.Toggle) });
+    }
+
+    void ToggleSettings()
+    {
+        if (page == "settings") { page = "tools"; Sound.Play("fold"); }
+        else { page = "settings"; panelScroll = panelTarget = 0; Glitch("unfold"); }
+        Invalidate();
     }
 
     void Header(PanelBuild b)
@@ -1272,7 +1380,7 @@ sealed class MainForm : Form
             var nm = Mask.Names[n];
             b.Body.Text(nm, x0 + (w - EPix.W(nm)) / 2, y0 + h + 3, armed ? EPix.On : EPix.Mid);
             int k = n;
-            b.Hits.Add(new Hit { R = new RectangleF(x0 * Q - S(2f), (y0 - 5) * Q, cw * Q, (h + 20) * Q), Key = "maskkind:" + k, Click = () => NewMask(k, null) });
+            b.Hits.Add(new Hit { R = new RectangleF(x0 * Q - S(2f), (y0 - 5) * Q, cw * Q, (h + 20) * Q), Key = "maskkind:" + k, Click = () => { maskArm = maskArm == k ? -1 : k; if (maskArm >= 0) Tell(k == 3 ? "NOW PAINT ON THE PHOTO" : "NOW DRAG ON THE PHOTO • OR CLICK TO DROP IT", null); Dirty(L.Panel); } });
         }
         b.Y = 5 + ((Mask.Names.Length + cols - 1) / cols) * (h + 20);
     }
@@ -1633,7 +1741,7 @@ sealed class MainForm : Form
             case Kind.Crop: CropGrab(e.Location); break;
             case Kind.Photo:
                 pan0 = pan;
-                if (Masking && !comparing && imgRect.Contains(e.Location)) MaskGrab(e.Location);
+                if (Masking && !comparing) { if (maskArm >= 0) DrawMask(e.Location); else MaskGrab(e.Location); }
                 break;
         }
     }
@@ -1701,6 +1809,18 @@ sealed class MainForm : Form
         Tell(kind == 3 ? "PAINT ON THE PHOTO" : "DRAG THE POINTS ON THE PHOTO", null);
     }
 
+    /// A kind is chosen: the mask is drawn by dragging, from anywhere over the screen (also beside the photo).
+    /// Linear: from where the fade starts to where it ends. Radial: from the middle out. Cone: from the tip, the way it points.
+    void DrawMask(Point p)
+    {
+        int k = maskArm; maskArm = -1;
+        NewMask(k, p);
+        var m = Cur; if (m == null) return;
+        if (k == 3) { if (imgRect.Contains(p)) MaskGrab(p); return; }
+        (drawU, drawV) = Into(p);
+        knob = "draw"; mask0 = m.Copy(); maskHold = true;
+    }
+
     // masks: a knob, or the brush
     void MaskGrab(Point p)
     {
@@ -1708,6 +1828,7 @@ sealed class MainForm : Form
         if (m == null || maskPick) return;
         if (m.Type == 3)
         {
+            if (!imgRect.Contains(p)) return;
             Keep(); var (u, v) = Into(p);
             m.Pts.Add(new List<double> { u, v }); knob = "paint"; maskHold = true; Changed(true); return;
         }
@@ -1729,6 +1850,18 @@ sealed class MainForm : Form
         Keep();
         var (u, v) = Into(p);
         if (knob == "paint") { var st = m.Pts[^1]; st.Add(u); st.Add(v); Changed(true); return; }
+        if (knob == "draw")
+        {
+            double ddx = u - drawU, ddy = v - drawV, d = Math.Sqrt(ddx * ddx + ddy * ddy), an = Math.Atan2(ddy, ddx) * 180 / Math.PI;
+            if (d < 0.004) return;
+            switch (m.Type)
+            {
+                case 0: m.U = (u + drawU) / 2; m.V = (v + drawV) / 2; m.A = an; m.Edge = (int)Math.Clamp(d / 2 / 0.42 * 100, 3, 100); break;
+                case 1: m.U = drawU; m.V = drawV; m.Rx = m.Ry = Math.Max(0.01, d); break;
+                case 2: m.U = drawU; m.V = drawV; m.A = an; m.Reach = Math.Max(0.02, d); break;
+            }
+            Changed(true); return;
+        }
         double dx = u - m.U, dy = v - m.V, ang = Math.Atan2(dy, dx) * 180 / Math.PI, dist = Math.Sqrt(dx * dx + dy * dy);
         double k = Math.PI / 180, ca = Math.Cos(m.A * k), sa = Math.Sin(m.A * k), along = dx * ca + dy * sa, across = -dx * sa + dy * ca;
         switch (knob)
@@ -1753,6 +1886,7 @@ sealed class MainForm : Form
         var old = hover; hover = e.Location;
         if (old.Y < TitleH || hover.Y < TitleH) Dirty(L.Title);
         if (Masking && Cur?.Type == 3) Dirty(L.Photo);
+        if (down == null) { var want = Masking && maskArm >= 0 && photoRect.Contains(e.Location) ? Cursors.Cross : Cursors.Default; if (Cursor != want) Cursor = want; }
         if (down == null || e.Button == MouseButtons.None) return;
         float dx = e.X - downAt.X, dy = e.Y - downAt.Y;
         if (button == MouseButtons.Right) return;

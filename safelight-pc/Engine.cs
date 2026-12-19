@@ -708,6 +708,18 @@ static class Engine
         return h;
     }
 
+    /// 64 bins each for red, green and blue (0…63, 64…127, 128…191), 0…1 against the tallest.
+    public static float[] HistogramRGB(Pix p)
+    {
+        var h = new float[192];
+        int step = Math.Max(1, p.W * p.H / 200000);
+        for (int i = 0; i < p.W * p.H; i += step) { int j = i * 4; h[p.D[j + 2] >> 2]++; h[64 + (p.D[j + 1] >> 2)]++; h[128 + (p.D[j] >> 2)]++; }
+        float m = 0; for (int i = 0; i < 192; i++) if (i % 64 != 0 && i % 64 != 63) m = Math.Max(m, h[i]);
+        if (m <= 0) m = Math.Max(1, h.Max());
+        for (int i = 0; i < 192; i++) h[i] = MathF.Min(1, MathF.Sqrt(h[i] / m));
+        return h;
+    }
+
     // MARK: files
 
     static readonly string[] magickFirst = { ".heic", ".heif", ".dng", ".avif", ".cr2", ".cr3", ".nef", ".arw", ".raf", ".rw2", ".orf" };
