@@ -41,6 +41,10 @@ sealed class MainForm : Form
     readonly List<(RectangleF r, int i)> libCells = new();
     int LibAt(Point p) { foreach (var (r, i) in libCells) if (r.Contains(p)) return i; return -1; }
     readonly List<string> recent = new();
+    // LINK: pairing question, the iPhone as a remote
+    TaskCompletionSource<bool> pairWait; string pairDevice = "", pairCode = ""; DateTime pairAt;
+    string remoteKey = ""; DateTime remoteAt, remoteSettle, stateAt; bool stateDirty; string phonePick = "";
+    int wholeW, wholeH, cropW, cropH;                      // sizes of the last pictures sent to the phone
     readonly Dictionary<string, Bitmap> thumbs = new();
     readonly Dictionary<string, Bitmap> cells = new();          // thumbs already cut to the cell, round corners
     readonly HashSet<string> thumbAsked = new();
@@ -129,6 +133,14 @@ sealed class MainForm : Form
         link = new LinkServer(store);
         link.Status += s => Ui(() => { Tell(s, null); Dirty(L.Screen, L.Title); });
         link.Progress += () => Ui(() => { if (screen == "backup") Dirty(L.Screen); });
+        link.LinkChanged += () => Ui(() => { if (link.Link == null) phonePick = ""; stateDirty = true; Sound.Play(link.Link != null ? "unfold" : "fold"); Invalidate(); });
+        link.Remote += m => Ui(() => OnRemote(m));
+        link.AskPair = (dev, code) =>
+        {
+            var tcs = new TaskCompletionSource<bool>();
+            Ui(() => { pairWait?.TrySetResult(false); pairWait = tcs; pairDevice = dev; pairCode = code; pairAt = DateTime.Now; Sound.Play("unfold"); try { Activate(); } catch { } Invalidate(); });
+            return tcs.Task;
+        };
         link.Arrived += p => Ui(() => { recent.Insert(0, p); if (recent.Count > 40) recent.RemoveAt(40); if (view == null) { var keep = Current; files.Insert(0, p); if (keep != null) sel = files.IndexOf(keep); Dirty(L.Strip); } Dirty(L.Title); });
         try { link.Start(); } catch (Exception e) { note = "PORT " + LinkServer.Port + " BUSY • " + e.Message.ToUpperInvariant(); noteAt = DateTime.Now; }
 
@@ -166,6 +178,9 @@ sealed class MainForm : Form
     /// Animations: the panel sliding, smooth scrolling, the running letters, messages going away.
     void Tick()
     {
+        if (stateDirty && link.Link != null && (DateTime.Now - stateAt).TotalMilliseconds > 90) { stateDirty = false; stateAt = DateTime.Now; SendState(); }
+        if (remoteSettle != default && (DateTime.Now - remoteSettle).TotalMilliseconds > 280) { remoteSettle = default; Changed(); }
+        if (pairWait != null && (DateTime.Now - pairAt).TotalSeconds > 90) { pairWait.TrySetResult(false); pairWait = null; Invalidate(); }
         float target = (page != "tools" || !hidden) ? 1 : 0;
         if (Math.Abs(panelIn - target) > 0.001f)
         {
@@ -293,6 +308,7 @@ sealed class MainForm : Form
         foreach (var t in lutThumbs.Values) t.Dispose();
         lutThumbs.Clear(); lutFor = "";
         info = Path.GetFileName(p).ToUpperInvariant();
+        stateDirty = true;
         Dirty(L.Strip, L.Title, L.Photo, L.Panel, L.Bar, L.Screen);
         if (Store.Videos.Contains(Path.GetExtension(p).ToLowerInvariant())) return;
         int ticket = ++renderTicket;
@@ -331,7 +347,7 @@ sealed class MainForm : Form
             Ui(() =>
             {
                 if (ticket != renderTicket) { bmp.Dispose(); return; }
-                shown?.Dispose(); shown = bmp; shownWhole = whole; hist = h; rgbHist = hr;
+                shown?.Dispose(); shown = bmp; shownWhole = whole; hist = h; rgbHist = hr; if (!quick) stateDirty = true;
                 Dirty(L.Photo, L.Panel);
             });
         });
@@ -359,7 +375,7 @@ sealed class MainForm : Form
         });
     }
 
-    void Changed(bool quick = false) { if (!quick) Remember(); Render(quick); Dirty(L.Panel, L.Bar, L.Screen); }
+    void Changed(bool quick = false) { if (!quick) Remember(); Render(quick); Dirty(L.Panel, L.Bar, L.Screen); stateDirty = true; }
     void Push() { undo.Add(recipe.Copy()); if (undo.Count > 100) undo.RemoveAt(0); redo.Clear(); Dirty(L.Screen); }
     void Step(string sound, Action a) { Push(); a(); if (sound != null) Sound.Play(sound); Changed(); }
 
@@ -659,6 +675,7 @@ sealed class MainForm : Form
         overlay.Clear(); hits = overlay;
         Prep(g);
         if (folderMenu) DrawMenu(g);
+        if (pairWait != null) DrawPair(g, W, H);
     }
 
     // MARK: title bar
@@ -689,10 +706,13 @@ sealed class MainForm : Form
             right -= kw;
         }
         right -= S(10f);
-        var lt = link.Phone.Length > 0 ? "● " + link.Phone.ToUpperInvariant() : "○ NO LINK";
+        bool linked = link.Link != null, lost = !linked && link.LostPhone.Length > 0 && (DateTime.Now - link.LostAt).TotalMinutes < 30;
+        bool remote = linked && (DateTime.Now - remoteAt).TotalSeconds < 4;
+        var lt = linked ? "● " + link.Link.Device.ToUpperInvariant() + (remote ? " • REMOTE" : "") : lost ? "○ " + link.LostPhone.ToUpperInvariant() + " • LOST" : "○ NO LINK";
         float lp = P(1.25f);
         right -= Dots.Width(lt, lp);
-        Dots.Draw(g, lt, right, cy - Dots.Height(lp) / 2, lp, link.Phone.Length > 0 ? Green : Dim);
+        Dots.Draw(g, lt, right, cy - Dots.Height(lp) / 2, lp, linked ? Green : lost ? Led : Dim);
+        hits.Add(new Hit { R = new RectangleF(right - S(4f), cy - S(11f), Dots.Width(lt, lp) + S(8f), S(22f)), Click = () => ShowScreen("backup") });
         right -= S(14f);
         right = TitlePill(g, right, cy, Sound.On ? "SOUND ON" : "SOUND OFF", Sound.On, Sound.Toggle, Color.FromArgb(242, 242, 242)).X - S(8f);
         right = TitlePill(g, right, cy, link.Busy ? "↓ BACKUP • " + link.NewFiles : "↓ BACKUP", screen == "backup" || link.Busy, () => ShowScreen("backup"), link.Busy ? Green : Color.FromArgb(242, 242, 242)).X - S(8f);
@@ -713,6 +733,181 @@ sealed class MainForm : Form
         else if (screen == "backup") DrawBackup(g, s);
         else DrawKeys(g, s);
         g.Restore(st);
+    }
+
+    // MARK: the linked iPhone
+
+    void DrawPair(Graphics g, float W, float H)
+    {
+        overlay.Add(new Hit { R = new RectangleF(0, 0, W, H), Key = "pairblock" });
+        using (var dim = new SolidBrush(Color.FromArgb(190, 0, 0, 0))) g.FillRectangle(dim, 0, 0, W, H);
+        float cw = S(440f), ch = S(250f);
+        var r = new RectangleF((W - cw) / 2, (H - ch) / 2, cw, ch);
+        using (var p = Round(r, S(18f))) { using (var b = new SolidBrush(Color.FromArgb(12, 12, 12))) g.FillPath(b, p); using var pen = new Pen(Color.FromArgb(80, 80, 80), S(1.2f)); g.DrawPath(pen, p); }
+        float tp = P(1.5f);
+        var head = pairDevice.ToUpperInvariant() + " WANTS TO LINK";
+        Dots.Draw(g, head, r.X + (cw - Dots.Width(head, tp)) / 2, r.Y + S(26f), tp, Lit);
+        var sub = "THE SAME CODE IS ON THE IPHONE";
+        Dots.Draw(g, sub, r.X + (cw - Dots.Width(sub, P(1.1f))) / 2, r.Y + S(52f), P(1.1f), Dim);
+        float bw = S(62f), gap = S(14f), x0 = r.X + (cw - (4 * bw + 3 * gap)) / 2, by = r.Y + S(80f);
+        for (int i = 0; i < 4; i++)
+        {
+            var cr = new RectangleF(x0 + i * (bw + gap), by, bw, S(78f));
+            using (var p = Round(cr, S(10f))) { using (var b = new SolidBrush(Color.FromArgb(4, 4, 4))) g.FillPath(b, p); using var pen = new Pen(Color.FromArgb(70, 70, 70), S(1f)); g.DrawPath(pen, p); }
+            var d = i < pairCode.Length ? pairCode[i].ToString() : "-";
+            Dots.Center(g, d, cr, P(4.2f), Led);
+        }
+        void Key(string t, float x, bool yes)
+        {
+            var kr = new RectangleF(x, r.Bottom - S(54f), S(130f), S(34f));
+            using (var p = Round(kr, kr.Height / 2))
+            {
+                using (var b = new SolidBrush(yes ? Green : Color.FromArgb(10, 10, 10))) g.FillPath(b, p);
+                using var pen = new Pen(yes ? Green : Color.FromArgb(90, 90, 90), S(1.2f)); g.DrawPath(pen, p);
+            }
+            Dots.Center(g, t, kr, P(1.4f), yes ? Color.Black : Lit);
+            overlay.Add(new Hit { R = kr, Click = () => { pairWait?.TrySetResult(yes); pairWait = null; Sound.Play(yes ? "save" : "fold"); Invalidate(); } });
+        }
+        Key("ALLOW", r.X + cw / 2 - S(140f), true);
+        Key("NO", r.X + cw / 2 + S(10f), false);
+    }
+
+    /// What the phone needs to draw its remote: the photo's place in the list, the tool, every value, masks and the crop frame.
+    void SendState()
+    {
+        var ses = link.Link; if (ses == null) return;
+        var masks = recipe.Masks.Select(m => new { type = m.Type, u = m.U, v = m.V, a = m.A, rx = m.Rx, ry = m.Ry, reach = m.Reach, edge = m.Edge, s = m.S, exp = m["EXP", 0], amt = m.Amt }).ToList();
+        float[] frame = { 0, 0, 1, 1 };
+        if (wholeW > 0) { var f = recipe.Frame(wholeW, wholeH); frame = new[] { f.X / wholeW, f.Y / wholeH, f.Width / wholeW, f.Height / wholeH }; }
+        ses.Send(new
+        {
+            t = "state", file = Current == null ? "" : Path.GetFileName(Current), i = sel, n = files.Count, group,
+            v = recipe.V, masks, sel = maskPick ? -1 : maskSel, frame, ratio = recipe.Ratio, free = recipe.Fw >= 0,
+            curve = mode.TryGetValue("CURVE", out var cm) ? cm : 0, zone = mode.TryGetValue("GRADING", out var gz) ? gz : 0,
+            aspect = cropH > 0 ? cropW / (double)cropH : 0, hist,
+        });
+    }
+
+    /// The edited photo, small, for the phone (whole = without the crop, for the CROP tool).
+    void SendPhoto(bool whole)
+    {
+        var ses = link.Link; if (ses == null || fast == null) return;
+        var r = recipe.Copy(); var src = fast; var lk = looks.ToList();
+        Task.Run(() =>
+        {
+            try
+            {
+                var o = Engine.Run(src, r, lk, !whole, null);
+                int w = o.W, h = o.H;
+                byte[] bytes;
+                using (var bmp = Engine.ToBitmap(o)) using (var ms = new MemoryStream()) { bmp.Save(ms, ImageFormat.Jpeg); bytes = ms.ToArray(); }
+                Ui(() => { if (whole) { wholeW = w; wholeH = h; } else { cropW = w; cropH = h; } stateDirty = true; });
+                ses.SendImage(new { t = "img", size = bytes.Length, whole, w, h }, bytes);
+            }
+            catch { }
+        });
+    }
+
+    void OnRemote(JsonElement m)
+    {
+        string t = m.TryGetProperty("t", out var tt) ? tt.GetString() : "";
+        double D(string k, double d = 0) => m.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.Number ? v.GetDouble() : d;
+        string Str(string k) => m.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : "";
+        void Tool(string g) { if (group != g || hidden || page != "tools" || screen != "edit") { screen = "edit"; page = "tools"; if (group == g) { hidden = false; Invalidate(); } else OpenGroup(g); } }
+        remoteAt = DateTime.Now; Dirty(L.Title);
+        switch (t)
+        {
+            case "hi": stateDirty = true; break;
+            case "pick": phonePick = Str("text"); Dirty(L.Screen); break;
+            case "group": { var g = Str("g"); if (Array.IndexOf(Engine.Groups, g) >= 0) Tool(g); stateDirty = true; break; }
+            case "mode": { var g = Str("g"); if (g.Length > 0) { mode[g] = (int)D("i"); Dirty(L.Panel); } break; }
+            case "set":
+            {
+                var k = Str("k"); int v = (int)Math.Round(D("v"));
+                if (k.Length == 0 || recipe[k] == v) break;
+                if (k != remoteKey || (DateTime.Now - remoteSettle).TotalSeconds > 1.5) Push();
+                recipe[k] = v; remoteKey = k; remoteSettle = DateTime.Now;
+                Changed(true);
+                break;
+            }
+            case "nav": if (files.Count > 0) Open(Math.Clamp(sel + (int)D("d"), 0, files.Count - 1)); break;
+            case "before": split = false; comparing = D("on") > 0; Dirty(L.Photo, L.Screen); break;
+            case "undo": Undo(); break;
+            case "redo": Redo(); break;
+            case "save": Export(store.Edits, "SAVED IN EDITS"); break;
+            case "photo": SendPhoto(D("whole") > 0); break;
+            case "rotate": Tool("CROP"); Step("rotate", () => recipe.Turn()); break;
+            case "flip": Tool("CROP"); Step("flip", () => recipe.Mirror()); break;
+            case "ratio":
+            {
+                int i = Math.Clamp((int)D("i"), 0, Engine.Ratios.Length - 1);
+                Tool("CROP"); Step("tab1", () => { recipe.SquareUp(); recipe.Ratio = i; });
+                break;
+            }
+            case "freecrop":
+                Tool("CROP"); if (wholeW > 0) Step("tab1", () => recipe.Loosen(wholeW, wholeH, false));
+                break;
+            case "crop":
+            {
+                if (wholeW <= 0) break;
+                Tool("CROP");
+                float W = wholeW, H = wholeH;
+                var f = new RectangleF((float)(D("x") * W), (float)(D("y") * H), (float)(D("w") * W), (float)(D("h") * H));
+                if (D("start") > 0) Push();
+                recipe.Place(f, W, H); remoteSettle = DateTime.Now; remoteKey = "crop";
+                Changed(true);
+                break;
+            }
+            case "mask":
+            {
+                Tool("MASK");
+                var op = Str("op");
+                double asp = cropH > 0 ? cropW / (double)cropH : 1;
+                double u0 = D("x0") * asp, v0 = D("y0"), u1 = D("x1") * asp, v1 = D("y1");
+                var mm = Cur;
+                switch (op)
+                {
+                    case "new":
+                    {
+                        int k = Math.Clamp((int)D("kind"), 0, 3);
+                        Push();
+                        var nm = new Mask { Type = k, U = u0, V = v0 };
+                        nm.Set["EXP"] = 10;
+                        if (k == 0) { nm.A = 90; nm.Edge = 60; }
+                        if (k == 1) { nm.Rx = 0.2; nm.Ry = 0.2; }
+                        if (k == 2) { nm.A = 90; nm.Reach = 0.5; }
+                        if (k == 3) nm.Pts.Add(new List<double> { u0, v0 });
+                        recipe.Masks.Add(nm); maskSel = recipe.Masks.Count - 1; maskPick = false; maskTab = k == 3 ? 0 : 1; maskShow = true;
+                        Changed(true); remoteSettle = DateTime.Now;
+                        break;
+                    }
+                    case "draw":
+                    {
+                        if (mm == null) break;
+                        double dx = u1 - u0, dy = v1 - v0, d = Math.Sqrt(dx * dx + dy * dy), an = Math.Atan2(dy, dx) * 180 / Math.PI;
+                        if (d < 0.004) break;
+                        switch (mm.Type)
+                        {
+                            case 0: mm.U = (u0 + u1) / 2; mm.V = (v0 + v1) / 2; mm.A = an; mm.Edge = (int)Math.Clamp(d / 2 / 0.42 * 100, 3, 100); break;
+                            case 1: mm.U = u0; mm.V = v0; mm.Rx = mm.Ry = Math.Max(0.01, d); break;
+                            case 2: mm.U = u0; mm.V = v0; mm.A = an; mm.Reach = Math.Max(0.02, d); break;
+                            case 3: if (mm.Pts.Count == 0) mm.Pts.Add(new List<double>()); mm.Pts[^1].Add(u1); mm.Pts[^1].Add(v1); break;
+                        }
+                        Changed(true); remoteSettle = DateTime.Now;
+                        break;
+                    }
+                    case "stroke": if (mm != null && mm.Type == 3) { Push(); mm.Pts.Add(new List<double> { u0, v0 }); Changed(true); remoteSettle = DateTime.Now; } break;
+                    case "move":
+                        if (mm == null) break;
+                        if (D("start") > 0) Push();
+                        mm.U = u0; mm.V = v0; Changed(true); remoteSettle = DateTime.Now;
+                        break;
+                    case "select": { int i = (int)D("i"); if (i >= 0 && i < recipe.Masks.Count) { maskSel = i; maskPick = false; } else maskPick = true; Dirty(L.Panel, L.Photo); stateDirty = true; break; }
+                    case "delete": if (mm != null) { int i = maskSel; Step("fold", () => recipe.Masks.RemoveAt(i)); maskSel = Math.Max(0, maskSel - 1); maskPick = recipe.Masks.Count == 0; } break;
+                }
+                break;
+            }
+        }
     }
 
     // MARK: LIBRARY (all photos as a grid) and BACKUP (what the iPhone is sending)
@@ -799,8 +994,9 @@ sealed class MainForm : Form
         y += Dots.Height(hp) + S(26f);
 
         // state
-        string state = link.Busy ? "● RECEIVING FROM " + link.Phone.ToUpperInvariant() : link.Phone.Length > 0 ? "● " + link.Phone.ToUpperInvariant() + " • READY" : "○ WAITING FOR THE IPHONE";
-        Dots.Draw(g, state, x, y, P(1.6f), link.Busy ? Green : link.Phone.Length > 0 ? Lit : Dim);
+        bool lk = link.Link != null, lost = !lk && link.LostPhone.Length > 0;
+        string state = link.Busy ? "● RECEIVING FROM " + link.Phone.ToUpperInvariant() : lk ? "● " + link.Link.Device.ToUpperInvariant() + " • LINKED" : lost ? "○ " + link.LostPhone.ToUpperInvariant() + " • LINK LOST • WAITING FOR IT" : "○ WAITING FOR THE IPHONE";
+        Dots.Draw(g, state, x, y, P(1.6f), link.Busy ? Green : lk ? Green : lost ? Led : Dim);
         y += Dots.Height(P(1.6f)) + S(18f);
 
         // progress: a row of LED dots
@@ -831,8 +1027,28 @@ sealed class MainForm : Form
         SmallPill(g, x2, y + S(11f), showIP ? "HIDE IP" : "SHOW IP", showIP, ToggleIP);
         y = Math.Max(yb, y + S(40f));
 
-        // how
-        Dots.Draw(g, "ON THE IPHONE: OSUMIKA → FILE → BACKUP • WHOLE LIBRARY, AN ALBUM OR PICK PHOTOS • KEEP THE APP OPEN", x, y, P(1.15f), Dim);
+        // the linked phone: start / stop from here
+        if (link.Link != null)
+        {
+            if (phonePick.Length > 0) { Dots.Draw(g, "PHONE HAS PICKED: " + phonePick.ToUpperInvariant(), x, y, lp, Led); y += lh; }
+            var b1 = SmallPill(g, x, y + S(11f), "BACKUP NOW", !link.Busy, () => link.Link?.Send(new { t = "cmd", @do = "backup" }));
+            SmallPill(g, b1.Right + S(8f), y + S(11f), "STOP", false, () => link.Link?.Send(new { t = "cmd", @do = "stop" }));
+            y += S(36f);
+        }
+        // how + QR for the phone
+        Dots.Draw(g, "ON THE IPHONE: OSUMIKA → FILE → BACKUP • OR SCAN THE CODE • KEEP THE APP OPEN", x, y, P(1.15f), Dim);
+        {
+            var qr = Qr.Make("osmk:" + LinkServer.Address() + ":" + LinkServer.Port + ":" + Environment.MachineName);
+            if (qr != null)
+            {
+                int qn = qr.GetLength(0); float box = S(150f), cell = MathF.Floor((box - S(16f)) / qn), qx = s.Right - pad - box, qy = s.Y + S(76f);
+                using (var wb = new SolidBrush(Color.White)) using (var p = Round(new RectangleF(qx, qy, box, box), S(10f))) g.FillPath(wb, p);
+                float ox = qx + (box - cell * qn) / 2, oy = qy + (box - cell * qn) / 2;
+                using var kb = new SolidBrush(Color.Black);
+                for (int qr0 = 0; qr0 < qn; qr0++) for (int qc = 0; qc < qn; qc++) if (qr[qr0, qc]) g.FillRectangle(kb, ox + qc * cell, oy + qr0 * cell, cell, cell);
+                Dots.Draw(g, "SCAN WITH OSUMIKA", qx + (box - Dots.Width("SCAN WITH OSUMIKA", P(1f))) / 2, qy + box + S(8f), P(1f), Dim);
+            }
+        }
         y += S(34f);
 
         // the last ones that came in
@@ -1252,9 +1468,22 @@ sealed class MainForm : Form
         Row("PC", Environment.MachineName);
         Row("IP", showIP ? LinkServer.Address() : "• • • •");
         Row("PORT", LinkServer.Port.ToString());
-        Row("PHONE", link.Phone.Length > 0 ? link.Phone : "NOT LINKED");
+        Row("PHONE", link.Link != null ? link.Link.Device : "NOT LINKED");
+        Row("NETWORK", LinkServer.OnHotspot ? "IPHONE HOTSPOT" : "WI-FI / LAN");
         b.Y += 3;
         Flow(b, new (string, bool, Action)[] { (showIP ? "HIDE IP" : "SHOW IP", showIP, ToggleIP) });
+        Sect("IPHONES ALLOWED");
+        List<KeyValuePair<string, string>> known; lock (link.Paired) known = link.Paired.ToList();
+        if (known.Count == 0) { b.Body.Text("NONE YET (THE FIRST LINK ASKS HERE)", 0, b.Y, EPix.Low); b.Y += 12; }
+        foreach (var kv in known)
+        {
+            var id = kv.Key;
+            b.Body.Text(Dots.Fit(kv.Value.ToUpperInvariant(), b.C - 50, 1), 0, b.Y + 3, EPix.On);
+            int fw = EPix.W("FORGET") + 11, fx = b.C - fw;
+            b.Body.Ring(fx, b.Y, fw, 13, EPix.Low); b.Body.Text("FORGET", fx + 5, b.Y + 3, EPix.On);
+            b.Hits.Add(new Hit { R = new RectangleF(fx * Q, b.Y * Q - S(3f), fw * Q, 13 * Q + S(6f)), Click = () => { link.Forget(id); Sound.Play("fold"); Invalidate(); } });
+            b.Y += 17;
+        }
         Sect("BACKUP FOLDER");
         Row("TO", store.Root.Length == 0 ? "NOT CHOSEN" : store.Root);
         b.Y += 3;

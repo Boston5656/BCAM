@@ -147,7 +147,81 @@ sealed class LinkServer
     public int Total, Index, NewFiles; public long Bytes; public string Now = ""; public DateTime Started;
     public double Speed => Busy && Bytes > 0 ? Bytes / 1048576.0 / Math.Max(1, (DateTime.Now - Started).TotalSeconds) : 0;
 
-    public LinkServer(Store s) { store = s; }
+    public LinkServer(Store s) { store = s; LoadPaired(); }
+
+    // MARK: the LINK line: one iPhone stays connected (pairing, remote control, BACKUP NOW from the PC)
+
+    public Session Link;                                   // the iPhone linked right now, or null
+    public event Action LinkChanged;
+    public event Action<JsonElement> Remote;               // a command from the linked iPhone
+    public Func<string, string, Task<bool>> AskPair;       // (device, code) → allowed?
+    public string LostPhone = ""; public DateTime LostAt;
+    public readonly Dictionary<string, string> Paired = new();     // iPhone id → name
+    static string PairFile => Path.Combine(Store.ConfigDir, "paired.json");
+
+    void LoadPaired()
+    {
+        try { foreach (var kv in JsonSerializer.Deserialize<Dictionary<string, string>>(File.ReadAllText(PairFile))) Paired[kv.Key] = kv.Value; } catch { }
+    }
+    void SavePaired()
+    {
+        try { Directory.CreateDirectory(Store.ConfigDir); lock (Paired) File.WriteAllText(PairFile, JsonSerializer.Serialize(Paired)); } catch { }
+    }
+    public void Forget(string id)
+    {
+        lock (Paired) Paired.Remove(id);
+        SavePaired();
+        if (Link?.Id == id) Link.Close();
+    }
+
+    public long Free()
+    {
+        try { return store.Root.Length == 0 ? 0 : new DriveInfo(Path.GetPathRoot(store.Root)).AvailableFreeSpace; } catch { return 0; }
+    }
+
+    /// When the PC is on the iPhone's own hotspot (172.20.10.x) it says so in SETTINGS.
+    public static bool OnHotspot => Address().StartsWith("172.20.10.");
+
+    void ServeLink(TcpClient c, Stream s, JsonDocument hello)
+    {
+        var r = hello.RootElement;
+        string id = r.TryGetProperty("id", out var i) ? i.GetString() ?? "" : "";
+        string dev = r.TryGetProperty("device", out var d) ? d.GetString() ?? "IPHONE" : "IPHONE";
+        string code = r.TryGetProperty("code", out var cd) ? cd.GetString() ?? "" : "";
+        bool known; lock (Paired) known = id.Length > 0 && Paired.ContainsKey(id);
+        if (!known)
+        {
+            Say(s, new { t = "pair" });
+            bool ok = false;
+            try { var ask = AskPair?.Invoke(dev, code); if (ask != null && ask.Wait(TimeSpan.FromSeconds(90))) ok = ask.Result; } catch { }
+            if (!ok) { Say(s, new { t = "denied" }); return; }
+            lock (Paired) Paired[id] = dev;
+            SavePaired();
+        }
+        var ses = new Session(c) { Device = dev, Id = id };
+        var old = Link; Link = ses; old?.Close();
+        Phone = dev; LostPhone = "";
+        ses.Send(new { t = "ok", name = Environment.MachineName, dest = store.Root, free = Free() });
+        LinkChanged?.Invoke();
+        try
+        {
+            c.ReceiveTimeout = 15000;                         // the phone says "ping" every few seconds
+            while (true)
+            {
+                var m = ReadLine(s);
+                if (m == null) break;
+                var t = m.RootElement.TryGetProperty("t", out var tt) ? tt.GetString() : "";
+                if (t == "ping") { ses.Send(new { t = "pong" }); continue; }
+                if (t == "bye") break;
+                Remote?.Invoke(m.RootElement.Clone());
+            }
+        }
+        catch { }
+        finally
+        {
+            if (Link == ses) { Link = null; LostPhone = dev; LostAt = DateTime.Now; LinkChanged?.Invoke(); }
+        }
+    }
 
     public void Start()
     {
@@ -183,6 +257,7 @@ sealed class LinkServer
                 switch (t)
                 {
                     case "hello":
+                        if (m.RootElement.TryGetProperty("mode", out var md) && md.GetString() == "link") { ServeLink(c, s, m); return; }
                         Phone = m.RootElement.TryGetProperty("device", out var dv) ? dv.GetString() : "IPHONE";
                         Status?.Invoke("● LINK " + Phone.ToUpperInvariant());
                         Busy = true; Total = 0; Index = 0; NewFiles = 0; Bytes = 0; Now = ""; Started = DateTime.Now; Progress?.Invoke();
@@ -352,4 +427,32 @@ static class Bonjour
         }
         catch { Ok = false; }
     }
+}
+
+
+/// The open line to the linked iPhone. Writes go straight to the socket (reads happen on another thread).
+sealed class Session
+{
+    readonly TcpClient c; readonly NetworkStream ns; readonly object w = new();
+    public string Device = "", Id = "";
+    public Session(TcpClient client) { c = client; ns = client.GetStream(); }
+
+    public void Send(object o)
+    {
+        lock (w)
+        {
+            try { var d = JsonSerializer.SerializeToUtf8Bytes(o); ns.Write(d); ns.WriteByte((byte)'\n'); ns.Flush(); } catch { }
+        }
+    }
+
+    /// A picture for the phone: a line with its size, then the JPEG bytes.
+    public void SendImage(object head, byte[] jpg)
+    {
+        lock (w)
+        {
+            try { var d = JsonSerializer.SerializeToUtf8Bytes(head); ns.Write(d); ns.WriteByte((byte)'\n'); ns.Write(jpg); ns.Flush(); } catch { }
+        }
+    }
+
+    public void Close() { try { c.Close(); } catch { } }
 }

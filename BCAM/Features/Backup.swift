@@ -385,6 +385,9 @@ struct BackupPage: View {
     @State private var typed = UserDefaults.standard.string(forKey: "osmk.link.ip") ?? ""
     @State private var access = PHPhotoLibrary.authorizationStatus(for: .readWrite)
     @State private var picking = false
+    @StateObject private var link = LinkSession()
+    @State private var remote = false
+    @State private var scanning = false
 
     var body: some View {
         GeometryReader { g in
@@ -403,9 +406,11 @@ struct BackupPage: View {
                             note("Photos: only some photos are allowed. For the whole library choose Full Access in Settings › Privacy › Photos › OSUMIKA.", red: true)
                         }
                         head("1  PC")
-                        if finder.found.isEmpty { note(finder.state == "LOOKING" ? "LOOKING FOR SAFELIGHT ON THIS WI-FI…" : finder.state, red: finder.state != "LOOKING") }
+                        if pc != nil { linkCard }
+                        if finder.found.isEmpty { note(finder.state == "LOOKING" ? "LOOKING FOR SAFELIGHT ON THIS WI-FI (OR THE IPHONE HOTSPOT)…" : finder.state, red: finder.state != "LOOKING") }
                         ForEach(finder.found) { p in choice(p.name, on: pc?.id == p.id) { pc = p } }
                         HStack(spacing: 10) {
+                            if QRScanner.ready { PageKey(text: "SCAN QR") { scanning = true } }
                             PageKey(text: "BY IP") { asking = true }
                             if let p = pc, !finder.found.contains(p) { Text(p.name).font(Theme.dot(12)).foregroundStyle(Theme.lit) }
                         }
@@ -443,7 +448,9 @@ struct BackupPage: View {
                     PageKey(text: "STOP", on: true) { job.stop() }.frame(maxWidth: .infinity)
                 } else {
                     HStack(spacing: 10) {
+                        if job.line == "LINK LOST", let p = pc { PageKey(text: "RESUME", on: true) { job.run(to: p, scope: scope) } }
                         PageKey(text: "BACKUP", on: pc != nil) { if let p = pc { job.run(to: p, scope: scope) } }
+                        if link.linked { PageKey(text: "REMOTE") { remote = true } }
                         PageKey(text: "SEND TO PC") { if pc != nil { picking = true } }
                         PageKey(text: "GET FROM PC") { if let p = pc { job.receive(from: p) } }
                     }
@@ -455,6 +462,10 @@ struct BackupPage: View {
         .background(Color(white: 0.03))
         .ignoresSafeArea()
         .onAppear {
+            link.onCommand = { c in
+                if c == "backup", let p = pc, !job.running { job.run(to: p, scope: scope) }
+                if c == "stop" { job.stop() }
+            }
             finder.start(); albums = BackupJob.albums()
             // sizes: small albums first (they finish fast), the whole library last
             let ids = albums.sorted { ($0.id.isEmpty ? Int.max : $0.count) < ($1.id.isEmpty ? Int.max : $1.count) }.map(\.id)
@@ -465,7 +476,18 @@ struct BackupPage: View {
                 }
             }
         }
-        .onDisappear { finder.stop() }
+        .onDisappear { finder.stop(); link.disconnect() }
+        .onChange(of: pc) { _, p in if let p { link.connect(p) } }
+        .onChange(of: summary()) { _, t in link.send(["t": "pick", "text": t.components(separatedBy: " • PHOTOS ONLY").first ?? t]) }
+        .onChange(of: link.phase) { _, ph in if ph == .linked { link.send(["t": "pick", "text": summary().components(separatedBy: " • PHOTOS ONLY").first ?? "" ]) } }
+        .fullScreenCover(isPresented: $remote) { RemotePage(link: link) { remote = false } }
+        .sheet(isPresented: $scanning) {
+            QRScanner { text in
+                scanning = false
+                if let p = QRScanner.pc(text) { pc = p; Haptics.tap(); Sounds.shared.safe("save") }
+            }
+            .ignoresSafeArea()
+        }
         .sheet(isPresented: $picking) {
             PhotoPicker { ids in
                 picking = false
@@ -478,6 +500,41 @@ struct BackupPage: View {
             Button("OK") { UserDefaults.standard.set(typed, forKey: "osmk.link.ip"); pc = LinkFinder.manual(typed) }
             Button("CANCEL", role: .cancel) {}
         } message: { Text("Shown at the bottom of Safelight for Windows") }
+    }
+
+    /// The PC we talk to: linking, the code to check, linked, or lost.
+    @ViewBuilder private var linkCard: some View {
+        let ph = link.phase
+        HStack(alignment: .center, spacing: 12) {
+            Circle().fill(ph == .linked ? Color.green : (ph == .lost || ph == .pairing ? Color.orange : Color(white: 0.4))).frame(width: 10, height: 10)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(link.pcName.isEmpty ? (pc?.name ?? "") : link.pcName).font(Theme.dot(13)).foregroundStyle(Theme.lit)
+                Text(cardLine(ph)).font(.system(size: 10, design: .monospaced)).foregroundStyle(ph == .linked ? Color.green : Color.orange)
+            }
+            Spacer()
+            if ph == .pairing {
+                HStack(spacing: 6) {
+                    ForEach(0..<link.code.count, id: \.self) { i in
+                        Text(String(Array(link.code)[i])).font(Theme.dot(26)).foregroundStyle(Color.orange)
+                            .frame(width: 38, height: 48).background(RoundedRectangle(cornerRadius: 8).fill(Color(white: 0.06)))
+                    }
+                }
+            }
+        }
+        .padding(12)
+        .background(RoundedRectangle(cornerRadius: 12).fill(Color(white: 0.05)))
+        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color(white: 0.15)))
+    }
+
+    private func cardLine(_ ph: LinkSession.Phase) -> String {
+        switch ph {
+        case .connecting: return "LINKING…"
+        case .pairing: return "CHECK THIS CODE ON THE PC, THEN PRESS ALLOW THERE"
+        case .linked: return "LINKED • " + (link.dest.isEmpty ? "PICK A FOLDER ON THE PC" : link.dest) + (link.free > 0 ? " • " + ByteCountFormatter.string(fromByteCount: link.free, countStyle: .file) + " FREE" : "")
+        case .lost: return "LINK LOST • LOOKING AGAIN…"
+        case .denied: return "THE PC SAID NO"
+        case .idle: return ""
+        }
     }
 
     /// What BACKUP will do, in one line.
