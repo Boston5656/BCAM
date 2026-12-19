@@ -143,7 +143,10 @@ final class BackupJob: ObservableObject {
     enum Scope: Hashable { case all, album(String) }
     @Published private(set) var running = false
     @Published private(set) var line = "READY"
-    @Published private(set) var done = 0, skipped = 0, failed = 0, total = 0
+    @Published private(set) var done = 0
+    @Published private(set) var skipped = 0
+    @Published private(set) var failed = 0
+    @Published private(set) var total = 0
     @Published private(set) var current = ""
     @Published private(set) var bytes: Int64 = 0
     @Published private(set) var pcName = ""
