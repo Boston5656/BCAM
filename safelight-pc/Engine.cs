@@ -21,7 +21,16 @@ static class Core
     [DllImport("osmk_core.dll", CallingConvention = CallingConvention.Cdecl)]
     static extern void bc_edit_cube(float[] v, int n, float[] output);
 
+    [DllImport("osmk_core.dll", CallingConvention = CallingConvention.Cdecl)]
+    static extern float bc_edit_curve(float[] p, float x);
+
     public static bool Ready = true;
+
+    /// The tone curve through its five points, exactly as on the phone.
+    public static float Curve(float[] p, float x)
+    {
+        try { return bc_edit_curve(p, x); } catch { return x; }
+    }
 
     public static float[] Cube(float[] v, int n)
     {
@@ -579,6 +588,12 @@ static class Engine
         c.CopyPixels(System.Windows.Int32Rect.Empty, d.Scan0, d.Stride * d.Height, d.Stride);
         bmp.UnlockBits(d);
         return bmp;
+    }
+
+    /// "4032×3024" without decoding the picture.
+    public static string Size(string path)
+    {
+        try { var i = new MagickImageInfo(path); return $"{i.Width}×{i.Height}"; } catch { return ""; }
     }
 
     public static void SaveJpeg(Bitmap b, string path)
