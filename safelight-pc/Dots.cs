@@ -119,7 +119,7 @@ static class Dots
         foreach (var kv in raw) { var b = new bool[35]; for (int i = 0; i < 35; i++) b[i] = kv.Value[i] == '1'; table[kv.Key[0]] = b; }
     }
 
-    static bool[] Glyph(char c)
+    internal static bool[] Glyph(char c)
     {
         if (c == '\u2212' || c == '\u2014' || c == '\u2013') c = '-';
         if (table.TryGetValue(c, out var g)) return g;
