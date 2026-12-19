@@ -537,6 +537,14 @@ struct BackupPage: View {
             }
         }
         .padding(12)
+        .overlay(alignment: .bottomLeading) {
+            if ph == .pairing {
+                Text("ONLY ON YOUR OWN PC • NEVER SHARE THIS CODE OR SEND A SCREENSHOT OF IT")
+                    .font(.system(size: 9, weight: .semibold, design: .monospaced)).foregroundStyle(Color.orange)
+                    .padding(.leading, 34).padding(.bottom, 4)
+            }
+        }
+        .padding(.bottom, ph == .pairing ? 12 : 0)
         .background(RoundedRectangle(cornerRadius: 12).fill(Color(white: 0.05)))
         .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color(white: 0.15)))
     }

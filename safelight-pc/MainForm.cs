@@ -181,6 +181,7 @@ sealed class MainForm : Form
         if (stateDirty && link.Link != null && (DateTime.Now - stateAt).TotalMilliseconds > 90) { stateDirty = false; stateAt = DateTime.Now; SendState(); }
         if (remoteSettle != default && (DateTime.Now - remoteSettle).TotalMilliseconds > 280) { remoteSettle = default; Changed(); }
         if (showIP && (DateTime.Now - ipAt).TotalMinutes >= 2) { showIP = false; Invalidate(); }
+        if (qrShow && (DateTime.Now - qrAt).TotalMinutes >= 2) { qrShow = false; Invalidate(); }
         if (pairWait != null && (DateTime.Now - pairAt).TotalSeconds > 90) { pairWait.TrySetResult(false); pairWait = null; Invalidate(); }
         float target = (page != "tools" || !hidden) ? 1 : 0;
         if (Math.Abs(panelIn - target) > 0.001f)
@@ -550,12 +551,36 @@ sealed class MainForm : Form
     }
 
     /// The IP is private: showing it asks first (with a warning), and it hides again by itself after 2 minutes.
-    bool ipAsk; DateTime ipAt;
+    bool ipAsk, qrShow; DateTime ipAt, qrAt;
     void ToggleIP()
     {
         if (showIP) { showIP = false; Sound.Play("fold"); }
         else { ipAsk = true; Sound.Play("unfold"); }
         Invalidate();
+    }
+
+    /// The QR in the middle of the screen, big, on a dark veil; what not to do with it underneath. Click anywhere = close.
+    void DrawQrPop(Graphics g, float W, float H)
+    {
+        overlay.Add(new Hit { R = new RectangleF(0, 0, W, H), Key = "qrpop", Click = () => { qrShow = false; Sound.Play("fold"); Invalidate(); } });
+        using (var dim = new SolidBrush(Color.FromArgb(225, 0, 0, 0))) g.FillRectangle(dim, 0, 0, W, H);
+        var qr = Qr.Make("osmk:" + LinkServer.Address() + ":" + LinkServer.Port + ":" + Environment.MachineName);
+        float box = MathF.Floor(Math.Min(W, H) * 0.42f), qx = (W - box) / 2, qy = H * 0.5f - box * 0.62f;
+        if (qr != null)
+        {
+            int qn = qr.GetLength(0); float cell = MathF.Floor(box / (qn + 8));
+            float side = cell * (qn + 8); qx = MathF.Round((W - side) / 2); box = side;
+            using (var wb = new SolidBrush(Color.White)) g.FillRectangle(wb, qx, qy, side, side);
+            using var kb = new SolidBrush(Color.Black);
+            for (int r = 0; r < qn; r++) for (int c = 0; c < qn; c++) if (qr[r, c]) g.FillRectangle(kb, qx + (c + 4) * cell, qy + (r + 4) * cell, cell, cell);
+        }
+        float y = qy + box + S(26f), lp = P(1.35f);
+        void Line(string t, Color c, float p) { Dots.Draw(g, t, (W - Dots.Width(t, p)) / 2, y, p, c); y += Dots.Height(p) + S(12f); }
+        Line("SCAN WITH OSUMIKA ON YOUR OWN IPHONE", Lit, P(1.6f));
+        y += S(6f);
+        Line("THIS CODE HOLDS YOUR PC'S PRIVATE IP ADDRESS.", Led, lp);
+        Line("DON'T SHOW IT, SCREENSHOT IT, STREAM IT OR SEND IT TO ANYONE.", Color.FromArgb(220, 220, 220), lp);
+        Line("IT CLOSES BY ITSELF AFTER 2 MINUTES • CLICK ANYWHERE TO CLOSE", Dim, P(1.15f));
     }
 
     void DrawIpAsk(Graphics g, float W, float H)
@@ -713,6 +738,7 @@ sealed class MainForm : Form
         if (folderMenu) DrawMenu(g);
         if (pairWait != null) DrawPair(g, W, H);
         else if (ipAsk) DrawIpAsk(g, W, H);
+        else if (qrShow) DrawQrPop(g, W, H);
     }
 
     // MARK: title bar
@@ -778,7 +804,7 @@ sealed class MainForm : Form
     {
         overlay.Add(new Hit { R = new RectangleF(0, 0, W, H), Key = "pairblock" });
         using (var dim = new SolidBrush(Color.FromArgb(190, 0, 0, 0))) g.FillRectangle(dim, 0, 0, W, H);
-        float cw = S(440f), ch = S(250f);
+        float cw = S(480f), ch = S(300f);
         var r = new RectangleF((W - cw) / 2, (H - ch) / 2, cw, ch);
         using (var p = Round(r, S(18f))) { using (var b = new SolidBrush(Color.FromArgb(12, 12, 12))) g.FillPath(b, p); using var pen = new Pen(Color.FromArgb(80, 80, 80), S(1.2f)); g.DrawPath(pen, p); }
         float tp = P(1.5f);
@@ -805,6 +831,8 @@ sealed class MainForm : Form
             Dots.Center(g, t, kr, P(1.4f), yes ? Color.Black : Lit);
             overlay.Add(new Hit { R = kr, Click = () => { pairWait?.TrySetResult(yes); pairWait = null; Sound.Play(yes ? "save" : "fold"); Invalidate(); } });
         }
+        foreach (var (wl, wy) in new[] { ("ALLOW ONLY IF THIS IS YOUR OWN IPHONE.", S(170f)), ("NEVER SHARE THIS CODE OR READ IT OUT TO ANYONE.", S(188f)) })
+            Dots.Draw(g, wl, r.X + (cw - Dots.Width(wl, P(1.05f))) / 2, r.Y + wy, P(1.05f), Led);
         Key("ALLOW", r.X + cw / 2 - S(140f), true);
         Key("NO", r.X + cw / 2 + S(10f), false);
     }
@@ -1099,7 +1127,8 @@ sealed class MainForm : Form
         Dots.Draw(g, "THIS PC", x2, y, lp, Dim); y += lh;
         Dots.Draw(g, Environment.MachineName.ToUpperInvariant() + " • PORT " + LinkServer.Port, x2, y, lp, Lit); y += lh;
         Dots.Draw(g, "IP " + (showIP ? LinkServer.Address() : "• • • •"), x2, y, lp, Lit); y += lh - S(6f);
-        SmallPill(g, x2, y + S(11f), showIP ? "HIDE IP" : "SHOW IP", showIP, ToggleIP);
+        var ipk = SmallPill(g, x2, y + S(11f), showIP ? "HIDE IP" : "SHOW IP", showIP, ToggleIP);
+        SmallPill(g, ipk.Right + S(8f), y + S(11f), "SHOW QR", false, () => { qrShow = true; qrAt = DateTime.Now; Sound.Play("unfold"); });
         y = Math.Max(yb, y + S(40f));
 
         // the linked phone: start / stop from here
@@ -1111,29 +1140,7 @@ sealed class MainForm : Form
             y += S(36f);
         }
         // how + QR for the phone
-        Dots.Draw(g, "ON THE IPHONE: OSUMIKA → FILE → BACKUP • OR SCAN THE CODE • KEEP THE APP OPEN", x, y, P(1.15f), Dim);
-        {
-            var qr = showIP ? Qr.Make("osmk:" + LinkServer.Address() + ":" + LinkServer.Port + ":" + Environment.MachineName) : null;
-            if (!showIP)
-            {
-                // the code holds the IP: hidden the same way
-                float box = S(150f), qx = s.Right - pad - box, qy = s.Y + S(76f);
-                var qrr = new RectangleF(qx, qy, box, box);
-                using (var p = Round(qrr, S(10f))) { using (var bb = new SolidBrush(Color.FromArgb(14, 14, 14))) g.FillPath(bb, p); using var pen = new Pen(Color.FromArgb(70, 70, 70), S(1f)) { DashStyle = DashStyle.Dot }; g.DrawPath(pen, p); }
-                Dots.Center(g, "QR HIDDEN", new RectangleF(qx, qy + box / 2 - S(22f), box, S(20f)), P(1.1f), Dim);
-                Dots.Center(g, "SHOW IP TO SEE IT", new RectangleF(qx, qy + box / 2 + S(2f), box, S(20f)), P(1f), Dim);
-                hits.Add(new Hit { R = qrr, Click = ToggleIP });
-            }
-            if (qr != null)
-            {
-                int qn = qr.GetLength(0); float box = S(150f), cell = MathF.Floor((box - S(16f)) / qn), qx = s.Right - pad - box, qy = s.Y + S(76f);
-                using (var wb = new SolidBrush(Color.White)) using (var p = Round(new RectangleF(qx, qy, box, box), S(10f))) g.FillPath(wb, p);
-                float ox = qx + (box - cell * qn) / 2, oy = qy + (box - cell * qn) / 2;
-                using var kb = new SolidBrush(Color.Black);
-                for (int qr0 = 0; qr0 < qn; qr0++) for (int qc = 0; qc < qn; qc++) if (qr[qr0, qc]) g.FillRectangle(kb, ox + qc * cell, oy + qr0 * cell, cell, cell);
-                Dots.Draw(g, "SCAN WITH OSUMIKA", qx + (box - Dots.Width("SCAN WITH OSUMIKA", P(1f))) / 2, qy + box + S(8f), P(1f), Dim);
-            }
-        }
+        Dots.Draw(g, "ON THE IPHONE: OSUMIKA → FILE → BACKUP • OR SHOW QR HERE AND SCAN IT • KEEP THE APP OPEN", x, y, P(1.15f), Dim);
         y += S(34f);
 
         // the last ones that came in
