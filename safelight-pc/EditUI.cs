@@ -33,19 +33,19 @@ sealed class EPix
     }
 
     public void Set(int x, int y, byte i) { if (x >= 0 && y >= 0 && x < Cols && y < Rows) a[y * Cols + x] = i; }
-    public static int W(string s) => Math.Max(0, s.Length * 6 - 1);
+    public static int W(string s) => Dots.Measure(s);
 
     public void Text(string s, int x, int y, byte ink)
     {
-        int cx = x, e = (RunFrames - Run) * 42, late = 60 + (Math.Abs(y) / 7) % 3 * 30;
-        for (int n = 0; n < s.Length; n++)
+        if (Run > 0)
         {
-            char ch = s[n];
-            if (Run > 0 && ch != ' ' && e <= late + Math.Min(n, 9) * 45) ch = Pool[Math.Abs(Run * 7 + n * 13 + y * 5 + ch) % Pool.Length];
-            var g = Dots.Glyph(ch);
-            if (g != null) for (int j = 0; j < 7; j++) for (int k = 0; k < 5; k++) if (g[j * 5 + k]) Set(cx + k, y + j, ink);
-            cx += 6;
+            int e = (RunFrames - Run) * 42, late = 60 + (Math.Abs(y) / 7) % 3 * 30;
+            var a = s.ToCharArray();
+            for (int n = 0; n < a.Length; n++)
+                if (a[n] != ' ' && !ThaiDots.Glyphs.ContainsKey(a[n]) && e <= late + Math.Min(n, 9) * 45) a[n] = Pool[Math.Abs(Run * 7 + n * 13 + y * 5 + a[n]) % Pool.Length];
+            s = new string(a);
         }
+        foreach (var (px, py) in Dots.Points(s, out _)) Set(x + px, y + py, ink);
     }
 
     public void Icon(string[] rows, int x, int y, byte ink)

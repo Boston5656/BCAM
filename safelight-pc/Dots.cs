@@ -127,8 +127,33 @@ static class Dots
         return null;
     }
 
+    /// Every dot of a line of text, x to the right, y down from the top of a Latin letter (Thai marks go above 0 and below 6),
+    /// and how many dots wide it is.
+    public static List<(int x, int y)> Points(string s, out int width)
+    {
+        var o = new List<(int, int)>();
+        int x = 0, last = 0;
+        foreach (var c in s)
+        {
+            if (ThaiDots.Glyphs.TryGetValue(c, out var t))
+            {
+                int at = t.mark ? last : x;
+                for (int i = 0; i + 1 < t.pts.Length; i += 2) o.Add((at + t.pts[i], t.pts[i + 1]));
+                if (!t.mark) { last = x; x += t.adv; }
+                continue;
+            }
+            var g = Glyph(c);
+            if (g != null) for (int r = 0; r < 7; r++) for (int k = 0; k < 5; k++) if (g[r * 5 + k]) o.Add((x + k, r));
+            last = x; x += 6;
+        }
+        width = Math.Max(0, x - 1);
+        return o;
+    }
+
+    public static int Measure(string s) { Points(s, out var w); return w; }
+
     /// Width of a line of text at this dot pitch (pixels).
-    public static float Width(string s, float p) => s.Length == 0 ? 0 : s.Length * 6 * p - p;
+    public static float Width(string s, float p) => Measure(s) * MathF.Max(1, MathF.Round(p));
     public static float Height(float p) => 7 * p;
 
     /// Draws text with its top-left at (x, y). The pitch is rounded to whole pixels so every dot sits on the grid.
@@ -142,18 +167,10 @@ static class Dots
         float d = round ? p * 0.78f : MathF.Max(1, p - 1);
         float off = round ? (p - d) / 2 : 0;
         using var b = new SolidBrush(c);
-        for (int i = 0; i < s.Length; i++)
+        foreach (var (px, py) in Points(s, out _))
         {
-            var gl = Glyph(s[i]);
-            if (gl == null) continue;
-            float gx = x + i * 6 * p;
-            for (int r = 0; r < 7; r++)
-                for (int k = 0; k < 5; k++)
-                    if (gl[r * 5 + k])
-                    {
-                        if (round) g.FillEllipse(b, gx + k * p + off, y + r * p + off, d, d);
-                        else g.FillRectangle(b, gx + k * p, y + r * p, d, d);
-                    }
+            if (round) g.FillEllipse(b, x + px * p + off, y + py * p + off, d, d);
+            else g.FillRectangle(b, x + px * p, y + py * p, d, d);
         }
         g.SmoothingMode = old;
     }
@@ -169,7 +186,8 @@ static class Dots
     public static string Fit(string s, float w, float p)
     {
         p = MathF.Max(1, MathF.Round(p));
-        int n = (int)((w + p) / (6 * p));
-        return s.Length <= n ? s : (n <= 1 ? "" : s[..(n - 1)] + "…");
+        if (Width(s, p) <= w) return s;
+        for (int n = s.Length - 1; n > 0; n--) { var t = s[..n] + "…"; if (Width(t, p) <= w) return t; }
+        return "";
     }
 }

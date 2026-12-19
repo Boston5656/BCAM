@@ -30,6 +30,7 @@ jobs:
         run: |
           Copy-Item osmk_core.dll out/
           Copy-Item safelight-pc/osmk.ico out/
+          Copy-Item safelight-pc/OSMK-Dot.ttf out/
           New-Item -ItemType Directory out/LUTs | Out-Null
           Copy-Item BCAM/LUTs/*.cube out/LUTs/
           New-Item -ItemType Directory out/Sounds | Out-Null

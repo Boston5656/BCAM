@@ -220,23 +220,17 @@ static class Mark
         string rest = " • " + info.Date;
         float x2 = a.Right - W(info.Look + rest, p);
         Dots(g, info.Look, x2, ry + 10 * p, p, red);
-        Dots(g, rest, x2 + info.Look.Length * 6 * p, ry + 10 * p, p, grey);
+        Dots(g, rest, x2 + (Safelight.Dots.Measure(info.Look) + 1) * p, ry + 10 * p, p, grey);
     }
 
-    static float W(string s, float p) => Math.Max(0, s.Length * 6 - 1) * p;
+    static float W(string s, float p) => Safelight.Dots.Measure(s) * p;
 
     static void Dots(Graphics g, string s, float x, float y, float p, Color c)
     {
         using var b = new SolidBrush(c);
         float r = p * 0.4f;
-        for (int k = 0; k < s.Length; k++)
-        {
-            var gl = Safelight.Dots.Glyph(s[k]);
-            if (gl == null) continue;
-            for (int row = 0; row < 7; row++)
-                for (int col = 0; col < 5; col++)
-                    if (gl[row * 5 + col]) g.FillEllipse(b, x + (k * 6 + col + 0.5f) * p - r, y + (row + 0.5f) * p - r, r * 2, r * 2);
-        }
+        foreach (var (px, py) in Safelight.Dots.Points(s, out _))
+            g.FillEllipse(b, x + (px + 0.5f) * p - r, y + (py + 0.5f) * p - r, r * 2, r * 2);
     }
 
     static GraphicsPath Round(RectangleF r, float rad)
