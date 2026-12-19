@@ -149,7 +149,8 @@ struct LEDBar: View {
         if show { text(str, cx, Theme.lit, lo, hi) }
         for y in 2..<(rows - 2) { put(d2, y, sep) }
 
-        let h0 = d2 + 3, hw = max(8, cols - 2 - h0)
+        let hw = max(8, min(cols - 2 - (d2 + 3), 46))          // a short histogram at the far end, not the whole strip
+        let h0 = cols - 2 - hw
         let top = 2, bot = rows - 3, hh = bot - top + 1
         let hist = ease.step(LiveData.shared.hist)
         if hist.count > 1 {

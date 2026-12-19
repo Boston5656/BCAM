@@ -30,7 +30,7 @@ targets:
       properties:
         CFBundleDisplayName: "OSUMIKA"
         CFBundleShortVersionString: "1.12.0"
-        CFBundleVersion: "68"
+        CFBundleVersion: "70"
         UILaunchScreen:
           UIColorName: LaunchBlack
         UISupportedInterfaceOrientations: [UIInterfaceOrientationLandscapeRight, UIInterfaceOrientationPortrait]

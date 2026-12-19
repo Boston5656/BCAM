@@ -13,9 +13,9 @@ struct CameraScreen: View {
             let k = min(48 * fx, 48 * fy)
             ZStack(alignment: .topLeading) {
                 BodyBackground()
-                place(fx, fy, Viewfinder(cam: cam).overlay { if cam.lensCaseOpen { LensCaseView(cam: cam) } }, 86, 40, 760, 476)
-                place(fx, fy, BottomStrip(cam: cam), 86, 528, 760, 30)
-                CCNotch(cam: cam, edge: .top, size: CGSize(width: W, height: H), depth: 28 * fy)
+                place(fx, fy, Viewfinder(cam: cam).overlay { if cam.lensCaseOpen { LensCaseView(cam: cam) } }, 86, 76, 760, 440)   // centred on the screen
+                place(fx, fy, BottomStrip(cam: cam), 86, 530, 760, 42)
+                CCNotch(cam: cam, edge: .top, size: CGSize(width: W, height: H), depth: 27, tongue: 46, tongueW: 90)
                 // top display (P / S / M + readout) beside the notch
                 place(fx, fy, Group {
                     if cam.isRecording {

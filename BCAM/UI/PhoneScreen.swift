@@ -73,21 +73,22 @@ struct PhoneScreen: View {
         let gap = H * 0.013
         let led = H * 0.042, info = H * 0.088, keys = H * 0.078, zoom = H * 0.068
         let top = H * 0.065, bottom = H * 0.035
-        let vf = H - top - bottom - led - info - keys - zoom - gap * 5
-        let ledY = top + vf + gap + led / 2
+        let vf = H - top - bottom - led - info - keys - zoom - gap * 5 - 5
+        let room = max(0, 30 - gap * 2)                 // wider gap under the strip: the side button's label lands there
         return ZStack(alignment: .topLeading) {
         VStack(spacing: gap) {
             Viewfinder(cam: cam).frame(width: w, height: vf)
                 .overlay { if cam.lensCaseOpen { LensCaseView(cam: cam) } }
             // the strip leaves room at its end for the little screen of the side button
-            BottomStrip(cam: cam).frame(width: w - 30, height: led).frame(width: w, alignment: .leading)
+            BottomStrip(cam: cam).frame(width: w, height: led)
+            Color.clear.frame(height: room)
             PhoneInfo(cam: cam).frame(width: w, height: info)
             keyRow(width: w, height: keys)
             PhoneZoom(cam: cam).frame(width: w, height: zoom)
         }
         .padding(.top, top)
         .frame(width: W, height: H, alignment: .top)
-        CCNotch(cam: cam, edge: .right, size: CGSize(width: W, height: H), depth: 12, tabAt: ledY)
+        CCNotch(cam: cam, edge: .right, size: CGSize(width: W, height: H), depth: 19, tongue: 54, tongueW: 26)
         }
     }
 
@@ -103,8 +104,9 @@ struct PhoneScreen: View {
         let cph = ph - drop
         let infoH = min(cph * 0.2, rw / 3.9), scrH = cph * 0.22, keysH = cph * 0.18, barH = cph * 0.11
         return HStack(alignment: .top, spacing: gapH) {
-            Viewfinder(cam: cam).frame(width: vfW, height: ph)
+            Viewfinder(cam: cam).frame(width: vfW, height: ph - 12)
                 .overlay { if cam.lensCaseOpen { LensCaseView(cam: cam) } }
+                .padding(.top, 12)                                // clear of the side button's bay
             VStack(spacing: gap) {
                 Color.clear.frame(height: drop - gap)          // room for the side button's notch + little screen
                 PhoneInfo(cam: cam).frame(width: rw, height: infoH)
@@ -122,7 +124,7 @@ struct PhoneScreen: View {
         }
         .padding(.leading, leftPad).padding(.top, padV)
         .frame(width: W, height: H, alignment: .topLeading)
-        .overlay(alignment: .topLeading) { CCNotch(cam: cam, edge: .top, size: CGSize(width: W, height: H), depth: 10) }
+        .overlay(alignment: .topLeading) { CCNotch(cam: cam, edge: .top, size: CGSize(width: W, height: H), depth: 27, tongue: 44, tongueW: 90) }
     }
 
     // MARK: keys — GALLERY · SHOOTING (+ focus) · SETTING
