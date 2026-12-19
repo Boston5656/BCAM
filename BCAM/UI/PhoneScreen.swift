@@ -37,8 +37,9 @@ struct PhoneScreen: View {
             ZStack {
                 BodyBackground()
                 if H > W { portrait(W, H) } else { landscape(W, H) }
-                RestKey(cam: cam, screen: CGSize(width: W, height: H)).frame(width: 42, height: 42)
-                    .position(x: H > W ? W / 2 + 108 : W * 0.035, y: H > W ? min(30, H * 0.0325) : H * 0.745)                  // next to the Dynamic Island
+                // bay round the Dynamic Island: REST and the live histogram
+                IslandBay(cam: cam, edge: H > W ? .top : .left, size: CGSize(width: W, height: H),
+                          depth: H > W ? 54 : 52, first: H > W ? .rest : .hist, second: H > W ? .hist : .rest)
                 if Self.touchDebug, let t = touch {
                     ZStack {
                         Circle().fill(Color.red.opacity(0.85)).frame(width: 20, height: 20)
@@ -72,7 +73,7 @@ struct PhoneScreen: View {
         let pad = W * 0.05, w = W - pad * 2
         let gap = H * 0.013
         let led = H * 0.042, info = H * 0.088, keys = H * 0.078, zoom = H * 0.068
-        let top = H * 0.065, bottom = H * 0.035
+        let top = max(H * 0.065, 62), bottom = H * 0.035       // clear of the island bay
         let vf = H - top - bottom - led - info - keys - zoom - gap * 5 - 5
         let room = max(0, 30 - gap * 2)             // wider gap under the strip: iOS's label (1/200, SPEED) lands there
         let cc = max(0, 36 - pad)                    // room left for the side button's bar
@@ -82,7 +83,7 @@ struct PhoneScreen: View {
             Viewfinder(cam: cam).frame(width: w - cc, height: vf)
                 .overlay { if cam.lensCaseOpen { LensCaseView(cam: cam) } }
                 .frame(width: w, alignment: .leading)
-            BottomStrip(cam: cam).frame(width: w - cc, height: led).frame(width: w, alignment: .leading)
+            BottomStrip(cam: cam, hist: false).frame(width: w - cc, height: led).frame(width: w, alignment: .leading)
             Color.clear.frame(height: room)
             PhoneInfo(cam: cam).frame(width: w - cc, height: info).frame(width: w, alignment: .leading)
             keyRow(width: w, height: keys)
@@ -97,7 +98,7 @@ struct PhoneScreen: View {
     /// Landscape: viewfinder full height on the left. Right column, top → bottom:
     /// exposure pill · LENS | ZOOM screens · GALLERY · SHOOTING · SETTING · long name / clock / histogram strip.
     private func landscape(_ W: CGFloat, _ H: CGFloat) -> some View {
-        let padV = H * 0.047, leftPad = W * 0.07, gapH = W * 0.023
+        let padV = H * 0.047, leftPad = max(W * 0.07, 60), gapH = W * 0.023     // leftPad: clear of the island bay
         let ph = H - padV * 2
         let rw = W * 0.326
         let vfW = W - leftPad - rw - gapH - W * 0.022
@@ -119,7 +120,7 @@ struct PhoneScreen: View {
                 .frame(width: rw, height: scrH)
                 keyCluster(width: rw, height: keysH * 1.9).zIndex(2)
                 Spacer(minLength: 0)
-                BottomStrip(cam: cam, short: true).frame(width: rw, height: barH)
+                BottomStrip(cam: cam, short: true, hist: false).frame(width: rw, height: barH)
                     .allowsHitTesting(cam.galleryFull)
             }
             .frame(width: rw, height: ph)

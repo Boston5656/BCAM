@@ -13,8 +13,8 @@ struct CameraScreen: View {
             let k1 = min(fx, fy)
             ZStack(alignment: .topLeading) {
                 BodyBackground()
-                place(fx, fy, Viewfinder(cam: cam).overlay { if cam.lensCaseOpen { LensCaseView(cam: cam) } }, 86, 46, 774, 472)   // as big as the space allows: clear of the bay above and the keys on the right
-                place(fx, fy, BottomStrip(cam: cam), 86, 528, 774, 42)
+                place(fx, fy, Viewfinder(cam: cam).overlay { if cam.lensCaseOpen { LensCaseView(cam: cam) } }, 100, 46, 760, 472)   // as big as the space allows: clear of the bay above and the keys on the right
+                place(fx, fy, BottomStrip(cam: cam), 100, 528, 760, 42)
                 CCNotch(cam: cam, edge: .top, size: CGSize(width: W, height: H))
                 // top display (P / S / M + readout)
                 place(fx, fy, Group {
@@ -58,7 +58,8 @@ struct CameraScreen: View {
                 .foregroundStyle(Theme.ink.opacity(0.75)), 1036, 342, 214, 22)
                 place(fx, fy, pillKey, 1036, 368, 214, 48)
                 place(fx, fy, InfoPanel(cam: cam), 880, 428, 370, 142)
-                RestKey(cam: cam, screen: CGSize(width: W, height: H)).frame(width: 44, height: 44).position(x: W * 0.035, y: H * 0.745)       // under the Dynamic Island
+                // bay round the Dynamic Island: colour look (tap = next) and REST
+                IslandBay(cam: cam, edge: .left, size: CGSize(width: W, height: H), depth: 78 * fx, first: .look, second: .rest)
             }
             .frame(width: W, height: H, alignment: .topLeading)
         }

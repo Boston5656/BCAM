@@ -59,6 +59,7 @@ struct LEDBar: View {
     @State private var ease = HistEase()
     /// Narrow strip: no year in the date.
     var short = false
+    var showHist = true
     private static let fmtShort: DateFormatter = {
         let f = DateFormatter()
         f.locale = Locale(identifier: "en_US_POSIX")
@@ -136,9 +137,9 @@ struct LEDBar: View {
         let str = (short ? Self.fmtShort : Self.fmt).string(from: date)
         let tw = str.count * 6 - 1
         // histogram: a fixed share of the strip on the right; the clock sits centred in the space between
-        let hw = short ? max(8, min(cols - 2 - (d1 + tw + 8), 46)) : max(46, Int(Double(cols) * 0.27))
-        let h0 = cols - 2 - hw, d2 = h0 - 3
-        let lo = short ? d1 + 3 : max(d1 + 3, (d1 + 3 + d2 - 2 - tw) / 2), hi = lo + tw + 2
+        let hw = !showHist ? 0 : short ? max(8, min(cols - 2 - (d1 + tw + 8), 46)) : max(46, Int(Double(cols) * 0.27))
+        let h0 = cols - 2 - hw, d2 = showHist ? h0 - 3 : cols
+        let lo = short && showHist ? d1 + 3 : max(d1 + 3, (d1 + 3 + min(d2, cols - 1) - 2 - tw) / 2), hi = lo + tw + 2
         let e = (date.timeIntervalSinceReferenceDate * 1000).truncatingRemainder(dividingBy: 5000)
         var show = true
         var cx = lo
@@ -150,6 +151,7 @@ struct LEDBar: View {
             }
         }
         if show { text(str, cx, Theme.lit, lo, hi) }
+        guard showHist else { drawDots(ctx, size, rows: rows, cols: cols, lit: lit); return }
         for y in 2..<(rows - 2) { put(d2, y, sep) }
 
         let top = 2, bot = rows - 3, hh = bot - top + 1
