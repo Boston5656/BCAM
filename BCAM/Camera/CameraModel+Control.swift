@@ -6,10 +6,10 @@ import SwiftUI
 /// Needed for the controls to work at all. Called on the main queue.
 final class OSMKControlsDelegate: NSObject, AVCaptureSessionControlsDelegate {
     weak var cam: CameraModel?
-    func sessionControlsDidBecomeActive(_ session: AVCaptureSession) {}
-    func sessionControlsWillEnterFullscreenAppearance(_ session: AVCaptureSession) { cam?.ccFull = true }
-    func sessionControlsWillExitFullscreenAppearance(_ session: AVCaptureSession) { cam?.ccFull = false }
-    func sessionControlsDidBecomeInactive(_ session: AVCaptureSession) { cam?.ccFull = false }
+    func sessionControlsDidBecomeActive(_ session: AVCaptureSession) { cam?.ccActive = true; cam?.ccNote("ACTIVE") }
+    func sessionControlsWillEnterFullscreenAppearance(_ session: AVCaptureSession) { cam?.ccFull = true; cam?.ccNote("FULL+") }
+    func sessionControlsWillExitFullscreenAppearance(_ session: AVCaptureSession) { cam?.ccFull = false; cam?.ccNote("FULL-") }
+    func sessionControlsDidBecomeInactive(_ session: AVCaptureSession) { cam?.ccActive = false; cam?.ccFull = false; cam?.ccNote("INACTIVE") }
 }
 
 /// What the meter saw: shutter and ISO that give a normal exposure now, and the light as EV (ISO 100).
@@ -87,6 +87,7 @@ extension CameraModel {
 
     /// main: a value chosen with the side button. Our dots echo it and lock it in.
     func controlPicked(_ key: String, _ i: Int) {
+        ccPickAt = Date(); ccNote("PICK " + key)
         let w = manualActive
         switch key {
         case "SPEED": guard i != shIdx else { return }; shIdx = i; manualChanged(from: w) { applyExposure() }; ccEcho("SHUTTER")
@@ -99,6 +100,25 @@ extension CameraModel {
         default: return
         }
         save()
+    }
+
+    /// main: remember a signal from iOS (TEMPORARY log on screen).
+    func ccNote(_ s: String) {
+        ccEvents.append((s, Date()))
+        if ccEvents.count > 4 { ccEvents.removeFirst(ccEvents.count - 4) }
+        ccTick()
+    }
+
+    /// main, 10× a second: best guess of iOS's step. A value being slid = step 1; the bar open with no value moving
+    /// for a moment = step 2 (iOS's menu). To be checked on the phone with the log below.
+    func ccTick() {
+        let now = Date()
+        let step = ccInUse && now.timeIntervalSince(ccPickAt) > 1.0 && now.timeIntervalSince(ccEvents.last(where: { $0.0 == "FULL+" || $0.0 == "ACTIVE" })?.1 ?? .distantPast) > 0.6 ? 2 : 1
+        if step != ccStep { ccStep = step }
+        // no running clock in the text: it changes only when a signal arrives (cheap)
+        let lines = ccEvents.reversed().enumerated().map { "\($0.offset == 0 ? ">" : " ") \($0.element.0)" }
+        let log = "ACT \(ccActive ? 1 : 0) FULL \(ccFull ? 1 : 0) STEP \(ccStep)\n" + lines.joined(separator: "\n")
+        if log != ccLog { ccLog = log }
     }
 
     private func ccEcho(_ m: String) {

@@ -10,13 +10,14 @@ struct CameraScreen: View {
             let W = geo.size.width, H = geo.size.height
             // laid out on the OSMK draft (1288 × 593), scaled to this screen
             let fx = W / 1288, fy = H / 593
-            let k = min(48 * fx, 48 * fy)
+            let k1 = min(fx, fy)
             ZStack(alignment: .topLeading) {
                 BodyBackground()
-                place(fx, fy, Viewfinder(cam: cam).overlay { if cam.lensCaseOpen { LensCaseView(cam: cam) } }, 86, 76, 760, 440)   // centred on the screen
-                place(fx, fy, BottomStrip(cam: cam), 86, 530, 760, 42)
-                CCNotch(cam: cam, edge: .top, size: CGSize(width: W, height: H), depth: 27, tongue: 46, tongueW: 90)
-                // top display (P / S / M + readout) beside the notch
+                place(fx, fy, Viewfinder(cam: cam).overlay { if cam.lensCaseOpen { LensCaseView(cam: cam) } }, 86, 76, 716, 440)   // centred on the screen
+                place(fx, fy, BottomStrip(cam: cam), 86, 530, 716, 42)
+                CCNotch(cam: cam, edge: .top, size: CGSize(width: W, height: H))
+                CCDebug(cam: cam).position(x: 160 * fx, y: 130 * fy)            // TEMPORARY
+                // top display (P / S / M + readout)
                 place(fx, fy, Group {
                     if cam.isRecording {
                         TimelineView(.animation(minimumInterval: 1.0 / 30)) { _ in
@@ -30,34 +31,34 @@ struct CameraScreen: View {
                                 cam.cycleProgram(v.translation.width < 0 ? 1 : -1)
                             })
                     }
-                }, 1060, 14, 140, 34)
+                }, 1040, 10, 210, 48)
                 ScreenKey(cols: 17, rows: 17, onDown: { cam.fnDown() }, action: { cam.fnUp() }) { px, _ in
                     px.center7("FN", 5, cam.fnHeld ? Theme.accent : Theme.lit)
                 }
-                .frame(width: 64 * min(fx, fy), height: 64 * min(fx, fy))
-                .position(x: (1026 + 32) * fx, y: (64 + 32) * fy)
-                place(fx, fy, GlitchPanel(key: "shot", text: { "SHOT " + String(format: "%04d", cam.shots) }), 1102, 80, 126, 30)
+                .frame(width: 58 * k1, height: 58 * k1)
+                .position(x: 1004 * fx, y: 98 * fy)
+                place(fx, fy, GlitchPanel(key: "shot", text: { "SHOT " + String(format: "%04d", cam.shots) }), 1040, 74, 210, 40)
                 // shutter · PHOTO/VIDEO · play
-                shutterKey.frame(width: k, height: k).position(x: 934 * fx, y: 162 * fy)
-                modeKeyView.frame(width: k, height: k).position(x: 934 * fx, y: 236 * fy)
+                shutterKey.frame(width: 64 * k1, height: 64 * k1).position(x: 912 * fx, y: 176 * fy)
+                modeKeyView.frame(width: 64 * k1, height: 64 * k1).position(x: 912 * fx, y: 260 * fy)
                 ScreenKey(action: { if cam.galleryOpen { cam.galleryOpen = false } else { cam.openGallery() } }) { px, _ in
                     px.bitmap(DotIcons.play, 8, 7, cam.galleryOpen ? Theme.accent : Theme.lit)
                 }
-                .frame(width: k, height: k).position(x: 934 * fx, y: 310 * fy)
-                place(fx, fy, ScrollStrip(live: { Date() < cam.stripUntil }, onStep: { cam.stripStep($0) }), 984, 128, 36, 196)
+                .frame(width: 64 * k1, height: 64 * k1).position(x: 912 * fx, y: 344 * fy)
+                place(fx, fy, ScrollStrip(live: { Date() < cam.stripUntil }, onStep: { cam.stripStep($0) }), 976, 136, 42, 240)
                 Dial(fraction: cam.dialFraction, recording: cam.isRecording,
                      onStep: { cam.step($0) }, onCenterDown: { cam.centerDown() }, onCenter: { cam.centerUp() })
-                    .frame(width: 190 * min(fx, fy), height: 190 * min(fx, fy))
-                    .position(x: (1048 + 95) * fx, y: (128 + 95) * fy)
+                    .frame(width: 210 * k1, height: 210 * k1)
+                    .position(x: (1040 + 105) * fx, y: (130 + 105) * fy)
                 place(fx, fy, HStack(spacing: 6) {
                     Text("DIAL · \(cam.dialLabel)")
                     Circle().fill(grip.connected ? Theme.accent : Theme.metal(0.6)).frame(width: 5, height: 5)
                 }
                 .font(Theme.dot(max(8, H * 0.022)))
                 .tracking(2)
-                .foregroundStyle(Theme.ink.opacity(0.75)), 1048, 322, 190, 24)
-                place(fx, fy, pillKey, 1042, 350, 196, 44)
-                place(fx, fy, InfoPanel(cam: cam), 928, 404, 314, 150)
+                .foregroundStyle(Theme.ink.opacity(0.75)), 1036, 342, 214, 22)
+                place(fx, fy, pillKey, 1036, 368, 214, 48)
+                place(fx, fy, InfoPanel(cam: cam), 880, 428, 370, 142)
                 RestKey(cam: cam, screen: CGSize(width: W, height: H)).frame(width: 44, height: 44).position(x: W * 0.035, y: H * 0.745)       // under the Dynamic Island
             }
             .frame(width: W, height: H, alignment: .topLeading)

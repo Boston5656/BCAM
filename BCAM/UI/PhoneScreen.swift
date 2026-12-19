@@ -73,22 +73,21 @@ struct PhoneScreen: View {
         let gap = H * 0.013
         let led = H * 0.042, info = H * 0.088, keys = H * 0.078, zoom = H * 0.068
         let top = H * 0.065, bottom = H * 0.035
-        let vf = H - top - bottom - led - info - keys - zoom - gap * 5 - 5
-        let room = max(0, 30 - gap * 2)                 // wider gap under the strip: the side button's label lands there
+        let vf = H - top - bottom - led - info - keys - zoom - gap * 5
         return ZStack(alignment: .topLeading) {
         VStack(spacing: gap) {
             Viewfinder(cam: cam).frame(width: w, height: vf)
                 .overlay { if cam.lensCaseOpen { LensCaseView(cam: cam) } }
             // the strip leaves room at its end for the little screen of the side button
             BottomStrip(cam: cam).frame(width: w, height: led)
-            Color.clear.frame(height: room)
             PhoneInfo(cam: cam).frame(width: w, height: info)
             keyRow(width: w, height: keys)
             PhoneZoom(cam: cam).frame(width: w, height: zoom)
         }
         .padding(.top, top)
         .frame(width: W, height: H, alignment: .top)
-        CCNotch(cam: cam, edge: .right, size: CGSize(width: W, height: H), depth: 19, tongue: 54, tongueW: 26)
+        CCNotch(cam: cam, edge: .right, size: CGSize(width: W, height: H), tab: false)
+        CCDebug(cam: cam).position(x: W * 0.3, y: H * 0.12)            // TEMPORARY
         }
     }
 
@@ -100,7 +99,7 @@ struct PhoneScreen: View {
         let rw = W * 0.326
         let vfW = W - leftPad - rw - gapH - W * 0.022
         let gap = ph * 0.028
-        let drop: CGFloat = 30
+        let drop: CGFloat = 46                      // room for the side button's bay + little screen (it grows with iOS's menu)
         let cph = ph - drop
         let infoH = min(cph * 0.2, rw / 3.9), scrH = cph * 0.22, keysH = cph * 0.18, barH = cph * 0.11
         return HStack(alignment: .top, spacing: gapH) {
@@ -124,7 +123,8 @@ struct PhoneScreen: View {
         }
         .padding(.leading, leftPad).padding(.top, padV)
         .frame(width: W, height: H, alignment: .topLeading)
-        .overlay(alignment: .topLeading) { CCNotch(cam: cam, edge: .top, size: CGSize(width: W, height: H), depth: 27, tongue: 44, tongueW: 90) }
+        .overlay(alignment: .topLeading) { CCNotch(cam: cam, edge: .top, size: CGSize(width: W, height: H)) }
+        .overlay(alignment: .topLeading) { CCDebug(cam: cam).position(x: W * 0.2, y: H * 0.2) }   // TEMPORARY
     }
 
     // MARK: keys — GALLERY · SHOOTING (+ focus) · SETTING

@@ -229,6 +229,12 @@ final class CameraModel: NSObject, ObservableObject {
     @Published var toast = ""
     /// Camera Control (the side button): iOS's own overlay is showing (its value label sits in our little screen then).
     @Published var ccFull = false
+    @Published var ccActive = false
+    @Published var ccStep = 1                               // 1 = sliding a value, 2 = iOS's menu open (best guess, see ccTick)
+    @Published var ccLog = "CC —"                           // TEMPORARY: signals from iOS, to learn the steps
+    var ccEvents: [(String, Date)] = []
+    var ccPickAt = Date.distantPast
+    var ccInUse: Bool { ccActive || ccFull }
     let ccDelegate = OSMKControlsDelegate()
     var ccPickers: [String: AVCaptureIndexPicker] = [:]     // sessionQ builds, main sets selectedIndex
     var ccTitles: [String: [String]] = [:]                  // sessionQ
@@ -1076,6 +1082,7 @@ final class CameraModel: NSObject, ObservableObject {
 
     /// Reads live values; in shutter- or ISO-priority, steers the automatic one toward the meter.
     func pollDevice() {
+        ccTick()
         guard !resting, let d = device else { return }
         if let t = focusBeepAt {
             let e = Date().timeIntervalSince(t)
