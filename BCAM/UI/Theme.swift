@@ -95,6 +95,24 @@ struct BodyBackground: View {
     }
 }
 
+/// A key rim or face in the body's own material: the skin tile with light and shade over it,
+/// or the drawn metal gradient for SILVER / BLACK / WHITE. a → b runs from start to end (0 dark … 1 bright).
+struct SkinFill: View {
+    var a: Double, b: Double
+    var start: UnitPoint = .top, end: UnitPoint = .bottom
+    var body: some View {
+        if let t = Theme.bodyTile {
+            ZStack {
+                Image(uiImage: t).resizable(resizingMode: .tile)
+                LinearGradient(colors: [Self.shade(a), Self.shade(b)], startPoint: start, endPoint: end)
+            }
+        } else {
+            LinearGradient(colors: [Theme.metal(a), Theme.metal(b)], startPoint: start, endPoint: end)
+        }
+    }
+    static func shade(_ v: Double) -> Color { v >= 0.78 ? Color.white.opacity(min(0.35, (v - 0.78) * 1.4)) : Color.black.opacity(min(0.7, (0.78 - v) * 1.3)) }
+}
+
 /// Recessed well + raised metal key face, like the prototype buttons.
 struct MetalKey<Label: View>: View {
     var wide = false
@@ -108,14 +126,10 @@ struct MetalKey<Label: View>: View {
         GeometryReader { g in
             let h = min(g.size.height, wide ? g.size.width / 1.7 : g.size.width)
             ZStack {
-                Capsule()
-                    .fill(LinearGradient(colors: [Theme.metal(0.52), Theme.metal(0.93)], startPoint: .top, endPoint: .bottom))
-                Capsule()
-                    .fill(LinearGradient(colors: [Theme.metal(0.30), Theme.metal(0.55)], startPoint: .top, endPoint: .bottom))
+                SkinFill(a: 0.52, b: 0.93).clipShape(Capsule())
+                SkinFill(a: 0.30, b: 0.55).clipShape(Capsule())
                     .padding(h * 0.045)
-                Capsule()
-                    .fill(LinearGradient(colors: [Theme.metal(pressed ? 0.78 : 0.96), Theme.metal(pressed ? 0.68 : 0.80)],
-                                         startPoint: .top, endPoint: .bottom))
+                SkinFill(a: pressed ? 0.78 : 0.96, b: pressed ? 0.68 : 0.80).clipShape(Capsule())
                     .overlay(Capsule().strokeBorder(Color.white.opacity(0.75), lineWidth: 1))
                     .overlay(Image(uiImage: Noise.image).resizable(resizingMode: .tile).opacity(0.35).blendMode(.overlay).clipShape(Capsule()))
                     .padding(h * 0.085)

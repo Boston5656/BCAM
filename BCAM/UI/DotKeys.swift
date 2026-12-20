@@ -168,11 +168,8 @@ struct ScreenKey: View {
             let ar = aspect ?? (wide ? 1.7 : 1)
             let h = min(g.size.height, g.size.width / ar)
             ZStack {
-                Capsule()
-                    .fill(LinearGradient(colors: [Theme.metal(0.52), Theme.metal(0.93)], startPoint: .top, endPoint: .bottom))
-                Capsule()
-                    .fill(LinearGradient(colors: [Theme.metal(pressed ? 0.80 : 0.97), Theme.metal(pressed ? 0.62 : 0.72)],
-                                         startPoint: .top, endPoint: .bottom))
+                SkinFill(a: 0.52, b: 0.93).clipShape(Capsule())
+                SkinFill(a: pressed ? 0.80 : 0.97, b: pressed ? 0.62 : 0.72).clipShape(Capsule())
                     .overlay(Image(uiImage: Noise.image).resizable(resizingMode: .tile).opacity(0.3).blendMode(.overlay).clipShape(Capsule()))
                     .padding(h * 0.045)
                     .shadow(color: .black.opacity(pressed ? 0.15 : 0.3), radius: h * 0.025, y: h * (pressed ? 0.005 : 0.02))
@@ -239,8 +236,7 @@ struct Dial: View {
         GeometryReader { g in
             let s = min(g.size.width, g.size.height)
             ZStack {
-                Circle()
-                    .fill(LinearGradient(colors: [Theme.metal(0.98), Theme.metal(0.55)], startPoint: .topLeading, endPoint: .bottomTrailing))
+                SkinFill(a: 0.98, b: 0.55, start: .topLeading, end: .bottomTrailing).clipShape(Circle())
                     .shadow(color: .black.opacity(0.35), radius: s * 0.03, y: s * 0.02)
                 Circle()
                     .fill(Color(white: 0.015))
@@ -250,8 +246,7 @@ struct Dial: View {
                     Canvas { ctx, size in draw(ctx, size, tl.date) }
                 }
                 .padding(s * 0.045)
-                Circle()
-                    .fill(LinearGradient(colors: [Theme.metal(0.45), Theme.metal(0.97)], startPoint: .topLeading, endPoint: .bottomTrailing))
+                SkinFill(a: 0.45, b: 0.97, start: .topLeading, end: .bottomTrailing).clipShape(Circle())
                     .frame(width: s * 0.40, height: s * 0.40)
                 MetalKey(onDown: onCenterDown, action: onCenter) { EmptyView() }
                     .frame(width: s * 0.36, height: s * 0.36)
