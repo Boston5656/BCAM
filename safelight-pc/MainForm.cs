@@ -23,8 +23,10 @@ sealed class MainForm : Form
     static Color Lit = Color.FromArgb(242, 242, 242);
     static readonly Color Dim = Color.FromArgb(150, 150, 150);
     // skins, the same as the camera app: body metal + dot colour
-    static readonly string[] BodyNames = { "SILVER", "BLACK", "WHITE" }, DotNames = { "WHITE", "RED", "BLUE", "YELLOW", "GREEN", "ORANGE" };
+    static readonly string[] BodyNames = { "SILVER", "BLACK", "WHITE", "METAL BLUE", "METAL RED", "METAL GREY", "METAL BLACK", "CAMERA", "CARBON",
+        "LEATHER", "LEATHER BROWN", "LEATHER BLACK", "LEATHER NAVY", "LEATHER BURGUNDY", "LEATHER OLIVE" }, DotNames = { "WHITE", "RED", "BLUE", "YELLOW", "GREEN", "ORANGE" };
     static readonly Color[] DotColors = { Color.FromArgb(245, 245, 245), Color.FromArgb(255, 59, 48), Color.FromArgb(74, 168, 255), Color.FromArgb(255, 209, 59), Color.FromArgb(61, 255, 122), Color.FromArgb(255, 138, 31) };
+    static readonly string[] BodyFiles = { null, null, null, "mblue", "mred", "mgrey", "mblack", "camera", "carbon", "leather", "lbrown", "lblack", "lnavy", "lburgundy", "lolive" };
     int bodyIdx, dotIdx;
     static readonly Color Red = Color.FromArgb(229, 72, 59), Green = Color.FromArgb(52, 199, 89), Led = Color.FromArgb(255, 186, 80);
     static readonly Color[] Chips = { Color.FromArgb(255, 77, 61), Color.FromArgb(255, 138, 31), Color.FromArgb(255, 209, 59), Color.FromArgb(61, 255, 122),
@@ -1657,13 +1659,31 @@ sealed class MainForm : Form
     /// Body metal (SILVER / BLACK / WHITE) and dot colour, like the camera app's BODY and DOTS.
     void ApplySkin(int b, int d, bool save = true)
     {
-        bodyIdx = Math.Clamp(b, 0, 2); dotIdx = Math.Clamp(d, 0, 5);
+        bodyIdx = Math.Clamp(b, 0, BodyNames.Length - 1); dotIdx = Math.Clamp(d, 0, 5);
         (int face, int dot, int lip) = bodyIdx switch { 1 => (30, 20, 72), 2 => (206, 190, 238), _ => (94, 84, 150) };
         BodyC = Color.FromArgb(face, face, face); Lip = Color.FromArgb(lip, lip, lip);
         Lit = DotColors[dotIdx]; Skin.Dot = Lit;
-        var tile = new Bitmap(3, 3);
-        for (int y = 0; y < 3; y++) for (int x = 0; x < 3; x++) tile.SetPixel(x, y, BodyC);
-        tile.SetPixel(1, 1, Color.FromArgb(dot, dot, dot));
+        Bitmap tile = null;
+        if (BodyFiles[bodyIdx] is string k)
+            try
+            {
+                // the same surface tiles as the iPhone (metal grain, crinkle paint, carbon, leather)
+                using var src = new Bitmap(Path.Combine(AppContext.BaseDirectory, "Skins", "skin_" + k + ".jpg"));
+                int n = Math.Max(64, S(256));
+                tile = new Bitmap(src, n, n);
+                long r = 0, gg = 0, bb = 0;
+                for (int y = 0; y < n; y += 8) for (int x = 0; x < n; x += 8) { var c = tile.GetPixel(x, y); r += c.R; gg += c.G; bb += c.B; }
+                int cnt = (n / 8) * (n / 8);
+                BodyC = Color.FromArgb((int)(r / cnt), (int)(gg / cnt), (int)(bb / cnt));
+                Lip = Color.FromArgb(Math.Min(255, BodyC.R + 50), Math.Min(255, BodyC.G + 50), Math.Min(255, BodyC.B + 50));
+            }
+            catch { tile = null; }
+        if (tile == null)
+        {
+            tile = new Bitmap(3, 3);
+            for (int y = 0; y < 3; y++) for (int x = 0; x < 3; x++) tile.SetPixel(x, y, BodyC);
+            tile.SetPixel(1, 1, Color.FromArgb(dot, dot, dot));
+        }
         body?.Dispose(); body = new TextureBrush(tile);
         BackColor = BodyC;
         barGrid?.Dispose(); barGrid = null; cells.Clear();

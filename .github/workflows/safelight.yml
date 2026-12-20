@@ -2,7 +2,7 @@ name: Safelight for Windows
 on:
   push:
     branches: [main]
-    paths: ['safelight-pc/**', 'BCAM/Edit/EditCore.*', 'BCAM/LUTs/**', 'BCAM/Sounds/**', '.github/workflows/safelight.yml']
+    paths: ['safelight-pc/**', 'BCAM/Edit/EditCore.*', 'BCAM/LUTs/**', 'BCAM/Sounds/**', 'BCAM/Skins/**', '.github/workflows/safelight.yml']
   workflow_dispatch:
 permissions:
   contents: write
@@ -36,6 +36,8 @@ jobs:
           New-Item -ItemType Directory out/Sounds | Out-Null
           Copy-Item BCAM/Sounds/sl_*.wav out/Sounds/
           Copy-Item BCAM/Sounds/tick.wav out/Sounds/
+          New-Item -ItemType Directory out/Skins | Out-Null
+          Copy-Item BCAM/Skins/*.jpg out/Skins/
           try { Invoke-WebRequest -Uri "https://github.com/google/fonts/raw/main/ofl/doto/Doto%5BROND,wght%5D.ttf" -OutFile out/Doto.ttf } catch { Write-Host "font download failed" }
           Remove-Item out/*.pdb -ErrorAction SilentlyContinue
       - name: Setup.exe (Inno Setup)

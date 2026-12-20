@@ -7,10 +7,26 @@ enum Theme {
     static let dotNames = ["WHITE", "RED", "BLUE", "YELLOW", "GREEN", "ORANGE"]
     static let dotColors: [Color] = [Color(white: 0.96), Color(red: 1, green: 0.23, blue: 0.19), Color(red: 0.29, green: 0.66, blue: 1),
                                      Color(red: 1, green: 0.82, blue: 0.23), Color(red: 0.24, green: 1, blue: 0.48), Color(red: 1, green: 0.54, blue: 0.12)]
-    static let bodyNames = ["SILVER", "BLACK", "WHITE"]
+    static let bodyNames = ["SILVER", "BLACK", "WHITE",
+                            "METAL BLUE", "METAL RED", "METAL GREY", "METAL BLACK",
+                            "CAMERA", "CARBON",
+                            "LEATHER", "LEATHER BROWN", "LEATHER BLACK", "LEATHER NAVY", "LEATHER BURGUNDY", "LEATHER OLIVE"]
+    /// Surface tiles in the app bundle (Skins/skin_<key>.jpg); nil = the drawn silver / black / white metal.
+    static let bodyFiles: [String?] = [nil, nil, nil, "mblue", "mred", "mgrey", "mblack", "camera", "carbon",
+                                       "leather", "lbrown", "lblack", "lnavy", "lburgundy", "lolive"]
+    private static var tileCache: [Int: UIImage] = [:]
+    /// The body surface tile, 512 px drawn at 2x so the grain stays fine.
+    static var bodyTile: UIImage? {
+        guard let k = bodyFiles[bodyIdx] else { return nil }
+        if let c = tileCache[bodyIdx] { return c }
+        guard let path = Bundle.main.path(forResource: "skin_" + k, ofType: "jpg", inDirectory: "Skins") ?? Bundle.main.path(forResource: "skin_" + k, ofType: "jpg"),
+              let raw = UIImage(contentsOfFile: path), let cg = raw.cgImage else { return nil }
+        let img = UIImage(cgImage: cg, scale: 2, orientation: .up)
+        tileCache[bodyIdx] = img; return img
+    }
     static var dotIdx = max(0, min(5, UserDefaults.standard.integer(forKey: "bcam.dots"))) {
         didSet { UserDefaults.standard.set(dotIdx, forKey: "bcam.dots"); refresh() } }
-    static var bodyIdx = max(0, min(2, UserDefaults.standard.integer(forKey: "bcam.body"))) {
+    static var bodyIdx = max(0, min(14, UserDefaults.standard.integer(forKey: "bcam.body"))) {
         didSet { UserDefaults.standard.set(bodyIdx, forKey: "bcam.body") } }
     private static func refresh() {
         lit = dotColors[dotIdx]
@@ -19,14 +35,18 @@ enum Theme {
     static var lit: Color = dotColors[max(0, min(5, UserDefaults.standard.integer(forKey: "bcam.dots")))]
     static var accent: Color = UserDefaults.standard.integer(forKey: "bcam.dots") == 1 ? Color(white: 0.96) : red
     static var litMid: Color { lit.opacity(0.62) }
-    static var ink: Color { bodyIdx == 1 ? Color(white: 0.70) : Color(red: 0.17, green: 0.18, blue: 0.19) }
+    static var ink: Color { bodyIdx == 0 || bodyIdx == 2 ? Color(red: 0.17, green: 0.18, blue: 0.19) : Color(white: 0.70) }
     static let dimDot = Color(white: 0.085)
     /// A silver grey value (0…1) mapped onto the chosen body metal.
     static func metal(_ v: Double) -> Color {
         switch bodyIdx {
         case 1: return Color(white: 0.06 + v * 0.30)
         case 2: return Color(white: 0.80 + v * 0.20)
-        default: return Color(white: v)
+        case 3: return Color(red: 0.05 + v * 0.22, green: 0.11 + v * 0.30, blue: 0.24 + v * 0.48)     // anodised blue keys
+        case 4: return Color(red: 0.24 + v * 0.48, green: 0.03 + v * 0.11, blue: 0.03 + v * 0.11)     // anodised red keys
+        case 5: return Color(white: 0.11 + v * 0.30)
+        case 0: return Color(white: v)
+        default: return Color(white: 0.06 + v * 0.30)                                                 // black keys on black metal, camera, carbon and leather
         }
     }
 
@@ -60,12 +80,16 @@ enum Noise {
 struct BodyBackground: View {
     var body: some View {
         ZStack {
-            LinearGradient(colors: [Theme.metal(0.87), Theme.metal(0.79), Theme.metal(0.84)],
-                           startPoint: .topLeading, endPoint: .bottomTrailing)
-            Image(uiImage: Noise.image)
-                .resizable(resizingMode: .tile)
-                .opacity(Theme.bodyIdx == 2 ? 0.3 : 0.55)
-                .blendMode(.overlay)
+            if let tile = Theme.bodyTile {
+                Image(uiImage: tile).resizable(resizingMode: .tile)          // metal grain, crinkle paint, carbon or leather
+            } else {
+                LinearGradient(colors: [Theme.metal(0.87), Theme.metal(0.79), Theme.metal(0.84)],
+                               startPoint: .topLeading, endPoint: .bottomTrailing)
+                Image(uiImage: Noise.image)
+                    .resizable(resizingMode: .tile)
+                    .opacity(Theme.bodyIdx == 2 ? 0.3 : 0.55)
+                    .blendMode(.overlay)
+            }
         }
         .ignoresSafeArea()
     }
