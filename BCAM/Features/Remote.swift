@@ -47,6 +47,9 @@ final class LinkSession: ObservableObject {
     var onCommand: ((String) -> Void)?
     var holding: String?                                 // the value the finger has: the PC's echo doesn't move it
     var remoteOpen = false
+    var wholeWanted = false                              // CROP shows the whole photo; the rest the finished one
+    private var rev = -1
+    private var photoTask: Task<Void, Never>?
 
     private var wire: LinkWire?
     private var loop: Task<Void, Never>?
@@ -171,7 +174,19 @@ final class LinkSession: ObservableObject {
         var pk: [String: Int] = [:]
         for (g, k) in [("TONE FX", "look"), ("FILTER", "mist"), ("STYLE", "fx"), ("WATERMARK", "mark"), ("SAVE", "preset")] { pk[g] = (m[k] as? NSNumber)?.intValue ?? 0 }
         picked = pk
-        if newFile { photo = nil; photoWhole = nil; if remoteOpen { askPhotos() } }
+        if newFile { photo = nil; photoWhole = nil }
+        // the PC finished a new picture: fetch it (a little later, so a moving finger doesn't ask for every step)
+        let r = (m["rev"] as? NSNumber)?.intValue ?? 0
+        if remoteOpen, r != rev || newFile {
+            rev = r
+            photoTask?.cancel()
+            let whole = wholeWanted
+            photoTask = Task { [weak self] in
+                try? await Task.sleep(nanoseconds: 160_000_000)
+                if Task.isCancelled { return }
+                self?.askPhoto(whole: whole)
+            }
+        }
     }
 
     // MARK: sending
@@ -288,148 +303,327 @@ struct DotSlider: View {
     let value: Int
     var lo = -100, hi = 100
     var div = 1
+    var nameWidth: CGFloat = 104
     let change: (Int) -> Void
     var end: () -> Void = {}
     @State private var start: Int?
+    @State private var held = false
     var body: some View {
         HStack(spacing: 10) {
-            Text(name).font(Theme.dot(11)).foregroundStyle(value != 0 ? Theme.lit : Color(white: 0.6)).frame(width: 108, alignment: .leading).lineLimit(1).minimumScaleFactor(0.7)
+            Text(name).font(Theme.dot(11)).foregroundStyle(value != 0 || held ? Theme.lit : Color(white: 0.58))
+                .frame(width: nameWidth, alignment: .leading).lineLimit(1).minimumScaleFactor(0.6)
             GeometryReader { g in
                 Canvas { ctx, size in
-                    let n = max(10, Int(size.width / 5)); let pitch = size.width / CGFloat(n)
-                    var f = DotField(pitch: pitch, origin: CGPoint(x: 0, y: (size.height - pitch * 4) / 2))
-                    let pos = Int(Double(value - lo) / Double(hi - lo) * Double(n - 1))
-                    let zero = lo < 0 ? Int(Double(-lo) / Double(hi - lo) * Double(n - 1)) : 0
+                    // like Safelight: a dotted line, the stretch from 0 lit, a tall tick where the value is
+                    let pitch: CGFloat = 4.2, n = max(10, Int(size.width / pitch))
+                    var f = DotField(pitch: size.width / CGFloat(n), origin: CGPoint(x: 0, y: (size.height - size.width / CGFloat(n) * 7) / 2))
+                    let pos = Int((Double(value - lo) / Double(hi - lo) * Double(n - 1)).rounded())
+                    let zero = lo < 0 ? Int((Double(-lo) / Double(hi - lo) * Double(n - 1)).rounded()) : 0
                     for i in 0..<n {
-                        let on = (i >= min(pos, zero) && i <= max(pos, zero))
-                        for j in 0..<4 { f.dot(i, j, i == pos ? .white : (on ? Theme.lit.opacity(0.85) : Color(white: 0.16))) }
+                        let on = i >= min(pos, zero) && i <= max(pos, zero) && pos != zero
+                        f.dot(i, 3, on ? Theme.lit : Color(white: 0.2), scale: on ? 0.9 : 0.6)
+                        if on && held { f.dot(i, 2, Theme.lit.opacity(0.35), scale: 0.6); f.dot(i, 4, Theme.lit.opacity(0.35), scale: 0.6) }
                     }
+                    if lo < 0 { f.dot(zero, 2, Color(white: 0.35), scale: 0.6); f.dot(zero, 4, Color(white: 0.35), scale: 0.6) }
+                    for j in 0..<7 { f.dot(pos, j, held ? Theme.accent : .white, scale: 0.95) }
                     f.draw(ctx)
                 }
                 .contentShape(Rectangle())
                 .gesture(DragGesture(minimumDistance: 0).onChanged { d in
-                    if start == nil { start = value }
+                    if start == nil { start = value; withAnimation(.spring(response: 0.25, dampingFraction: 0.6)) { held = true } }
                     let span = Double(hi - lo)
                     let v = Int((Double(start ?? value) + Double(d.translation.width) / Double(g.size.width) * span).rounded())
                     let c = min(hi, max(lo, v))
                     if c != value { if c == 0 || c == lo || c == hi { Haptics.tick() }; change(c) }
-                }.onEnded { _ in start = nil; end() })
+                }.onEnded { _ in start = nil; withAnimation(.spring(response: 0.3, dampingFraction: 0.55)) { held = false }; end() })
             }
             .frame(height: 30)
-            Text(div > 1 ? String(format: div >= 20 ? "%.2f" : "%.1f", Double(value) / Double(div)) : "\(value)")
-                .font(Theme.dot(11)).foregroundStyle(Theme.lit).frame(width: 46, alignment: .trailing)
+            .scaleEffect(y: held ? 1.25 : 1)
+            Text(div > 1 ? String(format: div >= 20 ? "%+.2f" : "%+.1f", Double(value) / Double(div)) : (value > 0 && lo < 0 ? "+\(value)" : "\(value)"))
+                .font(Theme.dot(11)).foregroundStyle(held ? Theme.accent : Theme.lit).frame(width: 48, alignment: .trailing)
         }
     }
 }
 
-// MARK: - the remote page
+// MARK: - the remote page, laid out like Safelight on the PC
+//   left (inside the screen): UNDO · REDO · BEFORE · LIBRARY
+//   middle: the photo (or the big curve / the colour wheels)      right: the panel of the tool
+//   bottom: the LED tool bar with dot icons
+
+struct DotIcon: View {
+    let rows: [String]
+    var color: Color = Theme.lit
+    var dot: CGFloat = 3
+    var body: some View {
+        Canvas { ctx, size in
+            let m = rows.first?.count ?? 9, n = rows.count
+            var f = DotField(pitch: dot, origin: CGPoint(x: (size.width - dot * CGFloat(m)) / 2, y: (size.height - dot * CGFloat(n)) / 2))
+            for (j, r) in rows.enumerated() { for (i, c) in r.enumerated() where c == "#" { f.dot(i, j, color, scale: 0.86) } }
+            f.draw(ctx)
+        }
+        .frame(width: dot * CGFloat(rows.first?.count ?? 9), height: dot * CGFloat(rows.count))
+    }
+}
+
+/// The dim dot grid Safelight has behind everything.
+struct DotGround: View {
+    var pitch: CGFloat = 6
+    var tone: Double = 0.36
+    var body: some View {
+        Canvas { ctx, size in
+            var p = Path()
+            let r = pitch * 0.22
+            var y = pitch / 2
+            while y < size.height { var x = pitch / 2; while x < size.width { p.addEllipse(in: CGRect(x: x - r, y: y - r, width: r * 2, height: r * 2)); x += pitch }; y += pitch }
+            ctx.fill(p, with: .color(Color(white: tone)))
+        }
+        .drawingGroup()
+        .allowsHitTesting(false)
+    }
+}
+
+/// A key in the left column: a dot icon, springs when pressed.
+struct SideKey: View {
+    let icon: [String]
+    var lit = false
+    var dim = false
+    var action: () -> Void = {}
+    var hold: ((Bool) -> Void)? = nil
+    @State private var down = false
+    var body: some View {
+        DotIcon(rows: icon, color: dim ? Color(white: 0.3) : (lit || down ? Theme.accent : Theme.lit), dot: 3.4)
+            .frame(width: 54, height: 54)
+            .contentShape(Rectangle())
+            .scaleEffect(down ? 0.84 : 1)
+            .animation(.spring(response: 0.22, dampingFraction: 0.5), value: down)
+            .onLongPressGesture(minimumDuration: hold == nil ? 0.4 : 0, maximumDistance: 60, pressing: { p in
+                down = p
+                if let hold { hold(p); Haptics.tick() }
+            }, perform: {})
+            .simultaneousGesture(TapGesture().onEnded { if hold == nil && !dim { Haptics.tick(); Sounds.shared.safe("tap"); action() } })
+    }
+}
 
 struct RemotePage: View {
     @ObservedObject var link: LinkSession
     let close: () -> Void
-    @State private var tab = "CURVE"
+    @State private var tab = "LIGHTING"
     @State private var before = false
+    @State private var point: Int?            // CURVE: the point held
+    @State private var focus: Int?            // GRADING: one big wheel
+    @State private var armed: Int?            // MASK: the kind about to be drawn
+
+    private var tools: [String] { link.catalog.isEmpty ? ["LIGHTING", "CURVE", "COLOR", "GRADING", "MASK", "CROP"] : link.catalog.map(\.id) }
 
     var body: some View {
         GeometryReader { g in
             let land = g.size.width > g.size.height
-            VStack(spacing: 10) {
-                HStack(spacing: 8) {
-                    Text("REMOTE • " + link.pcName).font(Theme.dot(12)).foregroundStyle(link.linked ? Color.green : Theme.accent).lineLimit(1)
-                    Spacer()
-                    Text(link.count > 0 ? "\(link.file.uppercased()) • \(link.index + 1)/\(link.count)" : "").font(.system(size: 10, design: .monospaced)).foregroundStyle(Color(white: 0.6)).lineLimit(1)
-                    PageKey(text: "◀") { link.send(["t": "nav", "d": -1]) }
-                    PageKey(text: "▶") { link.send(["t": "nav", "d": 1]) }
-                    PageKey(text: "UNDO") { link.send(["t": "undo"]) }
-                    Text("BEFORE").font(Theme.dot(13)).foregroundStyle(before ? Color.black : Theme.lit)
-                        .padding(.horizontal, 14).frame(height: 32)
-                        .background(Capsule().fill(before ? Theme.lit : Color.clear))
-                        .overlay(Capsule().strokeBorder(Theme.lit.opacity(0.45), lineWidth: 1.2))
-                        .onLongPressGesture(minimumDuration: 0, maximumDistance: 60, pressing: { p in
-                            before = p; Haptics.tick(); link.send(["t": "before", "on": p ? 1 : 0])
-                        }, perform: {})
-                    PageKey(text: "SAVE", on: true) { link.send(["t": "save"]); Sounds.shared.safe("save") }
-                    BackWord(text: "DONE") { close() }
-                }
-                .frame(height: 36)
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        ForEach(link.catalog.isEmpty ? ["CURVE", "GRADING", "MASK", "CROP"] : link.catalog.map(\.id), id: \.self) { n in
-                            PageKey(text: n, on: tab == n) { withAnimation(.spring(response: 0.34, dampingFraction: 0.66)) { tab = n } }
+            let panelW = land ? min(420, max(300, g.size.width * 0.34)) : g.size.width - 40
+            ZStack {
+                Color(white: 0.3).ignoresSafeArea()
+                DotGround(pitch: 5, tone: 0.34).ignoresSafeArea()
+                VStack(spacing: 10) {
+                    topBar
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 26, style: .continuous).fill(Color.black)
+                        RoundedRectangle(cornerRadius: 26, style: .continuous).strokeBorder(Color(white: 0.62), lineWidth: 1.2)
+                        if land {
+                            HStack(spacing: 0) {
+                                sideKeys.frame(width: 70)
+                                center.frame(maxWidth: .infinity, maxHeight: .infinity).padding(.vertical, 14)
+                                panel.frame(width: panelW).padding(.vertical, 16).padding(.trailing, 18).padding(.leading, 10)
+                            }
+                        } else {
+                            VStack(spacing: 8) {
+                                HStack { sideKeysRow }
+                                center.frame(maxWidth: .infinity).frame(height: g.size.height * 0.36)
+                                panel.padding(.horizontal, 14)
+                            }
+                            .padding(.vertical, 12)
                         }
                     }
+                    ledBar
                 }
-                .frame(height: 36)
-                Group {
-                    switch tab {
-                    case "GRADING": GradePad(link: link)
-                    case "MASK": MaskPad(link: link)
-                    case "CROP": CropPad(link: link)
-                    case "CURVE": CurvePad(link: link)
-                    case "TONE FX", "STYLE", "WATERMARK", "SAVE": ChoicePad(link: link, group: tab, wide: land)
-                    default: BarsPad(link: link, group: tab, wide: land)
-                    }
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .id(tab)
-                .transition(.asymmetric(insertion: .scale(scale: 0.94).combined(with: .opacity), removal: .opacity))
-                if !link.linked {
-                    Text(link.phase == .lost ? "LINK LOST • LOOKING AGAIN…" : "NOT LINKED").font(Theme.dot(11)).foregroundStyle(Theme.accent)
-                }
+                .padding(.horizontal, land ? 56 : 12).padding(.top, land ? 10 : 54).padding(.bottom, land ? 10 : 24)
             }
-            .padding(.horizontal, land ? 64 : 16).padding(.top, land ? 14 : 60).padding(.bottom, land ? 14 : 30)
         }
-        .background(Color(white: 0.02))
         .ignoresSafeArea()
-        .onAppear { link.remoteOpen = true; link.tool(tab); link.askPhotos() }
+        .onAppear {
+            link.remoteOpen = true; link.wholeWanted = false
+            if let t = tools.first, !tools.contains(tab) { tab = t }
+            link.tool(tab); link.askPhoto(whole: false)
+        }
         .onDisappear { link.remoteOpen = false; if before { link.send(["t": "before", "on": 0]) } }
         .onChange(of: tab) { _, t in
-            link.tool(t)
-            Haptics.tick(); Sounds.shared.safe("tap")
-            if t == "MASK" { link.askPhoto(whole: false) }
-            if t == "CROP" { link.askPhoto(whole: true) }
+            link.tool(t); Haptics.tick(); Sounds.shared.safe("tap")
+            link.wholeWanted = t == "CROP"
+            link.askPhoto(whole: t == "CROP")
+        }
+    }
+
+    // MARK: parts
+
+    private var topBar: some View {
+        HStack(spacing: 10) {
+            Text("OSMK").font(Theme.dot(13)).foregroundStyle(Theme.lit)
+            Circle().fill(Theme.accent).frame(width: 7, height: 7)
+            Text("REMOTE • " + link.pcName).font(Theme.dot(13)).foregroundStyle(link.linked ? Color.green : Theme.accent).lineLimit(1)
+            Spacer()
+            Text(link.count > 0 ? "\(link.file.uppercased()) • \(link.index + 1)/\(link.count)" : "").font(.system(size: 10, design: .monospaced)).foregroundStyle(Color(white: 0.75)).lineLimit(1)
+            PageKey(text: "◀") { link.send(["t": "nav", "d": -1]) }
+            PageKey(text: "▶") { link.send(["t": "nav", "d": 1]) }
+            PageKey(text: "SAVE", on: true) { link.send(["t": "save"]); Sounds.shared.safe("save") }
+            BackWord(text: "DONE") { close() }
+        }
+        .frame(height: 38)
+    }
+
+    private var sideKeys: some View {
+        VStack(spacing: 0) {
+            Spacer(minLength: 8)
+            SideKey(icon: DotIcons.all["UNDO"] ?? [], action: { link.send(["t": "undo"]) })
+            Spacer()
+            SideKey(icon: DotIcons.all["REDO"] ?? [], action: { link.send(["t": "redo"]) })
+            Spacer()
+            SideKey(icon: DotIcons.all["COMPARE"] ?? [], lit: before, hold: { p in before = p; link.send(["t": "before", "on": p ? 1 : 0]) })
+            Spacer()
+            SideKey(icon: DotIcons.all["LIBRARY"] ?? [], action: { link.send(["t": "screen", "s": "library"]) })
+            Spacer(minLength: 8)
+        }
+    }
+
+    private var sideKeysRow: some View {
+        HStack(spacing: 18) {
+            SideKey(icon: DotIcons.all["UNDO"] ?? [], action: { link.send(["t": "undo"]) })
+            SideKey(icon: DotIcons.all["REDO"] ?? [], action: { link.send(["t": "redo"]) })
+            SideKey(icon: DotIcons.all["COMPARE"] ?? [], lit: before, hold: { p in before = p; link.send(["t": "before", "on": p ? 1 : 0]) })
+            SideKey(icon: DotIcons.all["LIBRARY"] ?? [], action: { link.send(["t": "screen", "s": "library"]) })
+        }
+    }
+
+    @ViewBuilder private var center: some View {
+        Group {
+            switch tab {
+            case "CURVE": CurveCanvas(link: link, point: $point)
+            case "GRADING": GradeCenter(link: link, focus: $focus)
+            case "MASK": MaskPhoto(link: link, armed: $armed)
+            case "CROP": CropPhoto(link: link)
+            default: PreviewPhoto(link: link)
+            }
+        }
+        .id(tab)
+        .transition(.asymmetric(insertion: .scale(scale: 0.95).combined(with: .opacity), removal: .opacity))
+    }
+
+    private var panel: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text(tab).font(Theme.dot(17)).foregroundStyle(Theme.lit)
+                Spacer()
+                PageKey(text: "RESET") { link.send(["t": "reset"]); Haptics.tap() }
+            }
+            Group {
+                switch tab {
+                case "CURVE": CurveControls(link: link, point: point)
+                case "GRADING": GradeControls(link: link, focus: $focus)
+                case "MASK": MaskControls(link: link, armed: $armed)
+                case "CROP": CropControls(link: link)
+                case "TONE FX", "STYLE", "WATERMARK", "SAVE": ChoicePad(link: link, group: tab)
+                default: BarsPad(link: link, group: tab)
+                }
+            }
+            .id(tab)
+            .transition(.move(edge: .trailing).combined(with: .opacity))
+            Spacer(minLength: 0)
+            if !link.linked {
+                Text(link.phase == .lost ? "LINK LOST • LOOKING AGAIN…" : "NOT LINKED").font(Theme.dot(11)).foregroundStyle(Theme.accent)
+            }
+        }
+    }
+
+    /// The LED bar of Safelight: every tool as a dot icon, the chosen one as a white pill with its name.
+    private var ledBar: some View {
+        ZStack {
+            Capsule().fill(Color(white: 0.012))
+            Capsule().strokeBorder(Color(white: 0.75), lineWidth: 1)
+            ScrollViewReader { sv in
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 4) {
+                        ForEach(tools, id: \.self) { n in
+                            let on = n == tab
+                            HStack(spacing: 8) {
+                                DotIcon(rows: DotIcons.all[n] ?? DotIcons.all["LIGHTING"] ?? [], color: on ? .black : Color(white: 0.78), dot: 2.6)
+                                if on { Text(n).font(Theme.dot(12)).foregroundStyle(.black).fixedSize() }
+                            }
+                            .padding(.horizontal, on ? 16 : 13).frame(height: 38)
+                            .background(Capsule().fill(on ? Theme.lit : Color.clear))
+                            .contentShape(Capsule())
+                            .id(n)
+                            .onTapGesture { withAnimation(.spring(response: 0.34, dampingFraction: 0.64)) { tab = n; sv.scrollTo(n, anchor: .center) } }
+                        }
+                    }
+                    .padding(.horizontal, 6)
+                }
+            }
+        }
+        .frame(height: 50)
+    }
+}
+
+// MARK: middle: the edited photo from the PC (refreshes after each change)
+
+struct PreviewPhoto: View {
+    @ObservedObject var link: LinkSession
+    var body: some View {
+        GeometryReader { g in
+            if let img = link.photo {
+                Image(uiImage: img).resizable().scaledToFit()
+                    .frame(width: g.size.width, height: g.size.height)
+                    .animation(.easeOut(duration: 0.15), value: img)
+            } else {
+                Text("LOADING THE PHOTO…").font(Theme.dot(11)).foregroundStyle(Color(white: 0.45)).frame(width: g.size.width, height: g.size.height)
+            }
         }
     }
 }
 
-// MARK: the other tools: every slider as a big dot bar
+// MARK: the other tools: bars, one under the other, filling the panel
 
 struct BarsPad: View {
     @ObservedObject var link: LinkSession
     let group: String
-    let wide: Bool
     @State private var mode = 0
 
     var body: some View {
         let def = link.catalog.first { $0.id == group }
         let list = def.map { $0.params[safe: min(mode, $0.params.count - 1)] ?? [] } ?? []
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 10) {
             if let def, !def.modes.isEmpty {
                 HStack(spacing: 8) {
                     ForEach(0..<def.modes.count, id: \.self) { m in
-                        PageKey(text: def.modes[m], on: mode == m) { mode = m; link.send(["t": "mode", "g": group, "i": m]) }
+                        PageKey(text: def.modes[m], on: mode == m) { withAnimation(.spring(response: 0.3, dampingFraction: 0.7)) { mode = m }; link.send(["t": "mode", "g": group, "i": m]) }
                     }
                 }
             }
             if list.isEmpty { Text("WAITING FOR THE PC…").font(Theme.dot(11)).foregroundStyle(Color(white: 0.5)) }
             ScrollView(.vertical, showsIndicators: false) {
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 28), count: wide && list.count > 4 ? 2 : 1), alignment: .leading, spacing: 14) {
+                VStack(alignment: .leading, spacing: list.count > 8 ? 6 : 14) {
                     ForEach(list, id: \.self) { p in
                         DotSlider(name: p.name, value: link.values[p.key] ?? 0, lo: p.lo, hi: p.hi, div: p.div) { v in
                             link.holding = p.key; link.set(p.key, v)
                         } end: { link.holding = nil }
                     }
                 }
+                .padding(.vertical, 4)
             }
         }
     }
 }
 
-/// TONE FX (FILTER + LUT), STYLE, WATERMARK, SAVE (presets): pick one (keys), and the amounts as bars.
+/// TONE FX (FILTER + LUT), STYLE, WATERMARK, SAVE (presets): pick one, and the amounts as bars.
 struct ChoicePad: View {
     @ObservedObject var link: LinkSession
     let group: String
-    let wide: Bool
 
     private var sections: [(title: String, key: String, none: Bool)] {
         group == "TONE FX" ? [("FILTER", "FILTER", false), ("LUT", "TONE FX", true)] : [(group, group, false)]
@@ -438,117 +632,368 @@ struct ChoicePad: View {
     var body: some View {
         let bars = link.catalog.first { $0.id == group }?.params.first ?? []
         ScrollView(.vertical, showsIndicators: false) {
-            VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 12) {
                 ForEach(bars, id: \.self) { p in
                     DotSlider(name: p.name, value: link.values[p.key] ?? 0, lo: p.lo, hi: p.hi, div: p.div) { v in
                         link.holding = p.key; link.set(p.key, v)
                     } end: { link.holding = nil }
                 }
                 if group == "SAVE" {
-                    HStack(spacing: 8) {
-                        PageKey(text: "SAVE COPY ON THE PC", on: true) { link.send(["t": "save"]); Sounds.shared.safe("save") }
-                    }
+                    PageKey(text: "SAVE COPY ON THE PC", on: true) { link.send(["t": "save"]); Sounds.shared.safe("save") }
                 }
                 ForEach(0..<sections.count, id: \.self) { k in
                     let sec = sections[k]
                     let names = link.choices[sec.key] ?? []
                     let on = link.picked[sec.key] ?? 0
-                    if sections.count > 1 || group == "SAVE" {
-                        Text(group == "SAVE" ? "PRESETS" : sec.title).font(Theme.dot(11)).foregroundStyle(Color(white: 0.55))
-                    }
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: wide ? 150 : 120), spacing: 8)], alignment: .leading, spacing: 8) {
+                    Text(group == "SAVE" ? "PRESETS" : sec.title).font(Theme.dot(11)).foregroundStyle(Color(white: 0.55)).padding(.top, 4)
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 112), spacing: 8)], alignment: .leading, spacing: 8) {
                         if sec.none { PageKey(text: "NONE", on: on == -1) { link.send(["t": "choose", "g": sec.key, "i": -1]) } }
                         ForEach(0..<names.count, id: \.self) { i in
                             PageKey(text: names[i], on: on == i) { link.send(["t": "choose", "g": sec.key, "i": i]) }
                         }
                     }
-                    if names.isEmpty { Text(group == "SAVE" ? "NO PRESETS SAVED ON THE PC YET" : "WAITING FOR THE PC…").font(Theme.dot(11)).foregroundStyle(Color(white: 0.5)) }
+                    if names.isEmpty { Text(group == "SAVE" ? "NO PRESETS SAVED ON THE PC YET" : "WAITING FOR THE PC…").font(Theme.dot(10)).foregroundStyle(Color(white: 0.5)) }
                 }
             }
         }
     }
 }
 
-// MARK: CURVE: the whole height is the curve, ~96 × 96 small dots
+// MARK: CURVE: in the middle, as big as it fits, ~96 × 96 small dots
 
-struct CurvePad: View {
+struct CurveCanvas: View {
     @ObservedObject var link: LinkSession
-    @State private var point: Int?
+    @Binding var point: Int?
 
     private func key(_ i: Int) -> String { "\(link.curveMode)C" + ToneCurve.names[i] }
     private var pts: [Double] { (0..<5).map { Double(link.values[key($0)] ?? 0) } }
 
     var body: some View {
         GeometryReader { g in
-            let side = min(g.size.height, g.size.width * 0.62)
-            HStack(alignment: .top, spacing: 22) {
-                Canvas { ctx, size in
-                    let n = 96, pitch = size.width / CGFloat(n)
-                    var f = DotField(pitch: pitch, origin: .zero)
-                    let p = pts
-                    let tint: Color = [Theme.lit, Color(red: 1, green: 0.35, blue: 0.3), Color(red: 0.3, green: 0.9, blue: 0.45), Color(red: 0.3, green: 0.6, blue: 1)][min(3, link.curveMode)]
-                    var col = [Int](repeating: 0, count: n)
-                    if link.hist.count == 64 { for i in 0..<n { col[i] = Int(link.hist[min(63, i * 64 / n)] * Double(n) * 0.5) } }
-                    for i in 0..<n {
-                        let u0 = Double(i) / Double(n), u1 = Double(i + 1) / Double(n)
-                        let ya = ToneCurve.y(p, u0), yb = ToneCurve.y(p, u1)
-                        let top = Int((1 - max(ya, yb)) * Double(n - 1) - 0.4), bot = Int((1 - min(ya, yb)) * Double(n - 1) + 0.4)
-                        for j in 0..<n {
-                            if j >= top && j <= bot { f.dot(i, j, tint, scale: 0.9); continue }
-                            if n - 1 - j < col[i] { f.dot(i, j, Color(white: 0.17)); continue }
-                            if i + j == n - 1 { f.dot(i, j, Color(white: 0.22)); continue }
-                            if i % 24 == 0 || j % 24 == 0 { f.dot(i, j, Color(white: 0.11)); continue }
-                            f.dot(i, j, Color(white: 0.055))
-                        }
-                    }
-                    f.draw(ctx)
-                    for k in 0..<5 {
-                        let x = CGFloat(k) / 4 * size.width, y = (1 - CGFloat(min(1, max(0, Double(k) / 4 + p[k] / 200)))) * size.height
-                        let r: CGFloat = point == k ? 11 : 8
-                        ctx.stroke(Path(ellipseIn: CGRect(x: x - r, y: y - r, width: r * 2, height: r * 2)), with: .color(point == k ? Theme.accent : .white), style: StrokeStyle(lineWidth: 2.2, dash: [2, 2.5]))
+            let side = min(g.size.width - 10, g.size.height)
+            Canvas { ctx, size in
+                let n = 104, pitch = size.width / CGFloat(n)
+                var f = DotField(pitch: pitch, origin: .zero)
+                let p = pts
+                let tint: Color = [Theme.lit, Color(red: 1, green: 0.35, blue: 0.3), Color(red: 0.3, green: 0.9, blue: 0.45), Color(red: 0.3, green: 0.6, blue: 1)][min(3, link.curveMode)]
+                var col = [Int](repeating: 0, count: n)
+                if link.hist.count == 64 { for i in 0..<n { col[i] = Int(link.hist[min(63, i * 64 / n)] * Double(n) * 0.5) } }
+                for i in 0..<n {
+                    let u0 = Double(i) / Double(n), u1 = Double(i + 1) / Double(n)
+                    let ya = ToneCurve.y(p, u0), yb = ToneCurve.y(p, u1)
+                    let top = Int((1 - max(ya, yb)) * Double(n - 1) - 0.4), bot = Int((1 - min(ya, yb)) * Double(n - 1) + 0.4)
+                    for j in 0..<n {
+                        if j >= top && j <= bot { f.dot(i, j, tint, scale: 0.92); continue }
+                        if n - 1 - j < col[i] { f.dot(i, j, Color(white: 0.18)); continue }
+                        if i + j == n - 1 { f.dot(i, j, Color(white: 0.24)); continue }
+                        if i % 26 == 0 || j % 26 == 0 { f.dot(i, j, Color(white: 0.12)); continue }
+                        f.dot(i, j, Color(white: 0.06))
                     }
                 }
-                .frame(width: side, height: side)
-                .background(RoundedRectangle(cornerRadius: 10).fill(Color.black))
-                .contentShape(Rectangle())
-                .gesture(DragGesture(minimumDistance: 0).onChanged { d in
-                    if point == nil {
-                        point = min(4, max(0, Int((d.startLocation.x / side * 4).rounded())))
-                        link.holding = key(point!); Haptics.tick()
-                    }
-                    guard let k = point else { return }
-                    let yn = 1 - Double(d.location.y / side)
-                    let v = Int(((yn - Double(k) / 4) * 200).rounded())
-                    link.set(key(k), min(100, max(-100, v)))
-                }.onEnded { _ in point = nil; link.holding = nil })
+                f.draw(ctx)
+                for k in 0..<5 {
+                    let x = CGFloat(k) / 4 * size.width, y = (1 - CGFloat(min(1, max(0, Double(k) / 4 + p[k] / 200)))) * size.height
+                    let r: CGFloat = point == k ? 14 : 9
+                    ctx.stroke(Path(ellipseIn: CGRect(x: x - r, y: y - r, width: r * 2, height: r * 2)), with: .color(point == k ? Theme.accent : .white), style: StrokeStyle(lineWidth: 2.4, dash: [2, 2.6]))
+                }
+            }
+            .frame(width: side, height: side)
+            .contentShape(Rectangle())
+            .gesture(DragGesture(minimumDistance: 0).onChanged { d in
+                if point == nil {
+                    withAnimation(.spring(response: 0.25, dampingFraction: 0.55)) { point = min(4, max(0, Int((d.startLocation.x / side * 4).rounded()))) }
+                    link.holding = key(point ?? 0); Haptics.tick()
+                }
+                guard let k = point else { return }
+                let yn = 1 - Double(d.location.y / side)
+                link.set(key(k), min(100, max(-100, Int(((yn - Double(k) / 4) * 200).rounded()))))
+            }.onEnded { _ in withAnimation(.spring(response: 0.3, dampingFraction: 0.6)) { point = nil }; link.holding = nil })
+            .position(x: g.size.width / 2, y: g.size.height / 2)
+        }
+    }
+}
 
-                VStack(alignment: .leading, spacing: 12) {
-                    Text("CURVE").font(Theme.dot(16)).foregroundStyle(Theme.lit)
-                    HStack(spacing: 6) {
-                        ForEach(0..<4, id: \.self) { m in
-                            PageKey(text: ["RGB", "R", "G", "B"][m], on: link.curveMode == m) {
-                                link.curveMode = m; link.send(["t": "mode", "g": "CURVE", "i": m])
-                            }
-                        }
-                    }
-                    if let k = point {
-                        Text(ToneCurve.names[k]).font(Theme.dot(11)).foregroundStyle(Color(white: 0.6))
-                        Text("\(link.values[key(k)] ?? 0)").font(Theme.dot(22)).foregroundStyle(Theme.accent)
-                    } else {
-                        ForEach(0..<5, id: \.self) { k in
-                            Text(ToneCurve.names[k] + "  \(link.values[key(k)] ?? 0)").font(Theme.dot(10)).foregroundStyle(Color(white: 0.7))
-                        }
-                    }
-                    PageKey(text: "FLAT") { for k in 0..<5 { link.set(key(k), 0) } }
-                    Text("DRAG A POINT UP OR DOWN").font(.system(size: 9, design: .monospaced)).foregroundStyle(Color(white: 0.45))
+struct CurveControls: View {
+    @ObservedObject var link: LinkSession
+    let point: Int?
+    private func key(_ i: Int) -> String { "\(link.curveMode)C" + ToneCurve.names[i] }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 8) {
+                ForEach(0..<4, id: \.self) { m in
+                    PageKey(text: ["RGB", "R", "G", "B"][m], on: link.curveMode == m) { link.curveMode = m; link.send(["t": "mode", "g": "CURVE", "i": m]) }
                 }
-                Spacer(minLength: 0)
+            }
+            ForEach(0..<5, id: \.self) { k in
+                DotSlider(name: ToneCurve.names[k], value: link.values[key(k)] ?? 0) { v in link.holding = key(k); link.set(key(k), v) } end: { link.holding = nil }
+                    .opacity(point == nil || point == k ? 1 : 0.4)
+            }
+            Text("DRAG A POINT ON THE CURVE UP OR DOWN").font(.system(size: 9, design: .monospaced)).foregroundStyle(Color(white: 0.45))
+        }
+    }
+}
+
+// MARK: GRADING: three wheels in a row in the middle; double tap = one big
+
+struct GradeCenter: View {
+    @ObservedObject var link: LinkSession
+    @Binding var focus: Int?
+    private let names = ["SHADOW", "MID", "HIGH"]
+
+    var body: some View {
+        GeometryReader { g in
+            if let z = focus {
+                VStack(spacing: 6) {
+                    GradeWheel(link: link, z: z, dots: 75, active: true)
+                        .frame(width: min(g.size.width, g.size.height - 24), height: min(g.size.width, g.size.height - 24))
+                        .onTapGesture(count: 2) { withAnimation(.spring(response: 0.36, dampingFraction: 0.66)) { focus = nil } }
+                    Text(names[z] + "  \(link.values["\(z)GH"] ?? 0)° • \(link.values["\(z)GS"] ?? 0)").font(Theme.dot(11)).foregroundStyle(Theme.lit)
+                }
+                .frame(width: g.size.width, height: g.size.height)
+                .transition(.scale(scale: 0.8).combined(with: .opacity))
+            } else {
+                let w = min((g.size.width - 40) / 3, g.size.height - 30)
+                HStack(spacing: 18) {
+                    ForEach(0..<3, id: \.self) { z in
+                        VStack(spacing: 8) {
+                            GradeWheel(link: link, z: z, dots: 53, active: link.zone == z)
+                                .frame(width: w, height: w)
+                                .onTapGesture(count: 2) {
+                                    withAnimation(.spring(response: 0.36, dampingFraction: 0.66)) { focus = z }
+                                    link.zone = z; link.send(["t": "mode", "g": "GRADING", "i": z])
+                                }
+                            Text(names[z]).font(Theme.dot(11)).foregroundStyle(link.zone == z ? Theme.lit : Color(white: 0.55))
+                        }
+                    }
+                }
+                .frame(width: g.size.width, height: g.size.height)
+                .transition(.scale(scale: 1.1).combined(with: .opacity))
             }
         }
     }
 }
 
-// MARK: GRADING: three big wheels in a row; double tap = one big + two small
+struct GradeControls: View {
+    @ObservedObject var link: LinkSession
+    @Binding var focus: Int?
+    private let names = ["SHADOW", "MID", "HIGH"]
+
+    var body: some View {
+        let z = focus ?? link.zone
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 12) {
+                ForEach(0..<3, id: \.self) { k in
+                    VStack(spacing: 4) {
+                        GradeWheel(link: link, z: k, dots: 23).frame(width: 58, height: 58)
+                        Text(names[k]).font(Theme.dot(9)).foregroundStyle(k == z ? Theme.accent : Color(white: 0.55))
+                    }
+                    .scaleEffect(k == z ? 1.08 : 1)
+                    .onTapGesture {
+                        withAnimation(.spring(response: 0.34, dampingFraction: 0.62)) { if focus != nil { focus = k } }
+                        link.zone = k; link.send(["t": "mode", "g": "GRADING", "i": k])
+                    }
+                }
+            }
+            Text(names[z] + " • HUE \(link.values["\(z)GH"] ?? 0) • SAT \(link.values["\(z)GS"] ?? 0)").font(Theme.dot(11)).foregroundStyle(Theme.accent)
+            DotSlider(name: names[z] + " LUM", value: link.values["\(z)GL"] ?? 0) { link.holding = "\(z)GL"; link.set("\(z)GL", $0) } end: { link.holding = nil }
+            DotSlider(name: "BLEND", value: link.values["BLEND"] ?? 50, lo: 0, hi: 100) { link.holding = "BLEND"; link.set("BLEND", $0) } end: { link.holding = nil }
+            DotSlider(name: "BALANCE", value: link.values["BALANCE"] ?? 0) { link.holding = "BALANCE"; link.set("BALANCE", $0) } end: { link.holding = nil }
+            Text(focus == nil ? "DRAG ON A WHEEL • DOUBLE TAP = BIG" : "DOUBLE TAP THE BIG WHEEL = ALL THREE").font(.system(size: 9, design: .monospaced)).foregroundStyle(Color(white: 0.45))
+        }
+    }
+}
+
+// MARK: MASK: the photo in the middle; pick a kind on the right, then drag on the photo
+
+struct MaskPhoto: View {
+    @ObservedObject var link: LinkSession
+    @Binding var armed: Int?
+    @State private var dragging = false
+
+    var body: some View {
+        GeometryReader { g in
+            let img = link.photo
+            let asp = img.map { $0.size.width / max(1, $0.size.height) } ?? 1.5
+            let w = min(g.size.width, g.size.height * asp), h = w / asp
+            let box = CGRect(x: (g.size.width - w) / 2, y: (g.size.height - h) / 2, width: w, height: h)
+            ZStack(alignment: .topLeading) {
+                if let img { Image(uiImage: img).resizable().frame(width: w, height: h).position(x: box.midX, y: box.midY) }
+                else {
+                    RoundedRectangle(cornerRadius: 8).fill(Color(white: 0.06)).frame(width: w, height: h).position(x: box.midX, y: box.midY)
+                    Text("LOADING THE PHOTO…").font(Theme.dot(10)).foregroundStyle(Color(white: 0.5)).position(x: box.midX, y: box.midY)
+                }
+                Canvas { ctx, _ in
+                    ctx.clip(to: Path(box))
+                    for (i, m) in link.masks.enumerated() {
+                        let on = i == link.maskSel
+                        let c = CGPoint(x: box.minX + CGFloat((m["u"] ?? 0) / Double(asp)) * w, y: box.minY + CGFloat(m["v"] ?? 0) * h)
+                        let col: Color = on ? .white : Color(white: 1, opacity: 0.45)
+                        let style = StrokeStyle(lineWidth: on ? 2 : 1.2, dash: [2, 3])
+                        let a = (m["a"] ?? 0) * .pi / 180
+                        switch Int(m["type"] ?? 0) {
+                        case 0:
+                            var p = Path(); let L = Double(w + h)
+                            p.move(to: CGPoint(x: c.x - CGFloat(-sin(a) * L), y: c.y - CGFloat(cos(a) * L)))
+                            p.addLine(to: CGPoint(x: c.x + CGFloat(-sin(a) * L), y: c.y + CGFloat(cos(a) * L)))
+                            ctx.stroke(p, with: .color(col), style: style)
+                        case 1:
+                            let rx = CGFloat(m["rx"] ?? 0.2) * h, ry = CGFloat(m["ry"] ?? 0.2) * h
+                            let t = CGAffineTransform(translationX: c.x, y: c.y).rotated(by: CGFloat(a))
+                            ctx.stroke(Path(ellipseIn: CGRect(x: -rx, y: -ry, width: rx * 2, height: ry * 2)).applying(t), with: .color(col), style: style)
+                        case 2:
+                            var p = Path(); let r = CGFloat(m["reach"] ?? 0.5) * h
+                            p.move(to: c); p.addLine(to: CGPoint(x: c.x + cos(CGFloat(a)) * r, y: c.y + sin(CGFloat(a)) * r))
+                            ctx.stroke(p, with: .color(col), style: style)
+                        default: break
+                        }
+                        let r: CGFloat = on ? 11 : 7
+                        ctx.stroke(Path(ellipseIn: CGRect(x: c.x - r, y: c.y - r, width: r * 2, height: r * 2)), with: .color(col), style: StrokeStyle(lineWidth: 2, dash: [1.5, 2.5]))
+                    }
+                }
+                .allowsHitTesting(false)
+            }
+            .contentShape(Rectangle())
+            .gesture(DragGesture(minimumDistance: 0).onChanged { d in
+                let fx = Double((d.startLocation.x - box.minX) / w), fy = Double((d.startLocation.y - box.minY) / h)
+                let gx = Double((d.location.x - box.minX) / w), gy = Double((d.location.y - box.minY) / h)
+                let brush = Int(link.masks[safe: link.maskSel]?["type"] ?? 0) == 3
+                if !dragging {
+                    dragging = true; link.holding = "mask"; Haptics.tick()
+                    if let k = armed { link.send(["t": "mask", "op": "new", "kind": k, "x0": fx, "y0": fy]) }
+                    else if link.maskSel >= 0, brush { link.send(["t": "mask", "op": "stroke", "x0": fx, "y0": fy]) }
+                    else if link.maskSel >= 0 { link.send(["t": "mask", "op": "move", "start": 1, "x0": gx, "y0": gy]) }
+                    return
+                }
+                if armed != nil || brush { link.send(["t": "mask", "op": "draw", "x0": fx, "y0": fy, "x1": gx, "y1": gy]) }
+                else if link.maskSel >= 0 { link.send(["t": "mask", "op": "move", "x0": gx, "y0": gy]) }
+            }.onEnded { _ in
+                dragging = false; link.holding = nil
+                withAnimation(.spring(response: 0.3, dampingFraction: 0.6)) { armed = nil }
+            })
+        }
+    }
+}
+
+struct MaskControls: View {
+    @ObservedObject var link: LinkSession
+    @Binding var armed: Int?
+    private let kinds = ["LINEAR", "RADIAL", "CONE", "BRUSH"]
+
+    var body: some View {
+        ScrollView(.vertical, showsIndicators: false) {
+            VStack(alignment: .leading, spacing: 12) {
+                LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], alignment: .leading, spacing: 8) {
+                    ForEach(0..<4, id: \.self) { k in
+                        PageKey(text: "+ " + kinds[k], on: armed == k) { withAnimation(.spring(response: 0.3, dampingFraction: 0.6)) { armed = armed == k ? nil : k } }
+                    }
+                }
+                Text(armed == nil ? "PICK A KIND, THEN DRAG ON THE PHOTO (FROM WHERE IT STARTS, TO WHERE IT FADES)" : "NOW DRAG ON THE PHOTO")
+                    .font(.system(size: 9, design: .monospaced)).foregroundStyle(armed == nil ? Color(white: 0.45) : Theme.accent)
+                if !link.masks.isEmpty {
+                    HStack(spacing: 6) {
+                        ForEach(0..<link.masks.count, id: \.self) { i in
+                            PageKey(text: "\(i + 1)", on: link.maskSel == i) { link.maskSel = i; link.send(["t": "mask", "op": "select", "i": i]) }
+                        }
+                        Spacer()
+                        if link.maskSel >= 0 { PageKey(text: "DELETE") { link.send(["t": "mask", "op": "delete"]) } }
+                    }
+                }
+                if link.maskSel >= 0, let m = link.masks[safe: link.maskSel] {
+                    let i = link.maskSel
+                    DotSlider(name: "EXPOSURE", value: Int(m["exp"] ?? 0)) { v in link.holding = "mask"; link.set("@\(i):EXP", v) } end: { link.holding = nil }
+                    DotSlider(name: "AMOUNT", value: Int(m["amt"] ?? 100), lo: 0, hi: 100) { v in link.holding = "mask"; link.set("@\(i):AMT", v) } end: { link.holding = nil }
+                }
+            }
+        }
+    }
+}
+
+// MARK: CROP: the whole photo in the middle; drag the corners or the inside
+
+struct CropPhoto: View {
+    @ObservedObject var link: LinkSession
+    @State private var grab: Int?
+    @State private var start = CGRect.zero
+
+    var body: some View {
+        GeometryReader { g in
+            let img = link.photoWhole
+            let asp = img.map { $0.size.width / max(1, $0.size.height) } ?? 1.5
+            let w = min(g.size.width - 24, (g.size.height - 24) * asp), h = w / asp
+            let box = CGRect(x: (g.size.width - w) / 2, y: (g.size.height - h) / 2, width: w, height: h)
+            let fr = link.frame
+            let f = CGRect(x: box.minX + fr.minX * w, y: box.minY + fr.minY * h, width: fr.width * w, height: fr.height * h)
+            ZStack(alignment: .topLeading) {
+                if let img { Image(uiImage: img).resizable().frame(width: w, height: h).position(x: box.midX, y: box.midY) }
+                else { RoundedRectangle(cornerRadius: 8).fill(Color(white: 0.06)).frame(width: w, height: h).position(x: box.midX, y: box.midY) }
+                Canvas { ctx, size in
+                    var outside = Path(box); outside.addRect(f)
+                    ctx.fill(outside, with: .color(.black.opacity(0.62)), style: FillStyle(eoFill: true))
+                    ctx.stroke(Path(f), with: .color(.white), lineWidth: 1.5)
+                    for k in 1...2 {
+                        var p = Path()
+                        p.move(to: CGPoint(x: f.minX + f.width * CGFloat(k) / 3, y: f.minY)); p.addLine(to: CGPoint(x: f.minX + f.width * CGFloat(k) / 3, y: f.maxY))
+                        p.move(to: CGPoint(x: f.minX, y: f.minY + f.height * CGFloat(k) / 3)); p.addLine(to: CGPoint(x: f.maxX, y: f.minY + f.height * CGFloat(k) / 3))
+                        ctx.stroke(p, with: .color(.white.opacity(0.35)), lineWidth: 1)
+                    }
+                    for (k, c) in [CGPoint(x: f.minX, y: f.minY), CGPoint(x: f.maxX, y: f.minY), CGPoint(x: f.minX, y: f.maxY), CGPoint(x: f.maxX, y: f.maxY)].enumerated() {
+                        let s: CGFloat = grab == k ? 18 : 12
+                        ctx.fill(Path(CGRect(x: c.x - s / 2, y: c.y - s / 2, width: s, height: s)), with: .color(grab == k ? Theme.accent : .white))
+                    }
+                }
+                .allowsHitTesting(false)
+            }
+            .contentShape(Rectangle())
+            .gesture(DragGesture(minimumDistance: 0).onChanged { d in
+                if grab == nil {
+                    let cs = [CGPoint(x: f.minX, y: f.minY), CGPoint(x: f.maxX, y: f.minY), CGPoint(x: f.minX, y: f.maxY), CGPoint(x: f.maxX, y: f.maxY)]
+                    let dist = cs.map { hypot($0.x - d.startLocation.x, $0.y - d.startLocation.y) }
+                    let k = dist.firstIndex(of: dist.min() ?? 0) ?? 0
+                    withAnimation(.spring(response: 0.22, dampingFraction: 0.55)) { grab = dist[k] < 50 ? k : 4 }
+                    start = fr; link.holding = "crop"; Haptics.tick()
+                }
+                let dx = d.translation.width / w, dy = d.translation.height / h
+                var r: CGRect
+                switch grab ?? 4 {
+                case 0: r = CGRect(x: start.minX + dx, y: start.minY + dy, width: start.width - dx, height: start.height - dy)
+                case 1: r = CGRect(x: start.minX, y: start.minY + dy, width: start.width + dx, height: start.height - dy)
+                case 2: r = CGRect(x: start.minX + dx, y: start.minY, width: start.width - dx, height: start.height + dy)
+                case 3: r = CGRect(x: start.minX, y: start.minY, width: start.width + dx, height: start.height + dy)
+                default: r = start.offsetBy(dx: dx, dy: dy)
+                }
+                r = r.standardized
+                r.size.width = max(0.05, min(1, r.width)); r.size.height = max(0.05, min(1, r.height))
+                r.origin.x = min(max(0, r.minX), 1 - r.width); r.origin.y = min(max(0, r.minY), 1 - r.height)
+                link.frame = r
+                link.send(["t": "crop", "x": r.minX, "y": r.minY, "w": r.width, "h": r.height, "start": d.translation == .zero ? 1 : 0])
+            }.onEnded { _ in withAnimation(.spring(response: 0.3, dampingFraction: 0.6)) { grab = nil }; link.holding = nil })
+        }
+    }
+}
+
+struct CropControls: View {
+    @ObservedObject var link: LinkSession
+    private let ratios = [("ORIG", 0), ("1:1", 1), ("4:3", 3), ("3:2", 4), ("16:9", 6), ("4:5", 10)]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], alignment: .leading, spacing: 8) {
+                PageKey(text: "FREE", on: link.freeCrop) { link.send(["t": "freecrop"]) }
+                ForEach(0..<ratios.count, id: \.self) { k in
+                    let r = ratios[k]
+                    PageKey(text: r.0, on: !link.freeCrop && link.ratio == r.1) { link.send(["t": "ratio", "i": r.1]) }
+                }
+            }
+            HStack(spacing: 8) {
+                PageKey(text: "ROTATE") { link.send(["t": "rotate"]) }
+                PageKey(text: "FLIP") { link.send(["t": "flip"]) }
+            }
+            DotSlider(name: "STRAIGHTEN", value: (link.values["ANG"] ?? 0) / 10, lo: -45, hi: 45) { v in link.holding = "ANG"; link.set("ANG", v * 10) } end: { link.holding = nil }
+            Text("DRAG A CORNER • DRAG INSIDE = MOVE").font(.system(size: 9, design: .monospaced)).foregroundStyle(Color(white: 0.45))
+        }
+    }
+}
 
 struct GradeWheel: View {
     @ObservedObject var link: LinkSession
@@ -596,231 +1041,28 @@ struct GradeWheel: View {
     }
 }
 
-struct GradePad: View {
-    @ObservedObject var link: LinkSession
-    @State private var focus: Int?
-    private let names = ["SHADOW", "MID", "HIGH"]
 
-    var body: some View {
-        if let z = focus {
-            HStack(alignment: .top, spacing: 22) {
-                GradeWheel(link: link, z: z, dots: 71, active: true)
-                    .aspectRatio(1, contentMode: .fit)
-                    .onTapGesture(count: 2) { withAnimation(.easeOut(duration: 0.2)) { focus = nil } }
-                VStack(alignment: .leading, spacing: 10) {
-                    HStack(spacing: 14) {
-                        ForEach([0, 1, 2].filter { $0 != z }, id: \.self) { k in
-                            VStack(spacing: 4) {
-                                GradeWheel(link: link, z: k, dots: 25).frame(width: 74, height: 74)
-                                    .onTapGesture { withAnimation(.easeOut(duration: 0.2)) { focus = k }; link.zone = k; link.send(["t": "mode", "g": "GRADING", "i": k]) }
-                                Text(names[k]).font(Theme.dot(9)).foregroundStyle(Color(white: 0.6))
-                            }
-                        }
-                    }
-                    Text(names[z] + " • HUE \(link.values["\(z)GH"] ?? 0) • SAT \(link.values["\(z)GS"] ?? 0)").font(Theme.dot(11)).foregroundStyle(Theme.accent)
-                    DotSlider(name: "LUM", value: link.values["\(z)GL"] ?? 0) { link.holding = "\(z)GL"; link.set("\(z)GL", $0) } end: { link.holding = nil }
-                    DotSlider(name: "BLEND", value: link.values["BLEND"] ?? 50, lo: 0, hi: 100) { link.holding = "BLEND"; link.set("BLEND", $0) } end: { link.holding = nil }
-                    DotSlider(name: "BALANCE", value: link.values["BALANCE"] ?? 0) { link.holding = "BALANCE"; link.set("BALANCE", $0) } end: { link.holding = nil }
-                    Text("DOUBLE TAP THE BIG WHEEL = ALL THREE").font(.system(size: 9, design: .monospaced)).foregroundStyle(Color(white: 0.45))
-                }
-            }
-        } else {
-            VStack(spacing: 10) {
-                HStack(spacing: 18) {
-                    ForEach(0..<3, id: \.self) { z in
-                        VStack(spacing: 6) {
-                            GradeWheel(link: link, z: z, dots: 51, active: link.zone == z)
-                                .aspectRatio(1, contentMode: .fit)
-                                .onTapGesture(count: 2) { withAnimation(.easeOut(duration: 0.2)) { focus = z }; link.zone = z; link.send(["t": "mode", "g": "GRADING", "i": z]) }
-                            Text(names[z] + "  \(link.values["\(z)GH"] ?? 0)° • \(link.values["\(z)GS"] ?? 0)").font(Theme.dot(10)).foregroundStyle(link.zone == z ? Theme.lit : Color(white: 0.6))
-                        }
-                    }
-                }
-                Text("DRAG ON A WHEEL • DOUBLE TAP = BIG").font(.system(size: 9, design: .monospaced)).foregroundStyle(Color(white: 0.45))
-            }
-        }
-    }
-}
-
-// MARK: MASK: the photo on the phone; pick a kind, then drag on it
-
-struct MaskPad: View {
-    @ObservedObject var link: LinkSession
-    @State private var armed: Int?
-    @State private var dragging = false
-    private let kinds = ["LINEAR", "RADIAL", "CONE", "BRUSH"]
-
-    var body: some View {
-        HStack(alignment: .top, spacing: 18) {
-            GeometryReader { g in
-                let img = link.photo
-                let asp = img.map { $0.size.width / max(1, $0.size.height) } ?? 1.5
-                let w = min(g.size.width, g.size.height * asp), h = w / asp
-                let box = CGRect(x: (g.size.width - w) / 2, y: (g.size.height - h) / 2, width: w, height: h)
-                ZStack(alignment: .topLeading) {
-                    if let img { Image(uiImage: img).resizable().frame(width: w, height: h).position(x: box.midX, y: box.midY) }
-                    else { RoundedRectangle(cornerRadius: 8).fill(Color(white: 0.06)).frame(width: w, height: h).position(x: box.midX, y: box.midY)
-                        Text("LOADING THE PHOTO…").font(Theme.dot(10)).foregroundStyle(Color(white: 0.5)).position(x: box.midX, y: box.midY) }
-                    Canvas { ctx, _ in
-                        for (i, m) in link.masks.enumerated() {
-                            let on = i == link.maskSel
-                            let c = CGPoint(x: box.minX + CGFloat((m["u"] ?? 0) / Double(asp)) * w, y: box.minY + CGFloat(m["v"] ?? 0) * h)
-                            let col: Color = on ? .white : Color(white: 1, opacity: 0.45)
-                            let style = StrokeStyle(lineWidth: on ? 2 : 1.2, dash: [2, 3])
-                            let a = (m["a"] ?? 0) * .pi / 180
-                            switch Int(m["type"] ?? 0) {
-                            case 0:
-                                var p = Path(); let L = Double(w)
-                                p.move(to: CGPoint(x: c.x - CGFloat(-sin(a) * L), y: c.y - CGFloat(cos(a) * L)))
-                                p.addLine(to: CGPoint(x: c.x + CGFloat(-sin(a) * L), y: c.y + CGFloat(cos(a) * L)))
-                                ctx.stroke(p, with: .color(col), style: style)
-                            case 1:
-                                let rx = CGFloat(m["rx"] ?? 0.2) * h, ry = CGFloat(m["ry"] ?? 0.2) * h
-                                let t = CGAffineTransform(translationX: c.x, y: c.y).rotated(by: CGFloat(a))
-                                let p = Path(ellipseIn: CGRect(x: -rx, y: -ry, width: rx * 2, height: ry * 2)).applying(t)
-                                ctx.stroke(p, with: .color(col), style: style)
-                            case 2:
-                                var p = Path(); let r = CGFloat(m["reach"] ?? 0.5) * h
-                                p.move(to: c); p.addLine(to: CGPoint(x: c.x + cos(CGFloat(a)) * r, y: c.y + sin(CGFloat(a)) * r))
-                                ctx.stroke(p, with: .color(col), style: style)
-                            default: break
-                            }
-                            let r: CGFloat = on ? 10 : 7
-                            ctx.stroke(Path(ellipseIn: CGRect(x: c.x - r, y: c.y - r, width: r * 2, height: r * 2)), with: .color(col), style: StrokeStyle(lineWidth: 2, dash: [1.5, 2.5]))
-                        }
-                    }
-                    .allowsHitTesting(false)
-                }
-                .contentShape(Rectangle())
-                .gesture(DragGesture(minimumDistance: 0).onChanged { d in
-                    let fx = Double((d.startLocation.x - box.minX) / w), fy = Double((d.startLocation.y - box.minY) / h)
-                    let gx = Double((d.location.x - box.minX) / w), gy = Double((d.location.y - box.minY) / h)
-                    if !dragging {
-                        dragging = true; link.holding = "mask"; Haptics.tick()
-                        if let k = armed {
-                            link.send(["t": "mask", "op": "new", "kind": k, "x0": fx, "y0": fy])
-                        } else if link.maskSel >= 0, Int(link.masks[safe: link.maskSel]?["type"] ?? 0) == 3 {
-                            link.send(["t": "mask", "op": "stroke", "x0": fx, "y0": fy])
-                        } else if link.maskSel >= 0 {
-                            link.send(["t": "mask", "op": "move", "start": 1, "x0": gx, "y0": gy])
-                        }
-                        return
-                    }
-                    if armed != nil || Int(link.masks[safe: link.maskSel]?["type"] ?? 0) == 3 {
-                        link.send(["t": "mask", "op": "draw", "x0": fx, "y0": fy, "x1": gx, "y1": gy])
-                    } else if link.maskSel >= 0 {
-                        link.send(["t": "mask", "op": "move", "x0": gx, "y0": gy])
-                    }
-                }.onEnded { _ in
-                    dragging = false; armed = nil; link.holding = nil
-                    Task { try? await Task.sleep(nanoseconds: 450_000_000); link.askPhoto(whole: false) }
-                })
-            }
-            VStack(alignment: .leading, spacing: 8) {
-                Text("MASK").font(Theme.dot(16)).foregroundStyle(Theme.lit)
-                ForEach(0..<4, id: \.self) { k in
-                    PageKey(text: "+ " + kinds[k], on: armed == k) { armed = armed == k ? nil : k }
-                }
-                if !link.masks.isEmpty {
-                    HStack(spacing: 6) {
-                        ForEach(0..<link.masks.count, id: \.self) { i in
-                            PageKey(text: "\(i + 1)", on: link.maskSel == i) { link.maskSel = i; link.send(["t": "mask", "op": "select", "i": i]) }
-                        }
-                    }
-                }
-                if link.maskSel >= 0, let m = link.masks[safe: link.maskSel] {
-                    let i = link.maskSel
-                    DotSlider(name: "EXPOSURE", value: Int(m["exp"] ?? 0)) { v in link.holding = "mask"; link.set("@\(i):EXP", v) } end: { link.holding = nil }
-                    DotSlider(name: "AMOUNT", value: Int(m["amt"] ?? 100), lo: 0, hi: 100) { v in link.holding = "mask"; link.set("@\(i):AMT", v) } end: { link.holding = nil }
-                    PageKey(text: "DELETE") { link.send(["t": "mask", "op": "delete"]) }
-                }
-                Text(armed == nil ? "PICK A KIND, THEN DRAG ON THE PHOTO • DRAG = MOVE THE CHOSEN ONE" : "NOW DRAG ON THE PHOTO").font(.system(size: 9, design: .monospaced)).foregroundStyle(Color(white: 0.45))
-            }
-            .frame(width: 230)
-        }
-    }
-}
-
-// MARK: CROP: the whole photo; drag the corners or the middle
-
-struct CropPad: View {
-    @ObservedObject var link: LinkSession
-    @State private var grab: Int?                 // 0-3 corners, 4 = move
-    @State private var start = CGRect.zero
-    private let ratios = [("ORIGINAL", 0), ("1:1", 1), ("4:3", 3), ("3:2", 4), ("16:9", 6), ("4:5", 10)]
-
-    var body: some View {
-        HStack(alignment: .top, spacing: 18) {
-            GeometryReader { g in
-                let img = link.photoWhole
-                let asp = img.map { $0.size.width / max(1, $0.size.height) } ?? 1.5
-                let w = min(g.size.width, g.size.height * asp), h = w / asp
-                let box = CGRect(x: (g.size.width - w) / 2, y: (g.size.height - h) / 2, width: w, height: h)
-                let fr = link.frame
-                let f = CGRect(x: box.minX + fr.minX * w, y: box.minY + fr.minY * h, width: fr.width * w, height: fr.height * h)
-                ZStack(alignment: .topLeading) {
-                    if let img { Image(uiImage: img).resizable().frame(width: w, height: h).position(x: box.midX, y: box.midY) }
-                    else { RoundedRectangle(cornerRadius: 8).fill(Color(white: 0.06)).frame(width: w, height: h).position(x: box.midX, y: box.midY) }
-                    Canvas { ctx, size in
-                        var outside = Path(CGRect(origin: .zero, size: size)); outside.addRect(f)
-                        ctx.fill(outside, with: .color(.black.opacity(0.6)), style: FillStyle(eoFill: true))
-                        ctx.stroke(Path(f), with: .color(.white), lineWidth: 1.5)
-                        for k in 1...2 {
-                            var p = Path()
-                            p.move(to: CGPoint(x: f.minX + f.width * CGFloat(k) / 3, y: f.minY)); p.addLine(to: CGPoint(x: f.minX + f.width * CGFloat(k) / 3, y: f.maxY))
-                            p.move(to: CGPoint(x: f.minX, y: f.minY + f.height * CGFloat(k) / 3)); p.addLine(to: CGPoint(x: f.maxX, y: f.minY + f.height * CGFloat(k) / 3))
-                            ctx.stroke(p, with: .color(.white.opacity(0.35)), lineWidth: 1)
-                        }
-                        for c in [CGPoint(x: f.minX, y: f.minY), CGPoint(x: f.maxX, y: f.minY), CGPoint(x: f.minX, y: f.maxY), CGPoint(x: f.maxX, y: f.maxY)] {
-                            ctx.fill(Path(CGRect(x: c.x - 6, y: c.y - 6, width: 12, height: 12)), with: .color(.white))
-                        }
-                    }
-                    .allowsHitTesting(false)
-                }
-                .contentShape(Rectangle())
-                .gesture(DragGesture(minimumDistance: 0).onChanged { d in
-                    if grab == nil {
-                        let cs = [CGPoint(x: f.minX, y: f.minY), CGPoint(x: f.maxX, y: f.minY), CGPoint(x: f.minX, y: f.maxY), CGPoint(x: f.maxX, y: f.maxY)]
-                        let near = cs.enumerated().min { hypot($0.element.x - d.startLocation.x, $0.element.y - d.startLocation.y) < hypot($1.element.x - d.startLocation.x, $1.element.y - d.startLocation.y) }!
-                        grab = hypot(near.element.x - d.startLocation.x, near.element.y - d.startLocation.y) < 44 ? near.offset : 4
-                        start = fr; link.holding = "crop"; Haptics.tick()
-                    }
-                    let dx = d.translation.width / w, dy = d.translation.height / h
-                    var r = start
-                    switch grab ?? 4 {
-                    case 0: r = CGRect(x: start.minX + dx, y: start.minY + dy, width: start.width - dx, height: start.height - dy)
-                    case 1: r = CGRect(x: start.minX, y: start.minY + dy, width: start.width + dx, height: start.height - dy)
-                    case 2: r = CGRect(x: start.minX + dx, y: start.minY, width: start.width - dx, height: start.height + dy)
-                    case 3: r = CGRect(x: start.minX, y: start.minY, width: start.width + dx, height: start.height + dy)
-                    default: r = start.offsetBy(dx: dx, dy: dy)
-                    }
-                    r = r.standardized
-                    r.size.width = max(0.05, min(1, r.width)); r.size.height = max(0.05, min(1, r.height))
-                    r.origin.x = min(max(0, r.minX), 1 - r.width); r.origin.y = min(max(0, r.minY), 1 - r.height)
-                    link.frame = r
-                    let first = (d.translation == .zero)
-                    link.send(["t": "crop", "x": r.minX, "y": r.minY, "w": r.width, "h": r.height, "start": first ? 1 : 0])
-                }.onEnded { _ in grab = nil; link.holding = nil })
-            }
-            VStack(alignment: .leading, spacing: 8) {
-                Text("CROP").font(Theme.dot(16)).foregroundStyle(Theme.lit)
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 70), spacing: 6)], alignment: .leading, spacing: 6) {
-                    PageKey(text: "FREE", on: link.freeCrop) { link.send(["t": "freecrop"]) }
-                    ForEach(0..<ratios.count, id: \.self) { k in
-                        let r = ratios[k]
-                        PageKey(text: r.0 == "ORIGINAL" ? "ORIG" : r.0, on: !link.freeCrop && link.ratio == r.1) { link.send(["t": "ratio", "i": r.1]) }
-                    }
-                }
-                HStack(spacing: 6) {
-                    PageKey(text: "ROTATE") { link.send(["t": "rotate"]); Task { try? await Task.sleep(nanoseconds: 500_000_000); link.askPhoto(whole: true) } }
-                    PageKey(text: "FLIP") { link.send(["t": "flip"]); Task { try? await Task.sleep(nanoseconds: 500_000_000); link.askPhoto(whole: true) } }
-                }
-                DotSlider(name: "STRAIGHTEN", value: (link.values["ANG"] ?? 0) / 10, lo: -45, hi: 45) { v in link.holding = "ANG"; link.set("ANG", v * 10) } end: { link.holding = nil }
-                Text("DRAG A CORNER • DRAG INSIDE = MOVE").font(.system(size: 9, design: .monospaced)).foregroundStyle(Color(white: 0.45))
-            }
-            .frame(width: 230)
-        }
-    }
+// generated from safelight-pc/EditUI.cs (EIcon): the same 9 × 9 dot icons as Safelight
+enum DotIcons {
+    static let all: [String: [String]] = [
+        "LIGHTING": ["....#....", ".#.....#.", "...###...", "..#####..", "#.#####.#", "..#####..", "...###...", ".#.....#.", "....#...."],
+        "COLOR": ["....#....", "....#....", "...###...", "..#####..", ".#######.", ".##.####.", ".##.####.", ".###.###.", "...###..."],
+        "CURVE": ["#......##", "#.....#..", "#....#...", "#....#...", "#...#....", "#...#....", "#..#.....", "###......", "#########"],
+        "GRADING": ["..##.##..", ".#..#..#.", "#...#...#", "#...#...#", "#########", "#..#.#..#", "#.#...#.#", ".#.....#.", "..#####.."],
+        "DETAIL": ["....#....", "...###...", "...#.#...", "..##.##..", "..#...#..", ".##...##.", ".#.....#.", "##.....##", "#########"],
+        "EFFECTS": ["...#.....", "...#.....", "..###...#", "#######..", "..###....", "...#...#.", "...#..###", ".......#.", ".#......."],
+        "TONE FX": ["#########", "#..#..#.#", "#..#..#.#", "#########", "#..#..#.#", "#..#..#.#", "#########", "#..#..#.#", "#########"],
+        "STYLE": [".......##", "......###", ".....###.", "....###..", "...###...", "..#.#....", ".###.....", "####.....", "##......."],
+        "SAVE": ["....#....", "....#....", "....#....", "..#.#.#..", "...###...", "....#....", "#.......#", "#.......#", "#########"],
+        "LIBRARY": ["##.##.##.", "##.##.##.", ".........", "##.##.##.", "##.##.##.", ".........", "##.##.##.", "##.##.##.", "........."],
+        "BACKUP": ["..#####..", "..#...#..", "..#.#.#..", "..#.#.#..", "..#####..", "....#....", "..#.#.#..", "...###...", "....#...."],
+        "MASK": ["..#.#.#..", ".........", "#...#...#", "...###...", "#..###..#", "...###...", "#...#...#", ".........", "..#.#.#.."],
+        "WATERMARK": ["#########", "#.......#", "#.#...#.#", "#.##.##.#", "#.#.#.#.#", "#.#...#.#", "#.......#", "#########", "........."],
+        "CROP": ["..#......", "..#......", "#######..", "..#...#..", "..#...#..", "..#...#..", "..#######", "......#..", "......#.."],
+        "UNDO": ["..#......", ".##......", "######...", ".##...#..", "..#....#.", ".......#.", ".......#.", "......#..", "..####..."],
+        "REDO": ["......#..", "......##.", "...######", "..#...##.", ".#....#..", ".#.......", ".#.......", "..#......", "...####.."],
+        "COMPARE": ["#########", "#...#####", "#...#####", "#...#####", "#...#####", "#...#####", "#...#####", "#...#####", "#########"],
+    ]
 }
 
 extension Array {

@@ -1195,9 +1195,18 @@ final class CameraModel: NSObject, ObservableObject {
             let s = self.photoOut.availablePhotoCodecTypes.contains(codec)
                 ? AVCapturePhotoSettings(format: [AVVideoCodecKey: codec]) : AVCapturePhotoSettings()
             if self.photoOut.isShutterSoundSuppressionSupported { s.isShutterSoundSuppressionEnabled = true }
+            // the size asked for must be one the camera's CURRENT format offers (after a lens switch the list
+            // can be different: asking for an old size crashed with NSInvalidArgumentException)
             if let dims = dims {
                 let cap = self.photoOut.maxPhotoDimensions
-                if Int(dims.width) * Int(dims.height) <= Int(cap.width) * Int(cap.height) { s.maxPhotoDimensions = dims }
+                let dev = self.session.inputs.compactMap { ($0 as? AVCaptureDeviceInput)?.device }.first { $0.hasMediaType(.video) }
+                let offered = dev?.activeFormat.supportedMaxPhotoDimensions ?? []
+                let ok = offered.contains { $0.width == dims.width && $0.height == dims.height }
+                if ok && Int(dims.width) * Int(dims.height) <= Int(cap.width) * Int(cap.height) { s.maxPhotoDimensions = dims }
+                else if let fit = offered.filter({ Int($0.width) * Int($0.height) <= Int(cap.width) * Int(cap.height) })
+                            .min(by: { abs(Int($0.width) * Int($0.height) - Int(dims.width) * Int(dims.height)) < abs(Int($1.width) * Int($1.height) - Int(dims.width) * Int(dims.height)) }) {
+                    s.maxPhotoDimensions = fit
+                }
             }
             s.photoQualityPrioritization = .balanced
             s.flashMode = flashMode

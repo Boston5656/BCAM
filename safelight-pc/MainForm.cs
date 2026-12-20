@@ -47,6 +47,7 @@ sealed class MainForm : Form
     readonly List<string> recent = new();
     // LINK: pairing question, the iPhone as a remote
     TaskCompletionSource<bool> pairWait; string pairDevice = "", pairCode = ""; DateTime pairAt;
+    int rev;                                               // counts finished pictures: the phone fetches a new one when it changes
     string remoteKey = ""; DateTime remoteAt, remoteSettle, stateAt; bool stateDirty; string phonePick = "";
     int wholeW, wholeH, cropW, cropH;                      // sizes of the last pictures sent to the phone
     readonly Dictionary<string, Bitmap> thumbs = new();
@@ -371,7 +372,7 @@ sealed class MainForm : Form
             Ui(() =>
             {
                 if (ticket != renderTicket) { bmp.Dispose(); return; }
-                shown?.Dispose(); shown = bmp; shownWhole = whole; hist = h; rgbHist = hr; if (!quick) stateDirty = true;
+                shown?.Dispose(); shown = bmp; shownWhole = whole; hist = h; rgbHist = hr; if (!quick) { rev++; stateDirty = true; }
                 Dirty(L.Photo, L.Panel);
             });
         });
@@ -913,7 +914,7 @@ sealed class MainForm : Form
             t = "state", file = Current == null ? "" : Path.GetFileName(Current), i = sel, n = files.Count, group,
             v = recipe.V, masks, sel = maskPick ? -1 : maskSel, frame, ratio = recipe.Ratio, free = recipe.Fw >= 0,
             curve = mode.TryGetValue("CURVE", out var cm) ? cm : 0, zone = mode.TryGetValue("GRADING", out var gz) ? gz : 0,
-            aspect = cropH > 0 ? cropW / (double)cropH : 0, hist,
+            aspect = cropH > 0 ? cropW / (double)cropH : 0, hist, rev,
             look = recipe.Look, mist = recipe.Mist, fx = recipe.Fx, mark = recipe.Mark, preset = presetSel,
         });
     }
@@ -948,6 +949,8 @@ sealed class MainForm : Form
         switch (t)
         {
             case "hi": stateDirty = true; SendCatalog(); break;
+            case "reset": if (screen == "edit") ResetGroup(); break;
+            case "screen": { var sc = Str("s"); if (sc is "library" or "backup") ShowScreen(sc); break; }
             case "choose":
             {
                 var g = Str("g"); int i = (int)D("i");
@@ -1032,7 +1035,7 @@ sealed class MainForm : Form
                         if (d < 0.004) break;
                         switch (mm.Type)
                         {
-                            case 0: mm.U = (u0 + u1) / 2; mm.V = (v0 + v1) / 2; mm.A = an; mm.Edge = (int)Math.Clamp(d / 2 / 0.42 * 100, 3, 100); break;
+                            case 0: mm.U = (u0 + u1) / 2; mm.V = (v0 + v1) / 2; mm.A = an + 180; mm.Edge = (int)Math.Clamp(d / 2 / 0.42 * 100, 3, 100); break;
                             case 1: mm.U = u0; mm.V = v0; mm.Rx = mm.Ry = Math.Max(0.01, d); break;
                             case 2: mm.U = u0; mm.V = v0; mm.A = an; mm.Reach = Math.Max(0.02, d); break;
                             case 3: if (mm.Pts.Count == 0) mm.Pts.Add(new List<double>()); mm.Pts[^1].Add(u1); mm.Pts[^1].Add(v1); break;
@@ -2402,7 +2405,7 @@ sealed class MainForm : Form
             if (d < 0.004) return;
             switch (m.Type)
             {
-                case 0: m.U = (u + drawU) / 2; m.V = (v + drawV) / 2; m.A = an; m.Edge = (int)Math.Clamp(d / 2 / 0.42 * 100, 3, 100); break;
+                case 0: m.U = (u + drawU) / 2; m.V = (v + drawV) / 2; m.A = an + 180; m.Edge = (int)Math.Clamp(d / 2 / 0.42 * 100, 3, 100); break;
                 case 1: m.U = drawU; m.V = drawV; m.Rx = m.Ry = Math.Max(0.01, d); break;
                 case 2: m.U = drawU; m.V = drawV; m.A = an; m.Reach = Math.Max(0.02, d); break;
             }
