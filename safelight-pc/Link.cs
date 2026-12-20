@@ -156,6 +156,7 @@ sealed class LinkServer
     public event Action<JsonElement> Remote;               // a command from the linked iPhone
     public Func<string, string, Task<bool>> AskPair;       // (device, code) → allowed?
     public string LostPhone = ""; public DateTime LostAt;
+    public (int body, int dots) PhoneSkin = (-1, -1);      // the linked iPhone's BODY and DOTS
     public readonly Dictionary<string, string> Paired = new();     // iPhone id → name
     static string PairFile => Path.Combine(Store.ConfigDir, "paired.json");
 
@@ -188,6 +189,7 @@ sealed class LinkServer
         string id = r.TryGetProperty("id", out var i) ? i.GetString() ?? "" : "";
         string dev = r.TryGetProperty("device", out var d) ? d.GetString() ?? "IPHONE" : "IPHONE";
         string code = r.TryGetProperty("code", out var cd) ? cd.GetString() ?? "" : "";
+        if (r.TryGetProperty("body", out var sb) && r.TryGetProperty("dots", out var sd)) PhoneSkin = (sb.GetInt32(), sd.GetInt32());
         bool known; lock (Paired) known = id.Length > 0 && Paired.ContainsKey(id);
         if (!known)
         {

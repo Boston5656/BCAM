@@ -104,9 +104,10 @@ sealed class Skin
 {
     public Color On, Mid, Low, Hi;
     public static readonly Color[] Grounds = { Color.Black, Color.FromArgb(22, 22, 22), Color.FromArgb(128, 128, 128), Color.White };
+    public static Color Dot = Color.FromArgb(245, 245, 245);    // the dot colour of the chosen skin
     public static Skin Of(int ground)
     {
-        var lit = Color.FromArgb(245, 245, 245);
+        var lit = Dot;
         return ground switch
         {
             3 => new Skin { On = Gray(0.04), Mid = Gray(0.23), Low = Gray(0.74), Hi = Color.Black },

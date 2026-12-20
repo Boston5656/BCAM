@@ -18,8 +18,14 @@ namespace Safelight;
 /// Every part is drawn once into its own picture and only drawn again when it changes, so scrolling and dragging stay smooth.
 sealed class MainForm : Form
 {
-    static readonly Color BodyC = Color.FromArgb(94, 94, 94), Rim = Color.FromArgb(26, 26, 26), Lip = Color.FromArgb(150, 150, 150);
-    static readonly Color Lit = Color.FromArgb(242, 242, 242), Dim = Color.FromArgb(150, 150, 150);
+    static Color BodyC = Color.FromArgb(94, 94, 94), Lip = Color.FromArgb(150, 150, 150);
+    static readonly Color Rim = Color.FromArgb(26, 26, 26);
+    static Color Lit = Color.FromArgb(242, 242, 242);
+    static readonly Color Dim = Color.FromArgb(150, 150, 150);
+    // skins, the same as the camera app: body metal + dot colour
+    static readonly string[] BodyNames = { "SILVER", "BLACK", "WHITE" }, DotNames = { "WHITE", "RED", "BLUE", "YELLOW", "GREEN", "ORANGE" };
+    static readonly Color[] DotColors = { Color.FromArgb(245, 245, 245), Color.FromArgb(255, 59, 48), Color.FromArgb(74, 168, 255), Color.FromArgb(255, 209, 59), Color.FromArgb(61, 255, 122), Color.FromArgb(255, 138, 31) };
+    int bodyIdx, dotIdx;
     static readonly Color Red = Color.FromArgb(229, 72, 59), Green = Color.FromArgb(52, 199, 89), Led = Color.FromArgb(255, 186, 80);
     static readonly Color[] Chips = { Color.FromArgb(255, 77, 61), Color.FromArgb(255, 138, 31), Color.FromArgb(255, 209, 59), Color.FromArgb(61, 255, 122),
                                       Color.FromArgb(61, 232, 224), Color.FromArgb(74, 168, 255), Color.FromArgb(168, 122, 255), Color.FromArgb(255, 94, 196) };
@@ -27,7 +33,7 @@ sealed class MainForm : Form
     readonly Store store = Store.Load();
     readonly LinkServer link;
     readonly List<Look> looks = new();
-    readonly TextureBrush body;
+    TextureBrush body;
     readonly Timer clock = new() { Interval = 8 };
     [DllImport("winmm.dll")] static extern uint timeBeginPeriod(uint ms);
     [DllImport("winmm.dll")] static extern uint timeEndPeriod(uint ms);
@@ -124,10 +130,8 @@ sealed class MainForm : Form
         ClientSize = new Size(S(1280), S(800));
         StartPosition = FormStartPosition.CenterScreen;
 
-        var tile = new Bitmap(3, 3);
-        for (int y = 0; y < 3; y++) for (int x = 0; x < 3; x++) tile.SetPixel(x, y, BodyC);
-        tile.SetPixel(1, 1, Color.FromArgb(84, 84, 84));
-        body = new TextureBrush(tile);
+        try { var sk = File.ReadAllText(Path.Combine(Store.ConfigDir, "skin")).Split(','); bodyIdx = int.Parse(sk[0]); dotIdx = int.Parse(sk[1]); } catch { }
+        ApplySkin(bodyIdx, dotIdx, false);
 
         var lutDir = Path.Combine(AppContext.BaseDirectory, "LUTs");
         if (Directory.Exists(lutDir))
@@ -1631,6 +1635,13 @@ sealed class MainForm : Form
             ("CHANGE", store.Root.Length == 0, ChooseFolder),
             ("OPEN", false, () => { if (store.Root.Length > 0) try { Process.Start(new ProcessStartInfo(store.Root) { UseShellExecute = true }); } catch { } }),
         });
+        Sect("LOOK");
+        b.Body.Text("BODY", 0, b.Y, EPix.Mid); b.Y += 12;
+        Flow(b, BodyNames.Select((n, i) => (n, bodyIdx == i, (Action)(() => { ApplySkin(i, dotIdx); Sound.Play("tab" + (i % 4)); }))).ToArray());
+        b.Body.Text("DOTS", 0, b.Y, EPix.Mid); b.Y += 12;
+        Flow(b, DotNames.Select((n, i) => (n, dotIdx == i, (Action)(() => { ApplySkin(bodyIdx, i); Sound.Play("tab" + (i % 4)); }))).ToArray());
+        if (link.PhoneSkin.body >= 0)
+            Flow(b, new (string, bool, Action)[] { ("SAME AS THE IPHONE", bodyIdx == link.PhoneSkin.body && dotIdx == link.PhoneSkin.dots, () => { ApplySkin(link.PhoneSkin.body, link.PhoneSkin.dots); Sound.Play("save"); }) });
         Sect("SOUND");
         Flow(b, new (string, bool, Action)[] { (Sound.On ? "SOUND ON" : "SOUND OFF", Sound.On, Sound.Toggle) });
     }
@@ -1640,6 +1651,23 @@ sealed class MainForm : Form
         screen = screen == s ? "edit" : s;
         screenIn = 0; screenVel = 0;
         Glitch(screen == "edit" ? "fold" : "unfold");
+        Invalidate();
+    }
+
+    /// Body metal (SILVER / BLACK / WHITE) and dot colour, like the camera app's BODY and DOTS.
+    void ApplySkin(int b, int d, bool save = true)
+    {
+        bodyIdx = Math.Clamp(b, 0, 2); dotIdx = Math.Clamp(d, 0, 5);
+        (int face, int dot, int lip) = bodyIdx switch { 1 => (30, 20, 72), 2 => (206, 190, 238), _ => (94, 84, 150) };
+        BodyC = Color.FromArgb(face, face, face); Lip = Color.FromArgb(lip, lip, lip);
+        Lit = DotColors[dotIdx]; Skin.Dot = Lit;
+        var tile = new Bitmap(3, 3);
+        for (int y = 0; y < 3; y++) for (int x = 0; x < 3; x++) tile.SetPixel(x, y, BodyC);
+        tile.SetPixel(1, 1, Color.FromArgb(dot, dot, dot));
+        body?.Dispose(); body = new TextureBrush(tile);
+        BackColor = BodyC;
+        barGrid?.Dispose(); barGrid = null; cells.Clear();
+        if (save) try { Directory.CreateDirectory(Store.ConfigDir); File.WriteAllText(Path.Combine(Store.ConfigDir, "skin"), bodyIdx + "," + dotIdx); } catch { }
         Invalidate();
     }
 

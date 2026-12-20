@@ -92,7 +92,8 @@ final class LinkSession: ObservableObject {
         do {
             try await w.open()
             try await w.say(["t": "hello", "mode": "link", "device": UIDevice.current.name, "app": "OSMK",
-                             "id": UIDevice.current.identifierForVendor?.uuidString ?? UIDevice.current.name, "code": code])
+                             "id": UIDevice.current.identifierForVendor?.uuidString ?? UIDevice.current.name, "code": code,
+                             "body": Theme.bodyIdx, "dots": Theme.dotIdx])
             var first = try await w.hear()
             if (first["t"] as? String) == "pair" { phase = .pairing; Sounds.shared.safe("unfold"); first = try await w.hear() }
             if (first["t"] as? String) == "denied" { phase = .denied; wanted = false; Sounds.shared.safe("no"); return }
