@@ -419,14 +419,17 @@ struct RemotePage: View {
         GeometryReader { g in
             let land = g.size.width > g.size.height
             let panelW = land ? min(420, max(300, g.size.width * 0.34)) : g.size.width - 40
+            let padTop: CGFloat = land ? 10 : 54, padBottom: CGFloat = land ? 12 : 24
+            // everything must fit the screen: the box gets what is left after the top line and the tool bar
+            let boxH = max(160, g.size.height - padTop - padBottom - 38 - 50 - 20)
             ZStack {
-                Color(white: 0.3).ignoresSafeArea()
-                DotGround(pitch: 5, tone: 0.34).ignoresSafeArea()
+                BodyBackground()                               // the same body metal as the camera (SILVER / BLACK / WHITE)
                 VStack(spacing: 10) {
                     topBar
                     ZStack {
-                        RoundedRectangle(cornerRadius: 26, style: .continuous).fill(Color.black)
-                        RoundedRectangle(cornerRadius: 26, style: .continuous).strokeBorder(Color(white: 0.62), lineWidth: 1.2)
+                        RoundedRectangle(cornerRadius: 26, style: .continuous).fill(Color(white: 0.012))
+                            .overlay(RoundedRectangle(cornerRadius: 26, style: .continuous).strokeBorder(Color.black.opacity(0.7), lineWidth: 1))
+                            .shadow(color: .white.opacity(0.7), radius: 0, x: 0, y: 1.5)
                         if land {
                             HStack(spacing: 0) {
                                 sideKeys.frame(width: 70)
@@ -442,9 +445,11 @@ struct RemotePage: View {
                             .padding(.vertical, 12)
                         }
                     }
+                    .frame(height: boxH)
                     ledBar
                 }
-                .padding(.horizontal, land ? 56 : 12).padding(.top, land ? 10 : 54).padding(.bottom, land ? 10 : 24)
+                .padding(.horizontal, land ? 56 : 12).padding(.top, padTop).padding(.bottom, padBottom)
+                .frame(width: g.size.width, height: g.size.height, alignment: .top)
             }
         }
         .ignoresSafeArea()
@@ -469,13 +474,17 @@ struct RemotePage: View {
             Circle().fill(Theme.accent).frame(width: 7, height: 7)
             Text("REMOTE • " + link.pcName).font(Theme.dot(13)).foregroundStyle(link.linked ? Color.green : Theme.accent).lineLimit(1)
             Spacer()
-            Text(link.count > 0 ? "\(link.file.uppercased()) • \(link.index + 1)/\(link.count)" : "").font(.system(size: 10, design: .monospaced)).foregroundStyle(Color(white: 0.75)).lineLimit(1)
+            Text(link.count > 0 ? "\(link.file.uppercased()) • \(link.index + 1)/\(link.count)" : "").font(.system(size: 10, design: .monospaced)).foregroundStyle(Color(white: 0.7)).lineLimit(1)
             PageKey(text: "◀") { link.send(["t": "nav", "d": -1]) }
             PageKey(text: "▶") { link.send(["t": "nav", "d": 1]) }
             PageKey(text: "SAVE", on: true) { link.send(["t": "save"]); Sounds.shared.safe("save") }
             BackWord(text: "DONE") { close() }
         }
+        .padding(.horizontal, 18)
         .frame(height: 38)
+        .background(Capsule().fill(Color(white: 0.012))
+            .overlay(Capsule().strokeBorder(Color.black.opacity(0.7), lineWidth: 1))
+            .shadow(color: .white.opacity(0.7), radius: 0, x: 0, y: 1.5))
     }
 
     private var sideKeys: some View {
@@ -524,14 +533,15 @@ struct RemotePage: View {
             }
             Group {
                 switch tab {
-                case "CURVE": CurveControls(link: link, point: point)
-                case "GRADING": GradeControls(link: link, focus: $focus)
+                case "CURVE": ScrollView(.vertical, showsIndicators: false) { CurveControls(link: link, point: point) }
+                case "GRADING": ScrollView(.vertical, showsIndicators: false) { GradeControls(link: link, focus: $focus) }
                 case "MASK": MaskControls(link: link, armed: $armed)
-                case "CROP": CropControls(link: link)
+                case "CROP": ScrollView(.vertical, showsIndicators: false) { CropControls(link: link) }
                 case "TONE FX", "STYLE", "WATERMARK", "SAVE": ChoicePad(link: link, group: tab)
                 default: BarsPad(link: link, group: tab)
                 }
             }
+            .frame(maxHeight: .infinity, alignment: .top)
             .id(tab)
             .transition(.move(edge: .trailing).combined(with: .opacity))
             Spacer(minLength: 0)
@@ -545,7 +555,8 @@ struct RemotePage: View {
     private var ledBar: some View {
         ZStack {
             Capsule().fill(Color(white: 0.012))
-            Capsule().strokeBorder(Color(white: 0.75), lineWidth: 1)
+                .overlay(Capsule().strokeBorder(Color.black.opacity(0.7), lineWidth: 1))
+                .shadow(color: .white.opacity(0.7), radius: 0, x: 0, y: 1.5)
             ScrollViewReader { sv in
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 4) {
