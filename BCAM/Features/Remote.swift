@@ -1175,4 +1175,3 @@ struct RemoteKey: View {
             .accessibilityLabel(text.isEmpty ? (icon == Self.left ? "PREVIOUS" : "NEXT") : text)
     }
 }
-}
