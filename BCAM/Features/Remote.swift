@@ -50,6 +50,7 @@ final class LinkSession: ObservableObject {
     var wholeWanted = false                              // CROP shows the whole photo; the rest the finished one
     private var rev = -1
     private var photoTask: Task<Void, Never>?
+    private var photoBusy = false, photoAgain = false, photoAskedAt = Date.distantPast
 
     private var wire: LinkWire?
     private var loop: Task<Void, Never>?
@@ -121,6 +122,8 @@ final class LinkSession: ObservableObject {
                     if let img = UIImage(data: d) {
                         if (m["whole"] as? Bool) == true { photoWhole = img } else { photo = img }
                     }
+                    photoBusy = false
+                    if photoAgain { photoAgain = false; pullPhoto() }
                 case "state": apply(m)
                 case "catalog": readCatalog(m)
                 case "cmd": onCommand?(m["do"] as? String ?? "")
@@ -180,14 +183,15 @@ final class LinkSession: ObservableObject {
         let r = (m["rev"] as? NSNumber)?.intValue ?? 0
         if remoteOpen, r != rev || newFile {
             rev = r
-            photoTask?.cancel()
-            let whole = wholeWanted
-            photoTask = Task { [weak self] in
-                try? await Task.sleep(nanoseconds: 160_000_000)
-                if Task.isCancelled { return }
-                self?.askPhoto(whole: whole)
-            }
+            pullPhoto()
         }
+    }
+
+    /// Live picture: ask right away; while one is on its way, remember to ask once more when it lands.
+    private func pullPhoto() {
+        if photoBusy && Date().timeIntervalSince(photoAskedAt) < 1.5 { photoAgain = true; return }
+        photoBusy = true; photoAskedAt = Date()
+        askPhoto(whole: wholeWanted)
     }
 
     // MARK: sending
@@ -563,12 +567,11 @@ struct RemotePage: View {
                     HStack(spacing: 4) {
                         ForEach(tools, id: \.self) { n in
                             let on = n == tab
-                            HStack(spacing: 8) {
-                                PCIcon(rows: PCIcons.all[n] ?? PCIcons.all["LIGHTING"] ?? [], color: on ? .black : Color(white: 0.78), dot: 2.6)
-                                if on { Text(n).font(Theme.dot(12)).foregroundStyle(.black).fixedSize() }
+                            Group {
+                                if on { DotPill(text: n, icon: PCIcons.all[n] ?? PCIcons.all["LIGHTING"] ?? [], on: true, height: 36) }
+                                else { PCIcon(rows: PCIcons.all[n] ?? PCIcons.all["LIGHTING"] ?? [], color: Color(white: 0.78), dot: 2.6).padding(.horizontal, 13) }
                             }
-                            .padding(.horizontal, on ? 16 : 13).frame(height: 38)
-                            .background(DotCapsule(on: on, color: Theme.lit, outline: false))
+                            .frame(height: 38)
                             .contentShape(Capsule())
                             .id(n)
                             .onTapGesture { withAnimation(.spring(response: 0.34, dampingFraction: 0.64)) { tab = n; sv.scrollTo(n, anchor: .center) } }
@@ -683,6 +686,9 @@ struct CurveCanvas: View {
     var body: some View {
         GeometryReader { g in
             let side = min(g.size.width - 10, g.size.height)
+            ZStack {
+            PreviewPhoto(link: link)                                       // the photo stays live under the curve
+                .overlay(Color.black.opacity(0.42))
             Canvas { ctx, size in
                 let n = 104, pitch = size.width / CGFloat(n)
                 var f = DotField(pitch: pitch, origin: .zero)
@@ -696,10 +702,9 @@ struct CurveCanvas: View {
                     let top = Int((1 - max(ya, yb)) * Double(n - 1) - 0.4), bot = Int((1 - min(ya, yb)) * Double(n - 1) + 0.4)
                     for j in 0..<n {
                         if j >= top && j <= bot { f.dot(i, j, tint, scale: 0.92); continue }
-                        if n - 1 - j < col[i] { f.dot(i, j, Color(white: 0.18)); continue }
-                        if i + j == n - 1 { f.dot(i, j, Color(white: 0.24)); continue }
-                        if i % 26 == 0 || j % 26 == 0 { f.dot(i, j, Color(white: 0.12)); continue }
-                        f.dot(i, j, Color(white: 0.06))
+                        if n - 1 - j < col[i] { f.dot(i, j, Color.white.opacity(0.16)); continue }
+                        if i + j == n - 1 { f.dot(i, j, Color.white.opacity(0.3)); continue }
+                        if i % 26 == 0 || j % 26 == 0 { f.dot(i, j, Color.white.opacity(0.16)) }
                     }
                 }
                 f.draw(ctx)
@@ -721,6 +726,7 @@ struct CurveCanvas: View {
                 link.set(key(k), min(100, max(-100, Int(((yn - Double(k) / 4) * 200).rounded()))))
             }.onEnded { _ in withAnimation(.spring(response: 0.3, dampingFraction: 0.6)) { point = nil }; link.holding = nil })
             .position(x: g.size.width / 2, y: g.size.height / 2)
+            }
         }
     }
 }
@@ -755,33 +761,41 @@ struct GradeCenter: View {
 
     var body: some View {
         GeometryReader { g in
-            if let z = focus {
-                VStack(spacing: 6) {
-                    GradeWheel(link: link, z: z, dots: 75, active: true)
-                        .frame(width: min(g.size.width, g.size.height - 24), height: min(g.size.width, g.size.height - 24))
-                        .onTapGesture(count: 2) { withAnimation(.spring(response: 0.36, dampingFraction: 0.66)) { focus = nil } }
-                    Text(names[z] + "  \(link.values["\(z)GH"] ?? 0)° • \(link.values["\(z)GS"] ?? 0)").font(Theme.dot(11)).foregroundStyle(Theme.lit)
-                }
-                .frame(width: g.size.width, height: g.size.height)
-                .transition(.scale(scale: 0.8).combined(with: .opacity))
-            } else {
-                let w = min((g.size.width - 40) / 3, g.size.height - 30)
-                HStack(spacing: 18) {
-                    ForEach(0..<3, id: \.self) { z in
-                        VStack(spacing: 8) {
-                            GradeWheel(link: link, z: z, dots: 53, active: link.zone == z)
+            ZStack(alignment: .bottom) {
+                PreviewPhoto(link: link)                                   // the photo stays live above the wheels
+                if let z = focus {
+                    let w = min(g.size.height * 0.72, g.size.width * 0.42)
+                    HStack {
+                        VStack(spacing: 4) {
+                            GradeWheel(link: link, z: z, dots: 65, active: true)
                                 .frame(width: w, height: w)
-                                .onTapGesture(count: 2) {
-                                    withAnimation(.spring(response: 0.36, dampingFraction: 0.66)) { focus = z }
-                                    link.zone = z; link.send(["t": "mode", "g": "GRADING", "i": z])
-                                }
-                            Text(names[z]).font(Theme.dot(11)).foregroundStyle(link.zone == z ? Theme.lit : Color(white: 0.55))
+                                .onTapGesture(count: 2) { withAnimation(.spring(response: 0.36, dampingFraction: 0.66)) { focus = nil } }
+                            Text(names[z] + "  \(link.values["\(z)GH"] ?? 0)° • \(link.values["\(z)GS"] ?? 0)").font(Theme.dot(11)).foregroundStyle(Theme.lit)
+                                .padding(.horizontal, 8).background(Capsule().fill(Color.black.opacity(0.7)))
+                        }
+                        Spacer()
+                    }
+                    .transition(.scale(scale: 0.8, anchor: .bottomLeading).combined(with: .opacity))
+                } else {
+                    let w = min((g.size.width - 40) / 3, g.size.height * 0.5)
+                    HStack(spacing: 18) {
+                        ForEach(0..<3, id: \.self) { z in
+                            VStack(spacing: 4) {
+                                GradeWheel(link: link, z: z, dots: 49, active: link.zone == z)
+                                    .frame(width: w, height: w)
+                                    .onTapGesture(count: 2) {
+                                        withAnimation(.spring(response: 0.36, dampingFraction: 0.66)) { focus = z }
+                                        link.zone = z; link.send(["t": "mode", "g": "GRADING", "i": z])
+                                    }
+                                Text(names[z]).font(Theme.dot(10)).foregroundStyle(link.zone == z ? Theme.lit : Color(white: 0.7))
+                                    .padding(.horizontal, 6).background(Capsule().fill(Color.black.opacity(0.7)))
+                            }
                         }
                     }
+                    .transition(.scale(scale: 1.1).combined(with: .opacity))
                 }
-                .frame(width: g.size.width, height: g.size.height)
-                .transition(.scale(scale: 1.1).combined(with: .opacity))
             }
+            .frame(width: g.size.width, height: g.size.height)
         }
     }
 }
@@ -1084,6 +1098,30 @@ extension Array {
 
 // MARK: dot-matrix keys for the remote (Safelight look: no smooth lines, everything made of dots)
 
+/// A key drawn exactly like Safelight's: on = a pill of dots with the letters cut out of it, off = a ring of dots.
+struct DotPill: View {
+    let text: String
+    var icon: [String] = []
+    var on: Bool
+    var height: CGFloat = 32
+    var body: some View {
+        let rows = 15, iw = icon.first?.count ?? 0, ih = icon.count
+        let tw = EPix.w(text)
+        let cols = 12 + tw + (iw > 0 ? iw + (tw > 0 ? 4 : 0) : 0)
+        let q = height / CGFloat(rows)
+        Canvas { ctx, _ in
+            var px = EPix(cols, rows, ESkin(.black))
+            let ink: UInt8 = on ? EPix.none : EPix.on
+            if on { px.pill(0, 0, cols, rows) } else { px.ring(0, 0, cols, rows, EPix.low) }
+            var x = 6
+            if iw > 0 { px.icon(icon, x, (rows - ih) / 2, ink); x += iw + 4 }
+            if tw > 0 { px.text(text, x, 4, ink) }
+            px.draw(ctx, pitch: q)
+        }
+        .frame(width: CGFloat(cols) * q, height: height)
+    }
+}
+
 /// A capsule drawn as dots: filled with a dot grid when on, a ring of dots when off.
 struct DotCapsule: View {
     var on: Bool
@@ -1121,24 +1159,20 @@ struct DotCapsule: View {
     }
 }
 
-/// The remote's keys: dot font, dot ring, dot fill when chosen, optional 7×7 dot icon.
+/// The remote's keys: Safelight's dot pills.
 struct RemoteKey: View {
     let text: String
     var icon: [String] = []
     var on = false
     var action: () -> Void
-    static let left = ["....#..", "...##..", "..###..", ".####..", "..###..", "...##..", "....#.."]
-    static let right = ["..#....", "..##...", "..###..", "..####.", "..###..", "..##...", "..#...."]
+    static let left = ["...#", "..##", ".###", "####", ".###", "..##", "...#"]
+    static let right = ["#...", "##..", "###.", "####", "###.", "##..", "#..."]
     var body: some View {
-        HStack(spacing: 6) {
-            if !icon.isEmpty { PCIcon(rows: icon, color: on ? .black : Theme.lit, dot: 2.4) }
-            if !text.isEmpty { Text(text).font(Theme.dot(13)).lineLimit(1).fixedSize().foregroundStyle(on ? Color.black : Theme.lit) }
-        }
-        .padding(.horizontal, icon.isEmpty ? 14 : 12).frame(minWidth: 32).frame(height: 32)
-        .background(DotCapsule(on: on, color: Theme.lit))
-        .contentShape(Rectangle().inset(by: -7))
-        .onTapGesture { Haptics.tap(); Sounds.shared.safe("tap"); action() }
-        .accessibilityAddTraits(.isButton)
-        .accessibilityLabel(text.isEmpty ? (icon == Self.left ? "PREVIOUS" : "NEXT") : text)
+        DotPill(text: text, icon: icon, on: on)
+            .contentShape(Rectangle().inset(by: -7))
+            .onTapGesture { Haptics.tap(); Sounds.shared.safe("tap"); action() }
+            .accessibilityAddTraits(.isButton)
+            .accessibilityLabel(text.isEmpty ? (icon == Self.left ? "PREVIOUS" : "NEXT") : text)
     }
+}
 }

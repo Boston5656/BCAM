@@ -84,7 +84,7 @@ sealed class MainForm : Form
     readonly Dictionary<string, int> mode = new();
     int point = 2, ground;
     // the photo background dims like a light dimmer: it eases to the next shade instead of flashing
-    Color groundFrom = Color.Black; double groundAt = -1e9; const double GroundMs = 750;
+    Color groundFrom = Color.Black; double groundAt = -1e9; const double GroundMs = 420;
     Color GroundC
     {
         get
@@ -95,6 +95,7 @@ sealed class MainForm : Form
             return Color.FromArgb((int)(groundFrom.R + (to.R - groundFrom.R) * t), (int)(groundFrom.G + (to.G - groundFrom.G) * t), (int)(groundFrom.B + (to.B - groundFrom.B) * t));
         }
     }
+    bool groundAnim;
     bool GroundMoving => frameClock.Elapsed.TotalMilliseconds - groundAt < GroundMs + 20;
     bool split, comparing, showIP;
     float zoom = 1; PointF pan;
@@ -205,7 +206,7 @@ sealed class MainForm : Form
     /// Animations: the panel sliding, smooth scrolling, the running letters, messages going away.
     void Tick()
     {
-        if (stateDirty && link.Link != null && (DateTime.Now - stateAt).TotalMilliseconds > 90) { stateDirty = false; stateAt = DateTime.Now; SendState(); }
+        if (stateDirty && link.Link != null && (DateTime.Now - stateAt).TotalMilliseconds > 45) { stateDirty = false; stateAt = DateTime.Now; SendState(); }
         if (remoteSettle != default && (DateTime.Now - remoteSettle).TotalMilliseconds > 280) { remoteSettle = default; Changed(); }
         if (showIP && (DateTime.Now - ipAt).TotalMinutes >= 2) { showIP = false; Invalidate(); }
         if (qrShow && (DateTime.Now - qrAt).TotalMinutes >= 2) { qrShow = false; Invalidate(); }
@@ -216,7 +217,7 @@ sealed class MainForm : Form
         int steps = 0; while (stepLeft >= 8) { stepLeft -= 8; steps++; }
         float glide = 1 - MathF.Pow(0.7f, (float)dt / 15f);   // the old 0.3 per 15 ms, at any frame rate
 
-        if (GroundMoving) Dirty(L.Photo, L.Screen);
+        if (GroundMoving) { Dirty(L.Screen); groundAnim = true; } else if (groundAnim) { groundAnim = false; Dirty(L.Photo); }
         float target = (page != "tools" || !hidden) ? 1 : 0;
         if (Math.Abs(panelIn - target) > 0.001f || Math.Abs(panelVel) > 0.001f)
         {
@@ -392,7 +393,7 @@ sealed class MainForm : Form
             Ui(() =>
             {
                 if (ticket != renderTicket) { bmp.Dispose(); return; }
-                shown?.Dispose(); shown = bmp; shownWhole = whole; hist = h; rgbHist = hr; if (!quick) { rev++; stateDirty = true; }
+                shown?.Dispose(); shown = bmp; shownWhole = whole; hist = h; rgbHist = hr; rev++; stateDirty = true;   // quick renders too: the phone follows the finger
                 Dirty(L.Photo, L.Panel);
             });
         });
@@ -943,6 +944,30 @@ sealed class MainForm : Form
     void SendPhoto(bool whole)
     {
         var ses = link.Link; if (ses == null || fast == null) return;
+        // the picture already on screen is exactly what the phone wants: send it instead of rendering again
+        if (!whole && shown != null && !shownWhole && !comparing)
+        {
+            Bitmap copy; try { copy = (Bitmap)shown.Clone(); } catch { copy = null; }
+            if (copy != null)
+            {
+                Task.Run(() =>
+                {
+                    try
+                    {
+                        int w = copy.Width, h = copy.Height; float k = Math.Min(1f, 1440f / Math.Max(w, h));
+                        using var small = k < 1 ? new Bitmap(copy, Math.Max(1, (int)(w * k)), Math.Max(1, (int)(h * k))) : (Bitmap)copy.Clone();
+                        copy.Dispose();
+                        var enc = ImageCodecInfo.GetImageEncoders().First(e => e.FormatID == ImageFormat.Jpeg.Guid);
+                        using var ep = new EncoderParameters(1); ep.Param[0] = new EncoderParameter(System.Drawing.Imaging.Encoder.Quality, 82L);
+                        byte[] bytes; using (var ms = new MemoryStream()) { small.Save(ms, enc, ep); bytes = ms.ToArray(); }
+                        Ui(() => { cropW = w; cropH = h; });
+                        ses.SendImage(new { t = "img", size = bytes.Length, whole = false, w, h }, bytes);
+                    }
+                    catch { }
+                });
+                return;
+            }
+        }
         var r = recipe.Copy(); var src = fast; var lk = looks.ToList();
         Task.Run(() =>
         {
@@ -1246,7 +1271,7 @@ sealed class MainForm : Form
             { int c = (int)(w * 255); var ink = px.Ink(Color.FromArgb(c, c, c)); for (int j = 0; j < 3; j++) for (int i = 0; i < 3; i++) px.Set(x + i, y + j, ink); }
             for (int i = 0; i < 4; i++) { var c = i == ground ? EPix.On : EPix.Low; px.Set(i * 3, 13, c); px.Set(i * 3 + 1, 13, c); }
             px.Draw(g, r.X + (k - 11 * q) / 2, r.Y + (k - 14 * q) / 2, q);
-            hits.Add(new Hit { R = r, Click = () => { groundFrom = GroundC; groundAt = frameClock.Elapsed.TotalMilliseconds; ground = (ground + 1) % 4; Sound.Play("bg" + ground); Dirty(L.Photo, L.Screen); } });
+            hits.Add(new Hit { R = r, Click = () => { groundFrom = GroundC; groundAt = frameClock.Elapsed.TotalMilliseconds; ground = (ground + 1) % 4; Sound.Play("bg" + ground); Dirty(L.Screen); } });
         }
         // left click: BEFORE / AFTER · right click: both pictures
         Key(3, split ? EIcon.Sides : EIcon.Compare, original == null, split || comparing,
@@ -1266,7 +1291,7 @@ sealed class MainForm : Form
 
     void DrawPhoto(Graphics g, RectangleF r)
     {
-        using (var b = new SolidBrush(GroundC)) g.FillRectangle(b, r);
+        // the shade behind the photo is the screen layer under it (so the dimmer only redraws that, not the photo)
         var p = Current;
         var after = shown ?? original;
         g.InterpolationMode = zoom > 1.01f ? InterpolationMode.Bilinear : InterpolationMode.HighQualityBilinear;
