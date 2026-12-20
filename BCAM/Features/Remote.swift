@@ -350,7 +350,7 @@ struct DotSlider: View {
 //   middle: the photo (or the big curve / the colour wheels)      right: the panel of the tool
 //   bottom: the LED tool bar with dot icons
 
-struct DotIcon: View {
+struct PCIcon: View {
     let rows: [String]
     var color: Color = Theme.lit
     var dot: CGFloat = 3
@@ -391,7 +391,7 @@ struct SideKey: View {
     var hold: ((Bool) -> Void)? = nil
     @State private var down = false
     var body: some View {
-        DotIcon(rows: icon, color: dim ? Color(white: 0.3) : (lit || down ? Theme.accent : Theme.lit), dot: 3.4)
+        PCIcon(rows: icon, color: dim ? Color(white: 0.3) : (lit || down ? Theme.accent : Theme.lit), dot: 3.4)
             .frame(width: 54, height: 54)
             .contentShape(Rectangle())
             .scaleEffect(down ? 0.84 : 1)
@@ -481,23 +481,23 @@ struct RemotePage: View {
     private var sideKeys: some View {
         VStack(spacing: 0) {
             Spacer(minLength: 8)
-            SideKey(icon: DotIcons.all["UNDO"] ?? [], action: { link.send(["t": "undo"]) })
+            SideKey(icon: PCIcons.all["UNDO"] ?? [], action: { link.send(["t": "undo"]) })
             Spacer()
-            SideKey(icon: DotIcons.all["REDO"] ?? [], action: { link.send(["t": "redo"]) })
+            SideKey(icon: PCIcons.all["REDO"] ?? [], action: { link.send(["t": "redo"]) })
             Spacer()
-            SideKey(icon: DotIcons.all["COMPARE"] ?? [], lit: before, hold: { p in before = p; link.send(["t": "before", "on": p ? 1 : 0]) })
+            SideKey(icon: PCIcons.all["COMPARE"] ?? [], lit: before, hold: { p in before = p; link.send(["t": "before", "on": p ? 1 : 0]) })
             Spacer()
-            SideKey(icon: DotIcons.all["LIBRARY"] ?? [], action: { link.send(["t": "screen", "s": "library"]) })
+            SideKey(icon: PCIcons.all["LIBRARY"] ?? [], action: { link.send(["t": "screen", "s": "library"]) })
             Spacer(minLength: 8)
         }
     }
 
     private var sideKeysRow: some View {
         HStack(spacing: 18) {
-            SideKey(icon: DotIcons.all["UNDO"] ?? [], action: { link.send(["t": "undo"]) })
-            SideKey(icon: DotIcons.all["REDO"] ?? [], action: { link.send(["t": "redo"]) })
-            SideKey(icon: DotIcons.all["COMPARE"] ?? [], lit: before, hold: { p in before = p; link.send(["t": "before", "on": p ? 1 : 0]) })
-            SideKey(icon: DotIcons.all["LIBRARY"] ?? [], action: { link.send(["t": "screen", "s": "library"]) })
+            SideKey(icon: PCIcons.all["UNDO"] ?? [], action: { link.send(["t": "undo"]) })
+            SideKey(icon: PCIcons.all["REDO"] ?? [], action: { link.send(["t": "redo"]) })
+            SideKey(icon: PCIcons.all["COMPARE"] ?? [], lit: before, hold: { p in before = p; link.send(["t": "before", "on": p ? 1 : 0]) })
+            SideKey(icon: PCIcons.all["LIBRARY"] ?? [], action: { link.send(["t": "screen", "s": "library"]) })
         }
     }
 
@@ -552,7 +552,7 @@ struct RemotePage: View {
                         ForEach(tools, id: \.self) { n in
                             let on = n == tab
                             HStack(spacing: 8) {
-                                DotIcon(rows: DotIcons.all[n] ?? DotIcons.all["LIGHTING"] ?? [], color: on ? .black : Color(white: 0.78), dot: 2.6)
+                                PCIcon(rows: PCIcons.all[n] ?? PCIcons.all["LIGHTING"] ?? [], color: on ? .black : Color(white: 0.78), dot: 2.6)
                                 if on { Text(n).font(Theme.dot(12)).foregroundStyle(.black).fixedSize() }
                             }
                             .padding(.horizontal, on ? 16 : 13).frame(height: 38)
@@ -1043,7 +1043,7 @@ struct GradeWheel: View {
 
 
 // generated from safelight-pc/EditUI.cs (EIcon): the same 9 × 9 dot icons as Safelight
-enum DotIcons {
+enum PCIcons {
     static let all: [String: [String]] = [
         "LIGHTING": ["....#....", ".#.....#.", "...###...", "..#####..", "#.#####.#", "..#####..", "...###...", ".#.....#.", "....#...."],
         "COLOR": ["....#....", "....#....", "...###...", "..#####..", ".#######.", ".##.####.", ".##.####.", ".###.###.", "...###..."],
