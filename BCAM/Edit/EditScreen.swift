@@ -26,6 +26,7 @@ struct EditScreen: View {
             EditStage(m: m, size: screen.size, land: land)
                 .frame(width: screen.width, height: screen.height)
                 .background(m.ground.color)
+                .animation(.easeInOut(duration: 0.75), value: m.ground)     // dims like a light dimmer, no flash
                 .clipShape(RoundedRectangle(cornerRadius: land ? 24 : 38, style: .continuous))
                 .background(RoundedRectangle(cornerRadius: land ? 24 : 38, style: .continuous).fill(Color.white.opacity(0.55)).offset(y: 1.5))
                 .offset(x: screen.minX, y: screen.minY)
@@ -178,7 +179,7 @@ private struct GroundKey: View {
         }
         .frame(width: 44, height: 44)
         .contentShape(Rectangle())
-        .onTapGesture { m.ground = EditGround(rawValue: (m.ground.rawValue + 1) % 4) ?? .black; Haptics.tick(); Sounds.shared.safe("bg\(m.ground.rawValue)") }
+        .onTapGesture { withAnimation(.easeInOut(duration: 0.75)) { m.ground = EditGround(rawValue: (m.ground.rawValue + 1) % 4) ?? .black }; Haptics.tick(); Sounds.shared.safe("bg\(m.ground.rawValue)") }
         .accessibilityLabel("Background colour").accessibilityAddTraits(.isButton)
     }
 }

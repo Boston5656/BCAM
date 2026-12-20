@@ -476,9 +476,9 @@ struct RemotePage: View {
             Text("REMOTE • " + link.pcName).font(Theme.dot(13)).foregroundStyle(link.linked ? Color.green : Theme.accent).lineLimit(1)
             Spacer()
             Text(link.count > 0 ? "\(link.file.uppercased()) • \(link.index + 1)/\(link.count)" : "").font(.system(size: 10, design: .monospaced)).foregroundStyle(Color(white: 0.7)).lineLimit(1)
-            PageKey(text: "◀") { link.send(["t": "nav", "d": -1]) }
-            PageKey(text: "▶") { link.send(["t": "nav", "d": 1]) }
-            PageKey(text: "SAVE", on: true) { link.send(["t": "save"]); Sounds.shared.safe("save") }
+            RemoteKey(text: "", icon: RemoteKey.left) { link.send(["t": "nav", "d": -1]) }
+            RemoteKey(text: "", icon: RemoteKey.right) { link.send(["t": "nav", "d": 1]) }
+            RemoteKey(text: "SAVE", on: true) { link.send(["t": "save"]); Sounds.shared.safe("save") }
             BackWord(text: "DONE") { close() }
         }
         .padding(.horizontal, 18)
@@ -530,7 +530,7 @@ struct RemotePage: View {
             HStack {
                 Text(tab).font(Theme.dot(17)).foregroundStyle(Theme.lit)
                 Spacer()
-                PageKey(text: "RESET") { link.send(["t": "reset"]); Haptics.tap() }
+                RemoteKey(text: "RESET") { link.send(["t": "reset"]); Haptics.tap() }
             }
             Group {
                 switch tab {
@@ -568,7 +568,7 @@ struct RemotePage: View {
                                 if on { Text(n).font(Theme.dot(12)).foregroundStyle(.black).fixedSize() }
                             }
                             .padding(.horizontal, on ? 16 : 13).frame(height: 38)
-                            .background(Capsule().fill(on ? Theme.lit : Color.clear))
+                            .background(DotCapsule(on: on, color: Theme.lit, outline: false))
                             .contentShape(Capsule())
                             .id(n)
                             .onTapGesture { withAnimation(.spring(response: 0.34, dampingFraction: 0.64)) { tab = n; sv.scrollTo(n, anchor: .center) } }
@@ -613,7 +613,7 @@ struct BarsPad: View {
             if let def, !def.modes.isEmpty {
                 HStack(spacing: 8) {
                     ForEach(0..<def.modes.count, id: \.self) { m in
-                        PageKey(text: def.modes[m], on: mode == m) { withAnimation(.spring(response: 0.3, dampingFraction: 0.7)) { mode = m }; link.send(["t": "mode", "g": group, "i": m]) }
+                        RemoteKey(text: def.modes[m], on: mode == m) { withAnimation(.spring(response: 0.3, dampingFraction: 0.7)) { mode = m }; link.send(["t": "mode", "g": group, "i": m]) }
                     }
                 }
             }
@@ -651,7 +651,7 @@ struct ChoicePad: View {
                     } end: { link.holding = nil }
                 }
                 if group == "SAVE" {
-                    PageKey(text: "SAVE COPY ON THE PC", on: true) { link.send(["t": "save"]); Sounds.shared.safe("save") }
+                    RemoteKey(text: "SAVE COPY ON THE PC", on: true) { link.send(["t": "save"]); Sounds.shared.safe("save") }
                 }
                 ForEach(0..<sections.count, id: \.self) { k in
                     let sec = sections[k]
@@ -659,9 +659,9 @@ struct ChoicePad: View {
                     let on = link.picked[sec.key] ?? 0
                     Text(group == "SAVE" ? "PRESETS" : sec.title).font(Theme.dot(11)).foregroundStyle(Color(white: 0.55)).padding(.top, 4)
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 112), spacing: 8)], alignment: .leading, spacing: 8) {
-                        if sec.none { PageKey(text: "NONE", on: on == -1) { link.send(["t": "choose", "g": sec.key, "i": -1]) } }
+                        if sec.none { RemoteKey(text: "NONE", on: on == -1) { link.send(["t": "choose", "g": sec.key, "i": -1]) } }
                         ForEach(0..<names.count, id: \.self) { i in
-                            PageKey(text: names[i], on: on == i) { link.send(["t": "choose", "g": sec.key, "i": i]) }
+                            RemoteKey(text: names[i], on: on == i) { link.send(["t": "choose", "g": sec.key, "i": i]) }
                         }
                     }
                     if names.isEmpty { Text(group == "SAVE" ? "NO PRESETS SAVED ON THE PC YET" : "WAITING FOR THE PC…").font(Theme.dot(10)).foregroundStyle(Color(white: 0.5)) }
@@ -734,7 +734,7 @@ struct CurveControls: View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 8) {
                 ForEach(0..<4, id: \.self) { m in
-                    PageKey(text: ["RGB", "R", "G", "B"][m], on: link.curveMode == m) { link.curveMode = m; link.send(["t": "mode", "g": "CURVE", "i": m]) }
+                    RemoteKey(text: ["RGB", "R", "G", "B"][m], on: link.curveMode == m) { link.curveMode = m; link.send(["t": "mode", "g": "CURVE", "i": m]) }
                 }
             }
             ForEach(0..<5, id: \.self) { k in
@@ -897,7 +897,7 @@ struct MaskControls: View {
             VStack(alignment: .leading, spacing: 12) {
                 LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], alignment: .leading, spacing: 8) {
                     ForEach(0..<4, id: \.self) { k in
-                        PageKey(text: "+ " + kinds[k], on: armed == k) { withAnimation(.spring(response: 0.3, dampingFraction: 0.6)) { armed = armed == k ? nil : k } }
+                        RemoteKey(text: "+ " + kinds[k], on: armed == k) { withAnimation(.spring(response: 0.3, dampingFraction: 0.6)) { armed = armed == k ? nil : k } }
                     }
                 }
                 Text(armed == nil ? "PICK A KIND, THEN DRAG ON THE PHOTO (FROM WHERE IT STARTS, TO WHERE IT FADES)" : "NOW DRAG ON THE PHOTO")
@@ -905,10 +905,10 @@ struct MaskControls: View {
                 if !link.masks.isEmpty {
                     HStack(spacing: 6) {
                         ForEach(0..<link.masks.count, id: \.self) { i in
-                            PageKey(text: "\(i + 1)", on: link.maskSel == i) { link.maskSel = i; link.send(["t": "mask", "op": "select", "i": i]) }
+                            RemoteKey(text: "\(i + 1)", on: link.maskSel == i) { link.maskSel = i; link.send(["t": "mask", "op": "select", "i": i]) }
                         }
                         Spacer()
-                        if link.maskSel >= 0 { PageKey(text: "DELETE") { link.send(["t": "mask", "op": "delete"]) } }
+                        if link.maskSel >= 0 { RemoteKey(text: "DELETE") { link.send(["t": "mask", "op": "delete"]) } }
                     }
                 }
                 if link.maskSel >= 0, let m = link.masks[safe: link.maskSel] {
@@ -991,15 +991,15 @@ struct CropControls: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], alignment: .leading, spacing: 8) {
-                PageKey(text: "FREE", on: link.freeCrop) { link.send(["t": "freecrop"]) }
+                RemoteKey(text: "FREE", on: link.freeCrop) { link.send(["t": "freecrop"]) }
                 ForEach(0..<ratios.count, id: \.self) { k in
                     let r = ratios[k]
-                    PageKey(text: r.0, on: !link.freeCrop && link.ratio == r.1) { link.send(["t": "ratio", "i": r.1]) }
+                    RemoteKey(text: r.0, on: !link.freeCrop && link.ratio == r.1) { link.send(["t": "ratio", "i": r.1]) }
                 }
             }
             HStack(spacing: 8) {
-                PageKey(text: "ROTATE") { link.send(["t": "rotate"]) }
-                PageKey(text: "FLIP") { link.send(["t": "flip"]) }
+                RemoteKey(text: "ROTATE") { link.send(["t": "rotate"]) }
+                RemoteKey(text: "FLIP") { link.send(["t": "flip"]) }
             }
             DotSlider(name: "STRAIGHTEN", value: (link.values["ANG"] ?? 0) / 10, lo: -45, hi: 45) { v in link.holding = "ANG"; link.set("ANG", v * 10) } end: { link.holding = nil }
             Text("DRAG A CORNER • DRAG INSIDE = MOVE").font(.system(size: 9, design: .monospaced)).foregroundStyle(Color(white: 0.45))
@@ -1079,4 +1079,66 @@ enum PCIcons {
 
 extension Array {
     subscript(safe i: Int) -> Element? { i >= 0 && i < count ? self[i] : nil }
+}
+
+
+// MARK: dot-matrix keys for the remote (Safelight look: no smooth lines, everything made of dots)
+
+/// A capsule drawn as dots: filled with a dot grid when on, a ring of dots when off.
+struct DotCapsule: View {
+    var on: Bool
+    var color: Color
+    var outline = true
+    var pitch: CGFloat = 3.2
+    var body: some View {
+        Canvas { ctx, size in
+            let w = size.width, h = size.height, r = h / 2, p = pitch, dr: CGFloat = on ? 1.15 : 0.95
+            func dot(_ x: CGFloat, _ y: CGFloat, _ c: Color) { ctx.fill(Path(ellipseIn: CGRect(x: x - dr, y: y - dr, width: dr * 2, height: dr * 2)), with: .color(c)) }
+            if on {
+                var y = (h - (h / p).rounded(.down) * p) / 2 + p / 2
+                while y < h {
+                    var x = p / 2
+                    while x < w {
+                        let cx = min(max(x, r), w - r)
+                        if hypot(x - cx, y - r) <= r - 0.6 { dot(x, y, color) }
+                        x += p
+                    }
+                    y += p
+                }
+            } else if outline {
+                let rr = r - 1.2, straight = max(0, w - 2 * r), L = 2 * straight + 2 * .pi * rr
+                let n = max(8, Int(L / p))
+                for i in 0..<n {
+                    var s = CGFloat(i) / CGFloat(n) * L
+                    if s < straight { dot(r + s, r - rr, color.opacity(0.55)); continue }; s -= straight
+                    if s < .pi * rr { let a = -CGFloat.pi / 2 + s / rr; dot(w - r + cos(a) * rr, r + sin(a) * rr, color.opacity(0.55)); continue }; s -= .pi * rr
+                    if s < straight { dot(w - r - s, r + rr, color.opacity(0.55)); continue }; s -= straight
+                    let a = CGFloat.pi / 2 + s / rr; dot(r + cos(a) * rr, r + sin(a) * rr, color.opacity(0.55))
+                }
+            }
+        }
+        .allowsHitTesting(false)
+    }
+}
+
+/// The remote's keys: dot font, dot ring, dot fill when chosen, optional 7×7 dot icon.
+struct RemoteKey: View {
+    let text: String
+    var icon: [String] = []
+    var on = false
+    var action: () -> Void
+    static let left = ["....#..", "...##..", "..###..", ".####..", "..###..", "...##..", "....#.."]
+    static let right = ["..#....", "..##...", "..###..", "..####.", "..###..", "..##...", "..#...."]
+    var body: some View {
+        HStack(spacing: 6) {
+            if !icon.isEmpty { PCIcon(rows: icon, color: on ? .black : Theme.lit, dot: 2.4) }
+            if !text.isEmpty { Text(text).font(Theme.dot(13)).lineLimit(1).fixedSize().foregroundStyle(on ? Color.black : Theme.lit) }
+        }
+        .padding(.horizontal, icon.isEmpty ? 14 : 12).frame(minWidth: 32).frame(height: 32)
+        .background(DotCapsule(on: on, color: Theme.lit))
+        .contentShape(Rectangle().inset(by: -7))
+        .onTapGesture { Haptics.tap(); Sounds.shared.safe("tap"); action() }
+        .accessibilityAddTraits(.isButton)
+        .accessibilityLabel(text.isEmpty ? (icon == Self.left ? "PREVIOUS" : "NEXT") : text)
+    }
 }

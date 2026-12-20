@@ -83,6 +83,19 @@ sealed class MainForm : Form
     readonly List<(RectangleF r, DateTime at)> pulses = new();   // a ring that pops out of what was pressed
     readonly Dictionary<string, int> mode = new();
     int point = 2, ground;
+    // the photo background dims like a light dimmer: it eases to the next shade instead of flashing
+    Color groundFrom = Color.Black; double groundAt = -1e9; const double GroundMs = 750;
+    Color GroundC
+    {
+        get
+        {
+            double t = Math.Clamp((frameClock.Elapsed.TotalMilliseconds - groundAt) / GroundMs, 0, 1);
+            t = t * t * (3 - 2 * t);
+            var to = Skin.Grounds[ground];
+            return Color.FromArgb((int)(groundFrom.R + (to.R - groundFrom.R) * t), (int)(groundFrom.G + (to.G - groundFrom.G) * t), (int)(groundFrom.B + (to.B - groundFrom.B) * t));
+        }
+    }
+    bool GroundMoving => frameClock.Elapsed.TotalMilliseconds - groundAt < GroundMs + 20;
     bool split, comparing, showIP;
     float zoom = 1; PointF pan;
     int glitch; DateTime glitchAt;
@@ -203,6 +216,7 @@ sealed class MainForm : Form
         int steps = 0; while (stepLeft >= 8) { stepLeft -= 8; steps++; }
         float glide = 1 - MathF.Pow(0.7f, (float)dt / 15f);   // the old 0.3 per 15 ms, at any frame rate
 
+        if (GroundMoving) Dirty(L.Photo, L.Screen);
         float target = (page != "tools" || !hidden) ? 1 : 0;
         if (Math.Abs(panelIn - target) > 0.001f || Math.Abs(panelVel) > 0.001f)
         {
@@ -837,7 +851,7 @@ sealed class MainForm : Form
 
     void DrawScreen(Graphics g, RectangleF s)
     {
-        ScreenBox(g, s, S(24f), Skin.Grounds[ground], 1.5f);
+        ScreenBox(g, s, S(24f), GroundC, 1.5f);
         var st = g.Save();
         using (var clip = Round(s, S(24f))) g.SetClip(clip, CombineMode.Intersect);
         if (screen == "library") DrawLibrary(g, s);
@@ -1232,7 +1246,7 @@ sealed class MainForm : Form
             { int c = (int)(w * 255); var ink = px.Ink(Color.FromArgb(c, c, c)); for (int j = 0; j < 3; j++) for (int i = 0; i < 3; i++) px.Set(x + i, y + j, ink); }
             for (int i = 0; i < 4; i++) { var c = i == ground ? EPix.On : EPix.Low; px.Set(i * 3, 13, c); px.Set(i * 3 + 1, 13, c); }
             px.Draw(g, r.X + (k - 11 * q) / 2, r.Y + (k - 14 * q) / 2, q);
-            hits.Add(new Hit { R = r, Click = () => { ground = (ground + 1) % 4; Sound.Play("bg" + ground); Invalidate(); } });
+            hits.Add(new Hit { R = r, Click = () => { groundFrom = GroundC; groundAt = frameClock.Elapsed.TotalMilliseconds; ground = (ground + 1) % 4; Sound.Play("bg" + ground); Dirty(L.Photo, L.Screen); } });
         }
         // left click: BEFORE / AFTER · right click: both pictures
         Key(3, split ? EIcon.Sides : EIcon.Compare, original == null, split || comparing,
@@ -1252,7 +1266,7 @@ sealed class MainForm : Form
 
     void DrawPhoto(Graphics g, RectangleF r)
     {
-        using (var b = new SolidBrush(Skin.Grounds[ground])) g.FillRectangle(b, r);
+        using (var b = new SolidBrush(GroundC)) g.FillRectangle(b, r);
         var p = Current;
         var after = shown ?? original;
         g.InterpolationMode = zoom > 1.01f ? InterpolationMode.Bilinear : InterpolationMode.HighQualityBilinear;
@@ -1319,7 +1333,7 @@ sealed class MainForm : Form
         {
             shade.AddRectangle(imgRect);
             if (recipe.Circle) shade.AddEllipse(f); else shade.AddRectangle(f);
-            using var b = new SolidBrush(Color.FromArgb(ground >= 2 ? 199 : 179, Skin.Grounds[ground])); g.FillPath(b, shade);
+            using var b = new SolidBrush(Color.FromArgb(ground >= 2 ? 199 : 179, GroundC)); g.FillPath(b, shade);
         }
         float q = S(3f);
         var bx = RectangleF.Inflate(f, -q / 2, -q / 2);
