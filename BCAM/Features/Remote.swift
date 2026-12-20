@@ -459,7 +459,7 @@ struct RemotePage: View {
                             let wing = min(250, max(180, g.size.width * 0.19))
                             HStack(spacing: 0) {
                                 sideKeys.frame(width: 70)
-                                wingView(left: true).frame(width: wing).padding(.vertical, 16).padding(.leading, 6)
+                                if tab == "CURVE" { wingView(left: true).frame(width: wing).padding(.vertical, 16).padding(.leading, 6) }
                                 center.frame(maxWidth: .infinity, maxHeight: .infinity).padding(.vertical, 14).padding(.horizontal, 12)
                                 wingView(left: false).frame(width: wing).padding(.vertical, 16).padding(.trailing, 18)
                             }
@@ -562,6 +562,8 @@ struct RemotePage: View {
         VStack(alignment: .leading, spacing: 14) {
             if left {
                 Text(tab).font(Theme.dot(17)).foregroundStyle(Theme.lit)
+            } else if tab == "GRADING" {
+                HStack { Text(tab).font(Theme.dot(15)).foregroundStyle(Theme.lit); Spacer(); RemoteKey(text: "RESET") { link.send(["t": "reset"]); Haptics.tap() } }
             } else {
                 HStack { Spacer(); RemoteKey(text: "RESET") { link.send(["t": "reset"]); Haptics.tap() } }
             }
@@ -572,7 +574,7 @@ struct RemotePage: View {
                 }
             }
             Spacer(minLength: 0)
-            if !link.linked && left {
+            if !link.linked && (left || tab == "GRADING") {
                 Text(link.phase == .lost ? "LINK LOST…" : "NOT LINKED").font(Theme.dot(11)).foregroundStyle(Theme.accent)
             }
         }
@@ -826,12 +828,11 @@ struct GradeWing: View {
     private let names = ["SHADOW", "MID", "HIGH"]
     var body: some View {
         let z = focus ?? link.zone
-        if left {
+        if !left {
             Text(names[z]).font(Theme.dot(12)).foregroundStyle(Theme.accent)
             DotSlider(name: "HUE", value: link.values["\(z)GH"] ?? 0, lo: 0, hi: 359, change: { link.holding = "\(z)GH"; link.set("\(z)GH", $0) }, end: { link.holding = nil }, stacked: true)
             DotSlider(name: "SAT", value: link.values["\(z)GS"] ?? 0, lo: 0, hi: 100, change: { link.holding = "\(z)GS"; link.set("\(z)GS", $0) }, end: { link.holding = nil }, stacked: true)
             DotSlider(name: "LUM", value: link.values["\(z)GL"] ?? 0, change: { link.holding = "\(z)GL"; link.set("\(z)GL", $0) }, end: { link.holding = nil }, stacked: true)
-        } else {
             DotSlider(name: "BLEND", value: link.values["BLEND"] ?? 50, lo: 0, hi: 100, change: { link.holding = "BLEND"; link.set("BLEND", $0) }, end: { link.holding = nil }, stacked: true)
             DotSlider(name: "BALANCE", value: link.values["BALANCE"] ?? 0, change: { link.holding = "BALANCE"; link.set("BALANCE", $0) }, end: { link.holding = nil }, stacked: true)
             Text(focus == nil ? "DOUBLE TAP A WHEEL = BIG" : "DOUBLE TAP = ALL THREE").font(.system(size: 9, design: .monospaced)).foregroundStyle(Color(white: 0.45))
@@ -855,8 +856,8 @@ struct GradeCenter: View {
                         .onTapGesture(count: 2) { withAnimation(.spring(response: 0.36, dampingFraction: 0.66)) { focus = nil } }
                     Text(names[z] + "  \(link.values["\(z)GH"] ?? 0)° • \(link.values["\(z)GS"] ?? 0)").font(Theme.dot(11)).foregroundStyle(Theme.lit)
                 }
-                .frame(width: g.size.width, height: g.size.height)
-                .transition(.scale(scale: 0.8).combined(with: .opacity))
+                .frame(width: g.size.width, height: g.size.height, alignment: .leading)
+                .transition(.scale(scale: 0.8, anchor: .leading).combined(with: .opacity))
             } else {
                 let w = min((g.size.width - 40) / 3, g.size.height - 30)
                 HStack(spacing: 18) {
