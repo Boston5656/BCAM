@@ -311,12 +311,35 @@ struct DotSlider: View {
     var nameWidth: CGFloat = 104
     let change: (Int) -> Void
     var end: () -> Void = {}
+    var stacked = false                       // name and number above the bar (the narrow wings beside CURVE / GRADING)
     @State private var start: Int?
     @State private var held = false
     var body: some View {
-        HStack(spacing: 10) {
-            Text(name).font(Theme.dot(11)).foregroundStyle(value != 0 || held ? Theme.lit : Color(white: 0.58))
-                .frame(width: nameWidth, alignment: .leading).lineLimit(1).minimumScaleFactor(0.6)
+        if stacked {
+            VStack(spacing: 2) {
+                HStack {
+                    nameText
+                    Spacer(minLength: 4)
+                    numText
+                }
+                bar
+            }
+        } else {
+            HStack(spacing: 10) {
+                nameText.frame(width: nameWidth, alignment: .leading)
+                bar
+                numText.frame(width: 48, alignment: .trailing)
+            }
+        }
+    }
+    private var nameText: some View {
+        Text(name).font(Theme.dot(11)).foregroundStyle(value != 0 || held ? Theme.lit : Color(white: 0.58)).lineLimit(1).minimumScaleFactor(0.6)
+    }
+    private var numText: some View {
+        Text(div > 1 ? String(format: div >= 20 ? "%+.2f" : "%+.1f", Double(value) / Double(div)) : (value > 0 && lo < 0 ? "+\(value)" : "\(value)"))
+            .font(Theme.dot(11)).foregroundStyle(held ? Theme.accent : Theme.lit)
+    }
+    private var bar: some View {
             GeometryReader { g in
                 Canvas { ctx, size in
                     // like Safelight: a dotted line, the stretch from 0 lit, a tall tick where the value is
@@ -344,9 +367,6 @@ struct DotSlider: View {
             }
             .frame(height: 30)
             .scaleEffect(y: held ? 1.25 : 1)
-            Text(div > 1 ? String(format: div >= 20 ? "%+.2f" : "%+.1f", Double(value) / Double(div)) : (value > 0 && lo < 0 ? "+\(value)" : "\(value)"))
-                .font(Theme.dot(11)).foregroundStyle(held ? Theme.accent : Theme.lit).frame(width: 48, alignment: .trailing)
-        }
     }
 }
 
@@ -435,7 +455,15 @@ struct RemotePage: View {
                         RoundedRectangle(cornerRadius: 26, style: .continuous).fill(Color(white: 0.012))
                             .overlay(RoundedRectangle(cornerRadius: 26, style: .continuous).strokeBorder(Color.black.opacity(0.7), lineWidth: 1))
                             .shadow(color: .white.opacity(0.7), radius: 0, x: 0, y: 1.5)
-                        if land {
+                        if land && (tab == "CURVE" || tab == "GRADING") {
+                            let wing = min(250, max(180, g.size.width * 0.19))
+                            HStack(spacing: 0) {
+                                sideKeys.frame(width: 70)
+                                wingView(left: true).frame(width: wing).padding(.vertical, 16).padding(.leading, 6)
+                                center.frame(maxWidth: .infinity, maxHeight: .infinity).padding(.vertical, 14).padding(.horizontal, 12)
+                                wingView(left: false).frame(width: wing).padding(.vertical, 16).padding(.trailing, 18)
+                            }
+                        } else if land {
                             HStack(spacing: 0) {
                                 sideKeys.frame(width: 70)
                                 center.frame(maxWidth: .infinity, maxHeight: .infinity).padding(.vertical, 14)
@@ -527,6 +555,28 @@ struct RemotePage: View {
         }
         .id(tab)
         .transition(.asymmetric(insertion: .scale(scale: 0.95).combined(with: .opacity), removal: .opacity))
+    }
+
+    /// Bars beside the big curve / wheels: half on the left, half on the right.
+    @ViewBuilder private func wingView(left: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            if left {
+                Text(tab).font(Theme.dot(17)).foregroundStyle(Theme.lit)
+            } else {
+                HStack { Spacer(); RemoteKey(text: "RESET") { link.send(["t": "reset"]); Haptics.tap() } }
+            }
+            ScrollView(.vertical, showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 14) {
+                    if tab == "CURVE" { CurveWing(link: link, point: point, left: left) }
+                    else { GradeWing(link: link, focus: focus, left: left) }
+                }
+            }
+            Spacer(minLength: 0)
+            if !link.linked && left {
+                Text(link.phase == .lost ? "LINK LOST…" : "NOT LINKED").font(Theme.dot(11)).foregroundStyle(Theme.accent)
+            }
+        }
+        .transition(.opacity)
     }
 
     private var panel: some View {
@@ -686,9 +736,6 @@ struct CurveCanvas: View {
     var body: some View {
         GeometryReader { g in
             let side = min(g.size.width - 10, g.size.height)
-            ZStack {
-            PreviewPhoto(link: link)                                       // the photo stays live under the curve
-                .overlay(Color.black.opacity(0.42))
             Canvas { ctx, size in
                 let n = 104, pitch = size.width / CGFloat(n)
                 var f = DotField(pitch: pitch, origin: .zero)
@@ -702,9 +749,10 @@ struct CurveCanvas: View {
                     let top = Int((1 - max(ya, yb)) * Double(n - 1) - 0.4), bot = Int((1 - min(ya, yb)) * Double(n - 1) + 0.4)
                     for j in 0..<n {
                         if j >= top && j <= bot { f.dot(i, j, tint, scale: 0.92); continue }
-                        if n - 1 - j < col[i] { f.dot(i, j, Color.white.opacity(0.16)); continue }
-                        if i + j == n - 1 { f.dot(i, j, Color.white.opacity(0.3)); continue }
-                        if i % 26 == 0 || j % 26 == 0 { f.dot(i, j, Color.white.opacity(0.16)) }
+                        if n - 1 - j < col[i] { f.dot(i, j, Color(white: 0.18)); continue }
+                        if i + j == n - 1 { f.dot(i, j, Color(white: 0.24)); continue }
+                        if i % 26 == 0 || j % 26 == 0 { f.dot(i, j, Color(white: 0.12)); continue }
+                        f.dot(i, j, Color(white: 0.06))
                     }
                 }
                 f.draw(ctx)
@@ -726,7 +774,6 @@ struct CurveCanvas: View {
                 link.set(key(k), min(100, max(-100, Int(((yn - Double(k) / 4) * 200).rounded()))))
             }.onEnded { _ in withAnimation(.spring(response: 0.3, dampingFraction: 0.6)) { point = nil }; link.holding = nil })
             .position(x: g.size.width / 2, y: g.size.height / 2)
-            }
         }
     }
 }
@@ -752,6 +799,46 @@ struct CurveControls: View {
     }
 }
 
+struct CurveWing: View {
+    @ObservedObject var link: LinkSession
+    let point: Int?
+    let left: Bool
+    private func key(_ i: Int) -> String { "\(link.curveMode)C" + ToneCurve.names[i] }
+    var body: some View {
+        if left {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 52), spacing: 6)], alignment: .leading, spacing: 8) {
+                ForEach(0..<4, id: \.self) { m in
+                    RemoteKey(text: ["RGB", "R", "G", "B"][m], on: link.curveMode == m) { link.curveMode = m; link.send(["t": "mode", "g": "CURVE", "i": m]) }
+                }
+            }
+        }
+        ForEach(left ? [0, 1] : [2, 3, 4], id: \.self) { k in
+            DotSlider(name: ToneCurve.names[k], value: link.values[key(k)] ?? 0, change: { v in link.holding = key(k); link.set(key(k), v) }, end: { link.holding = nil }, stacked: true)
+                .opacity(point == nil || point == k ? 1 : 0.4)
+        }
+    }
+}
+
+struct GradeWing: View {
+    @ObservedObject var link: LinkSession
+    let focus: Int?
+    let left: Bool
+    private let names = ["SHADOW", "MID", "HIGH"]
+    var body: some View {
+        let z = focus ?? link.zone
+        if left {
+            Text(names[z]).font(Theme.dot(12)).foregroundStyle(Theme.accent)
+            DotSlider(name: "HUE", value: link.values["\(z)GH"] ?? 0, lo: 0, hi: 359, change: { link.holding = "\(z)GH"; link.set("\(z)GH", $0) }, end: { link.holding = nil }, stacked: true)
+            DotSlider(name: "SAT", value: link.values["\(z)GS"] ?? 0, lo: 0, hi: 100, change: { link.holding = "\(z)GS"; link.set("\(z)GS", $0) }, end: { link.holding = nil }, stacked: true)
+            DotSlider(name: "LUM", value: link.values["\(z)GL"] ?? 0, change: { link.holding = "\(z)GL"; link.set("\(z)GL", $0) }, end: { link.holding = nil }, stacked: true)
+        } else {
+            DotSlider(name: "BLEND", value: link.values["BLEND"] ?? 50, lo: 0, hi: 100, change: { link.holding = "BLEND"; link.set("BLEND", $0) }, end: { link.holding = nil }, stacked: true)
+            DotSlider(name: "BALANCE", value: link.values["BALANCE"] ?? 0, change: { link.holding = "BALANCE"; link.set("BALANCE", $0) }, end: { link.holding = nil }, stacked: true)
+            Text(focus == nil ? "DOUBLE TAP A WHEEL = BIG" : "DOUBLE TAP = ALL THREE").font(.system(size: 9, design: .monospaced)).foregroundStyle(Color(white: 0.45))
+        }
+    }
+}
+
 // MARK: GRADING: three wheels in a row in the middle; double tap = one big
 
 struct GradeCenter: View {
@@ -761,41 +848,33 @@ struct GradeCenter: View {
 
     var body: some View {
         GeometryReader { g in
-            ZStack(alignment: .bottom) {
-                PreviewPhoto(link: link)                                   // the photo stays live above the wheels
-                if let z = focus {
-                    let w = min(g.size.height * 0.72, g.size.width * 0.42)
-                    HStack {
-                        VStack(spacing: 4) {
-                            GradeWheel(link: link, z: z, dots: 65, active: true)
-                                .frame(width: w, height: w)
-                                .onTapGesture(count: 2) { withAnimation(.spring(response: 0.36, dampingFraction: 0.66)) { focus = nil } }
-                            Text(names[z] + "  \(link.values["\(z)GH"] ?? 0)° • \(link.values["\(z)GS"] ?? 0)").font(Theme.dot(11)).foregroundStyle(Theme.lit)
-                                .padding(.horizontal, 8).background(Capsule().fill(Color.black.opacity(0.7)))
-                        }
-                        Spacer()
-                    }
-                    .transition(.scale(scale: 0.8, anchor: .bottomLeading).combined(with: .opacity))
-                } else {
-                    let w = min((g.size.width - 40) / 3, g.size.height * 0.5)
-                    HStack(spacing: 18) {
-                        ForEach(0..<3, id: \.self) { z in
-                            VStack(spacing: 4) {
-                                GradeWheel(link: link, z: z, dots: 49, active: link.zone == z)
-                                    .frame(width: w, height: w)
-                                    .onTapGesture(count: 2) {
-                                        withAnimation(.spring(response: 0.36, dampingFraction: 0.66)) { focus = z }
-                                        link.zone = z; link.send(["t": "mode", "g": "GRADING", "i": z])
-                                    }
-                                Text(names[z]).font(Theme.dot(10)).foregroundStyle(link.zone == z ? Theme.lit : Color(white: 0.7))
-                                    .padding(.horizontal, 6).background(Capsule().fill(Color.black.opacity(0.7)))
-                            }
-                        }
-                    }
-                    .transition(.scale(scale: 1.1).combined(with: .opacity))
+            if let z = focus {
+                VStack(spacing: 6) {
+                    GradeWheel(link: link, z: z, dots: 75, active: true)
+                        .frame(width: min(g.size.width, g.size.height - 24), height: min(g.size.width, g.size.height - 24))
+                        .onTapGesture(count: 2) { withAnimation(.spring(response: 0.36, dampingFraction: 0.66)) { focus = nil } }
+                    Text(names[z] + "  \(link.values["\(z)GH"] ?? 0)° • \(link.values["\(z)GS"] ?? 0)").font(Theme.dot(11)).foregroundStyle(Theme.lit)
                 }
+                .frame(width: g.size.width, height: g.size.height)
+                .transition(.scale(scale: 0.8).combined(with: .opacity))
+            } else {
+                let w = min((g.size.width - 40) / 3, g.size.height - 30)
+                HStack(spacing: 18) {
+                    ForEach(0..<3, id: \.self) { z in
+                        VStack(spacing: 8) {
+                            GradeWheel(link: link, z: z, dots: 53, active: link.zone == z)
+                                .frame(width: w, height: w)
+                                .onTapGesture(count: 2) {
+                                    withAnimation(.spring(response: 0.36, dampingFraction: 0.66)) { focus = z }
+                                    link.zone = z; link.send(["t": "mode", "g": "GRADING", "i": z])
+                                }
+                            Text(names[z]).font(Theme.dot(11)).foregroundStyle(link.zone == z ? Theme.lit : Color(white: 0.55))
+                        }
+                    }
+                }
+                .frame(width: g.size.width, height: g.size.height)
+                .transition(.scale(scale: 1.1).combined(with: .opacity))
             }
-            .frame(width: g.size.width, height: g.size.height)
         }
     }
 }
