@@ -11,3 +11,6 @@
 
 ## ใส่ LUT เพิ่ม
 วางไฟล์ `.cube` ใน `BCAM/LUTs/` แล้ว push
+
+## License
+© 2026 Boston — All rights reserved. ดู [LICENSE](LICENSE) • ส่วนของคนอื่นที่ใช้อยู่ดู [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)

@@ -31,6 +31,9 @@ jobs:
           Copy-Item osmk_core.dll out/
           Copy-Item safelight-pc/osmk.ico out/
           Copy-Item safelight-pc/OSMK-Dot.ttf out/
+          Copy-Item safelight-pc/OSMK-Dot-OFL.txt out/
+          Copy-Item LICENSE out/LICENSE.txt
+          Copy-Item THIRD-PARTY-NOTICES.md out/THIRD-PARTY-NOTICES.txt
           New-Item -ItemType Directory out/LUTs | Out-Null
           Copy-Item BCAM/LUTs/*.cube out/LUTs/
           New-Item -ItemType Directory out/Sounds | Out-Null
@@ -39,6 +42,7 @@ jobs:
           New-Item -ItemType Directory out/Skins | Out-Null
           Copy-Item BCAM/Skins/*.jpg out/Skins/
           try { Invoke-WebRequest -Uri "https://github.com/google/fonts/raw/main/ofl/doto/Doto%5BROND,wght%5D.ttf" -OutFile out/Doto.ttf } catch { Write-Host "font download failed" }
+          try { Invoke-WebRequest -Uri "https://github.com/google/fonts/raw/main/ofl/doto/OFL.txt" -OutFile out/Doto-OFL.txt } catch { Write-Host "font licence download failed" }
           Remove-Item out/*.pdb -ErrorAction SilentlyContinue
       - name: Setup.exe (Inno Setup)
         shell: pwsh

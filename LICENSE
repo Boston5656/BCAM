@@ -1,0 +1,32 @@
+OSUMIKA (OSMK) and OSMK SAFELIGHT for Windows
+Copyright (c) 2026 Boston (github.com/Boston5656). All rights reserved.
+
+This repository and everything in it — source code, user interface designs,
+dot-matrix icons and fonts drawn for OSMK, app icons, colour looks (LUT files),
+body skin textures, sounds, documentation and release builds — is the private
+work of the copyright holder, except for the third-party parts listed in
+THIRD-PARTY-NOTICES.md, which keep their own licences.
+
+The code is public only so that it can be built. Being able to see it does not
+give you any rights to it. Without prior written permission from the copyright
+holder you may not:
+
+  - copy, reproduce or redistribute any part of it, in source or built form;
+  - modify it, translate it, or make works based on it;
+  - use it, or any part of it, in another app, product, service or website;
+  - sell, sublicense, publish or otherwise make it available to others;
+  - use it to train or evaluate machine-learning or AI models.
+
+Viewing the repository on GitHub, and the copy GitHub makes when you press
+"Fork" (as allowed by GitHub's Terms of Service), give no further rights.
+
+The names OSUMIKA, OSMK, OSMK SAFELIGHT and the OSMK dot logo may not be used
+for any other product.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+COPYRIGHT HOLDER BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY ARISING
+FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR ITS USE.
+
+For permission, contact the owner through github.com/Boston5656.
