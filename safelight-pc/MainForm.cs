@@ -65,7 +65,9 @@ sealed class MainForm : Form
     int presetSel = -1;
     string group = "LIGHTING", page = "tools";
     bool hidden = true;                                          // the panel: away until a tool is chosen
-    float panelIn;                                               // 0 away … 1 in (slides)
+    float panelIn, panelVel;                                     // 0 away … 1 in (slides on a spring: a small bounce)
+    float screenIn = 1, screenVel;                               // LIBRARY / BACKUP / EDIT come in with a bounce
+    readonly List<(RectangleF r, DateTime at)> pulses = new();   // a ring that pops out of what was pressed
     readonly Dictionary<string, int> mode = new();
     int point = 2, ground;
     bool split, comparing, showIP;
@@ -184,12 +186,21 @@ sealed class MainForm : Form
         if (qrShow && (DateTime.Now - qrAt).TotalMinutes >= 2) { qrShow = false; Invalidate(); }
         if (pairWait != null && (DateTime.Now - pairAt).TotalSeconds > 90) { pairWait.TrySetResult(false); pairWait = null; Invalidate(); }
         float target = (page != "tools" || !hidden) ? 1 : 0;
-        if (Math.Abs(panelIn - target) > 0.001f)
+        if (Math.Abs(panelIn - target) > 0.001f || Math.Abs(panelVel) > 0.001f)
         {
-            panelIn += (target - panelIn) * 0.28f;
-            if (Math.Abs(panelIn - target) < 0.01f) panelIn = target;
+            panelVel = (panelVel + (target - panelIn) * 0.2f) * 0.66f;
+            panelIn += panelVel;
+            if (Math.Abs(panelIn - target) < 0.003f && Math.Abs(panelVel) < 0.003f) { panelIn = target; panelVel = 0; }
             Dirty(L.Photo, L.Panel, L.Screen);
         }
+        if (Math.Abs(screenIn - 1) > 0.001f || Math.Abs(screenVel) > 0.001f)
+        {
+            screenVel = (screenVel + (1 - screenIn) * 0.2f) * 0.64f;
+            screenIn += screenVel;
+            if (Math.Abs(screenIn - 1) < 0.003f && Math.Abs(screenVel) < 0.003f) { screenIn = 1; screenVel = 0; }
+            base.Invalidate();
+        }
+        if (pulses.Count > 0) { pulses.RemoveAll(p => (DateTime.Now - p.at).TotalMilliseconds > 260); base.Invalidate(); }
         if (Math.Abs(stripScroll - stripTarget) > 0.3f) { stripScroll += (stripTarget - stripScroll) * 0.3f; Dirty(L.Strip); }
         else if (stripScroll != stripTarget) { stripScroll = stripTarget; Dirty(L.Strip); }
         if (Math.Abs(libScroll - libTarget) > 0.3f) { libScroll += (libTarget - libScroll) * 0.3f; Dirty(L.Screen); }
@@ -353,7 +364,7 @@ sealed class MainForm : Form
                 Dirty(L.Photo, L.Panel);
             });
         });
-        if (group == "LUT" && !quick) LutThumbs();
+        if (group == "TONE FX" && !quick) LutThumbs();
     }
 
     void LutThumbs()
@@ -447,15 +458,14 @@ sealed class MainForm : Form
             switch (group)
             {
                 case "CURVE": for (int m = 0; m < 4; m++) { int mm = m; Clear(Engine.Points.Select(p => mm + "C" + p)); } break;
-                case "COLOR MIX": for (int m = 0; m < 3; m++) { int mm = m; Clear(Engine.Hues.Select(h => mm + "X" + h)); } break;
+                case "COLOR": Clear(new[] { "TEMP", "TINT", "VIBRANCE", "SATURATION" }); for (int m = 0; m < 3; m++) { int mm = m; Clear(Engine.Hues.Select(h => mm + "X" + h)); } break;
                 case "GRADING": for (int z = 0; z < 3; z++) Clear(new[] { z + "GH", z + "GS", z + "GL" }); Clear(new[] { "BLEND", "BALANCE" }); break;
                 case "MASK": recipe.Masks.Clear(); maskSel = 0; maskPick = true; break;
-                case "LUT": recipe.Look = -1; Clear(new[] { "LOOKA" }); break;
-                case "FILTER": recipe.Mist = 0; Clear(new[] { "FILA" }); break;
-                case "FX": recipe.Fx = 0; Clear(new[] { "FXA" }); break;
+                case "TONE FX": recipe.Look = -1; recipe.Mist = 0; Clear(new[] { "LOOKA", "FILA" }); break;
+                case "STYLE": recipe.Fx = 0; Clear(new[] { "FXA" }); break;
                 case "CROP": recipe.SquareUp(); recipe.Rot = 0; recipe.Flip = false; Clear(new[] { "ANG" }); break;
                 case "WATERMARK": recipe.Mark = 0; Clear(new[] { "MKS" }); break;
-                case "PRESETS": recipe = new Recipe(); break;
+                case "SAVE": recipe = new Recipe(); break;
                 default: Clear(Engine.Params(group, 0).Select(p => p.Key)); break;
             }
         });
@@ -625,7 +635,7 @@ sealed class MainForm : Form
             screen = "edit";
             group = g; hidden = false; page = "tools"; panelScroll = panelTarget = 0; lutScroll = 0;
             Glitch("menu" + Math.Min(13, Array.IndexOf(Engine.Groups, g)));
-            if (g == "LUT") LutThumbs();
+            if (g == "TONE FX") LutThumbs();
             if (g == "MASK") { maskPick = recipe.Masks.Count == 0; maskArm = -1; maskSel = Math.Clamp(maskSel, 0, Math.Max(0, recipe.Masks.Count - 1)); }
         }
         if (Cropping != wasCrop) { zoom = 1; pan = PointF.Empty; Render(); }
@@ -727,7 +737,9 @@ sealed class MainForm : Form
         if (editing && panelIn > 0.01f) lpa = Layered(L.Panel, RectangleF.Inflate(panelRect, S(6f), 0), gg => DrawPanel(gg, panelRect), true);
         var lb = Layered(L.Bar, RectangleF.Inflate(barRect, S(2f), S(3f)), gg => DrawBar(gg, barRect), true);
 
-        foreach (var l in new[] { lt, ls, lsc, lb }) if (l.Bmp != null) g.DrawImageUnscaled(l.Bmp, l.R.X, l.R.Y);
+        int lift = (int)Math.Round((1 - screenIn) * S(38f));     // the screen drops in and settles
+        foreach (var l in new[] { lt, ls, lb }) if (l.Bmp != null) g.DrawImageUnscaled(l.Bmp, l.R.X, l.R.Y);
+        if (lsc.Bmp != null) g.DrawImageUnscaled(lsc.Bmp, lsc.R.X, lsc.R.Y + lift);
         var st = g.Save();
         using (var clip = Round(screenRect, S(24f))) g.SetClip(clip);
         if (lp?.Bmp != null) g.DrawImageUnscaled(lp.Bmp, lp.R.X, lp.R.Y);
@@ -735,6 +747,15 @@ sealed class MainForm : Form
         g.Restore(st);
         overlay.Clear(); hits = overlay;
         Prep(g);
+        foreach (var (pr, at) in pulses)
+        {
+            float t = (float)Math.Min(1, (DateTime.Now - at).TotalMilliseconds / 260);
+            float ease = 1 - (1 - t) * (1 - t);
+            var rr = RectangleF.Inflate(pr, S(2f) + ease * S(10f), S(2f) + ease * S(10f));
+            using var pen = new Pen(Color.FromArgb((int)((1 - t) * 150), 255, 255, 255), S(1.6f));
+            using var path = Round(rr, Math.Min(rr.Width, rr.Height) / 2);
+            g.DrawPath(pen, path);
+        }
         if (folderMenu) DrawMenu(g);
         if (pairWait != null) DrawPair(g, W, H);
         else if (ipAsk) DrawIpAsk(g, W, H);
@@ -853,9 +874,9 @@ sealed class MainForm : Form
         }).ToArray();
         var choices = new Dictionary<string, string[]>
         {
-            ["LUT"] = looks.Select(l => l.Name.ToUpperInvariant()).ToArray(),
-            ["FILTER"] = Engine.MistNames, ["FX"] = Engine.FxNames, ["WATERMARK"] = Engine.MarkNames,
-            ["PRESETS"] = presets.Select((_, i) => $"MY {i + 1}").ToArray(),
+            ["TONE FX"] = looks.Select(l => l.Name.ToUpperInvariant()).ToArray(),
+            ["FILTER"] = Engine.MistNames, ["STYLE"] = Engine.FxNames, ["WATERMARK"] = Engine.MarkNames,
+            ["SAVE"] = presets.Select((_, i) => $"MY {i + 1}").ToArray(),
         };
         ses.Send(new { t = "catalog", groups, choices });
     }
@@ -912,11 +933,11 @@ sealed class MainForm : Form
                 var g = Str("g"); int i = (int)D("i");
                 switch (g)
                 {
-                    case "LUT": Tool(g); Step("film" + ((i + 4) % 4), () => recipe.Look = Math.Clamp(i, -1, looks.Count - 1)); break;
-                    case "FILTER": Tool(g); Step("glass" + (Math.Max(0, i) % 4), () => recipe.Mist = Math.Clamp(i, 0, Engine.MistNames.Length - 1)); break;
-                    case "FX": Tool(g); Step("bit" + (Math.Max(0, i) % 5), () => recipe.Fx = Math.Clamp(i, 0, Engine.FxNames.Length - 1)); break;
+                    case "TONE FX": Tool(g); Step("film" + ((i + 4) % 4), () => recipe.Look = Math.Clamp(i, -1, looks.Count - 1)); break;
+                    case "FILTER": Tool("TONE FX"); Step("glass" + (Math.Max(0, i) % 4), () => recipe.Mist = Math.Clamp(i, 0, Engine.MistNames.Length - 1)); break;
+                    case "STYLE": Tool(g); Step("bit" + (Math.Max(0, i) % 5), () => recipe.Fx = Math.Clamp(i, 0, Engine.FxNames.Length - 1)); break;
                     case "WATERMARK": Tool(g); Step("stamp" + (Math.Max(0, i) % 5), () => recipe.Mark = Math.Clamp(i, 0, Engine.MarkNames.Length - 1)); break;
-                    case "PRESETS": if (i >= 0 && i < presets.Count) { Tool(g); presetSel = i; Step("mine" + (i % 4), () => recipe = recipe.Wear(presets[i])); } break;
+                    case "SAVE": if (i >= 0 && i < presets.Count) { Tool(g); presetSel = i; Step("mine" + (i % 4), () => recipe = recipe.Wear(presets[i])); } break;
                 }
                 stateDirty = true;
                 break;
@@ -1188,6 +1209,7 @@ sealed class MainForm : Form
         Key(3, split ? EIcon.Sides : EIcon.Compare, original == null, split || comparing,
             () => { split = false; comparing = !comparing; Sound.Play(comparing ? "before" : "after"); Dirty(L.Photo, L.Screen); },
             () => { comparing = false; split = !split; Sound.Play(split ? "split" : "after"); Dirty(L.Photo, L.Screen); });
+        Key(4, EIcon.Of("LIBRARY"), false, false, () => ShowScreen("library"));
         {
             int w = EPix.W("SAVE") + 12;
             var px = new EPix(w, 15, Sk); px.Pill(0, 0, w, 15); px.Text("SAVE", 6, 4, EPix.None);
@@ -1593,6 +1615,7 @@ sealed class MainForm : Form
     void ShowScreen(string s)
     {
         screen = screen == s ? "edit" : s;
+        screenIn = 0; screenVel = 0;
         Glitch(screen == "edit" ? "fold" : "unfold");
         Invalidate();
     }
@@ -1615,7 +1638,7 @@ sealed class MainForm : Form
             b.HeadHits.Add(new Hit { R = new RectangleF(x * Q - S(4f), -S(6f), w * Q + S(8f), HeadRows * Q + S(6f)), Click = go });
             right = x - 5;
         }
-        Add(group == "PRESETS" ? "RESET ALL" : "RESET", false, ResetGroup);
+        Add(group == "SAVE" ? "RESET ALL" : "RESET", false, ResetGroup);
         switch (group)
         {
             case "LIGHTING": Add("AUTO", true, Auto); break;
@@ -1632,25 +1655,28 @@ sealed class MainForm : Form
     void Tools(PanelBuild b, float room)
     {
         var ps = group is "GRADING" or "MASK" ? Array.Empty<Param>() : Engine.Params(group, Mode);
-        nameW = (ps.Length == 0 ? 0 : ps.Max(p => EPix.W(p.Name))) + (group == "COLOR MIX" ? 15 : 7);
+        nameW = (ps.Length == 0 ? 0 : ps.Max(p => EPix.W(p.Name))) + (group == "COLOR" ? 15 : 7);
         switch (group)
         {
             case "CURVE": Curve(b, room); break;
             case "GRADING": Grade(b); break;
             case "MASK": MaskTools(b); break;
-            case "COLOR MIX":
+            case "COLOR":
+                // white balance and saturation, then the colour mix (HUE / SAT / LUM per colour)
+                foreach (var p in ps.Take(4)) Slider(b, p);
+                b.Y += 6;
                 Tabs(b, Engine.Modes(group), Mode, i => { mode[group] = i; Glitch("tab" + i); });
-                foreach (var p in ps) Slider(b, p);
+                foreach (var p in ps.Skip(4)) Slider(b, p);
                 break;
-            case "LUT":
-                Slider(b, ps[0]);
-                b.ThumbsTop = b.Y * Q + S(4f);
-                break;
-            case "FILTER":
+            case "TONE FX":
+                // FILTER (glass in front of the lens) first, then the LUTs as a grid under it
                 Slider(b, ps[0]); b.Y += 2;
                 Flow(b, Engine.MistNames.Select((n, i) => (n, recipe.Mist == i, (Action)(() => Step("glass" + (i % 4), () => recipe.Mist = i)))).ToArray());
+                b.Y += 6;
+                Slider(b, ps[1]);
+                b.ThumbsTop = b.Y * Q + S(4f);
                 break;
-            case "FX":
+            case "STYLE":
                 Slider(b, ps[0]); b.Y += 2;
                 Flow(b, Engine.FxNames.Select((n, i) => (n, recipe.Fx == i, (Action)(() => Step("bit" + (i % 5), () => recipe.Fx = i)))).ToArray());
                 break;
@@ -1673,9 +1699,17 @@ sealed class MainForm : Form
                 Flow(b, keys.ToArray());
                 break;
             }
-            case "PRESETS":
+            case "SAVE":
             {
                 b.Y += 2;
+                b.Body.Text("THE ORIGINAL IS KEPT", 0, b.Y, EPix.Mid); b.Y += 12;
+                Flow(b, new (string, bool, Action)[]
+                {
+                    ("SAVE COPY", true, () => Export(store.Edits, "SAVED IN EDITS")),
+                    ("→ IPHONE", false, () => Export(store.Outbox, "WAITING FOR THE IPHONE")),
+                });
+                b.Y += 8;
+                b.Body.Text("PRESETS", 0, b.Y, EPix.Mid); b.Y += 12;
                 var keys = new List<(string, bool, Action)> { ("+ NEW", false, AddPreset), ("COPY", false, () => { clipboard = recipe.Style(); Tell("EDIT COPIED", "copy"); }),
                     ("PASTE", false, () => { if (clipboard != null) Step("paste", () => recipe = recipe.Wear(clipboard)); else Tell("NOTHING COPIED YET", "no"); }) };
                 if (presetSel >= 0 && presetSel < presets.Count) keys.Add(("DELETE", false, () => { presets.RemoveAt(presetSel); presetSel = -1; SavePresets(); Sound.Play("bin"); Dirty(L.Panel); }));
@@ -2048,19 +2082,21 @@ sealed class MainForm : Form
         float gy = r.Y + (r.Height - 28 * q) / 2;
         g.DrawImageUnscaled(barGrid, (int)r.X, (int)gy);
         var px = new EPix(cols, 28, Skin.Of(0));
-        var all = Engine.Groups;
-        int wide = EPix.W(group) + 36, each = Math.Max(26, Math.Min(44, (cols - 4 - wide) / Math.Max(1, all.Length - 1))), x0 = 2;
+        var all = Engine.Groups.Concat(new[] { "LIBRARY", "BACKUP" }).ToArray();
+        string cur = screen == "edit" ? group : screen.ToUpperInvariant();
+        int wide = EPix.W(cur) + 36, each = Math.Max(26, Math.Min(44, (cols - 4 - wide) / Math.Max(1, all.Length - 1))), x0 = 2;
         foreach (var gName in all)
         {
-            bool on = gName == group && (page != "tools" || !hidden);
-            int w = gName == group ? wide : each;
+            bool isScreen = gName is "LIBRARY" or "BACKUP";
+            bool on = gName == cur && (isScreen || page != "tools" || !hidden);
+            int w = gName == cur ? wide : each;
             if (on)
             {
                 px.Pill(x0, 2, w, 24);
                 px.Icon(EIcon.Of(gName), x0 + 10, 9, EPix.None);
                 px.Run = glitch; px.Text(gName, x0 + 24, 10, EPix.None); px.Run = 0;
             }
-            else if (gName == group)
+            else if (gName == cur)
             {
                 px.Ring(x0, 2, w, 24, EPix.Mid);
                 px.Icon(EIcon.Of(gName), x0 + 10, 9, EPix.On);
@@ -2073,7 +2109,7 @@ sealed class MainForm : Form
                 if (t) for (int k = -1; k <= 1; k++) px.Set(c + k, 22, EPix.On);
             }
             var gg2 = gName;
-            hits.Add(new Hit { R = new RectangleF(r.X + x0 * q, r.Y, w * q, r.Height), Click = () => OpenGroup(gg2), Key = "bar" });
+            hits.Add(new Hit { R = new RectangleF(r.X + x0 * q, r.Y, w * q, r.Height), Click = () => { if (gg2 == "LIBRARY" || gg2 == "BACKUP") ShowScreen(gg2.ToLowerInvariant()); else OpenGroup(gg2); }, Key = "bar" });
             x0 += w;
         }
         px.Draw(g, r.X, gy, q);
@@ -2086,15 +2122,15 @@ sealed class MainForm : Form
         return g switch
         {
             "CURVE" => Enumerable.Range(0, 4).Any(m => Any(Engine.Points.Select(p => m + "C" + p))),
-            "COLOR MIX" => Enumerable.Range(0, 3).Any(m => Any(Engine.Hues.Select(h => m + "X" + h))),
+            "COLOR" => Any(new[] { "TEMP", "TINT", "VIBRANCE", "SATURATION" }) || Enumerable.Range(0, 3).Any(m => Any(Engine.Hues.Select(h => m + "X" + h))),
             "GRADING" => Any(new[] { "0GS", "1GS", "2GS", "0GL", "1GL", "2GL", "BLEND", "BALANCE" }),
             "MASK" => recipe.Masks.Count > 0,
-            "LUT" => recipe.Look >= 0,
-            "FILTER" => recipe.Mist > 0,
-            "FX" => recipe.Fx > 0,
+            "TONE FX" => recipe.Look >= 0 || recipe.Mist > 0,
+            "STYLE" => recipe.Fx > 0,
             "CROP" => recipe.Geometry,
             "WATERMARK" => recipe.Mark > 0,
-            "PRESETS" => false,
+            "SAVE" => false,
+            "LIBRARY" or "BACKUP" => false,
             _ => Any(Engine.Params(g, 0).Select(p => p.Key)),
         };
     }
@@ -2209,6 +2245,7 @@ sealed class MainForm : Form
         var h = At(e.Location);
         if (folderMenu && h?.Key != "menu" && h?.Key != "head") { folderMenu = false; Sound.Play("fold"); Dirty(L.Strip); return; }
         down = h; downAt = e.Location; button = e.Button; axis = 0; kept = false; knob = null;
+        if (h?.Click != null && h.R.Width < S(320f) && h.R.Height < S(120f)) { pulses.Add((h.R, DateTime.Now)); if (pulses.Count > 6) pulses.RemoveAt(0); }
         scroll0 = h?.Key == "lut" ? lutScroll : h?.Key == "strip" ? stripTarget : h?.Key == "lib" ? libTarget : panelTarget;
         if (h == null) return;
         if (e.Button == MouseButtons.Right) return;

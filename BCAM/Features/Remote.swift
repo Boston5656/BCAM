@@ -169,7 +169,7 @@ final class LinkSession: ObservableObject {
         freeCrop = (m["free"] as? Bool) ?? false
         hist = (m["hist"] as? [NSNumber] ?? []).map(\.doubleValue)
         var pk: [String: Int] = [:]
-        for (g, k) in [("LUT", "look"), ("FILTER", "mist"), ("FX", "fx"), ("WATERMARK", "mark"), ("PRESETS", "preset")] { pk[g] = (m[k] as? NSNumber)?.intValue ?? 0 }
+        for (g, k) in [("TONE FX", "look"), ("FILTER", "mist"), ("STYLE", "fx"), ("WATERMARK", "mark"), ("SAVE", "preset")] { pk[g] = (m[k] as? NSNumber)?.intValue ?? 0 }
         picked = pk
         if newFile { photo = nil; photoWhole = nil; if remoteOpen { askPhotos() } }
     }
@@ -355,7 +355,7 @@ struct RemotePage: View {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
                         ForEach(link.catalog.isEmpty ? ["CURVE", "GRADING", "MASK", "CROP"] : link.catalog.map(\.id), id: \.self) { n in
-                            PageKey(text: n, on: tab == n) { tab = n }
+                            PageKey(text: n, on: tab == n) { withAnimation(.spring(response: 0.34, dampingFraction: 0.66)) { tab = n } }
                         }
                     }
                 }
@@ -366,11 +366,13 @@ struct RemotePage: View {
                     case "MASK": MaskPad(link: link)
                     case "CROP": CropPad(link: link)
                     case "CURVE": CurvePad(link: link)
-                    case "LUT", "FILTER", "FX", "WATERMARK", "PRESETS": ChoicePad(link: link, group: tab, wide: land)
+                    case "TONE FX", "STYLE", "WATERMARK", "SAVE": ChoicePad(link: link, group: tab, wide: land)
                     default: BarsPad(link: link, group: tab, wide: land)
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .id(tab)
+                .transition(.asymmetric(insertion: .scale(scale: 0.94).combined(with: .opacity), removal: .opacity))
                 if !link.linked {
                     Text(link.phase == .lost ? "LINK LOST • LOOKING AGAIN…" : "NOT LINKED").font(Theme.dot(11)).foregroundStyle(Theme.accent)
                 }
@@ -423,32 +425,46 @@ struct BarsPad: View {
     }
 }
 
-/// LUT, FILTER, FX, WATERMARK, PRESETS: pick one (keys), and its AMOUNT as a bar.
+/// TONE FX (FILTER + LUT), STYLE, WATERMARK, SAVE (presets): pick one (keys), and the amounts as bars.
 struct ChoicePad: View {
     @ObservedObject var link: LinkSession
     let group: String
     let wide: Bool
 
+    private var sections: [(title: String, key: String, none: Bool)] {
+        group == "TONE FX" ? [("FILTER", "FILTER", false), ("LUT", "TONE FX", true)] : [(group, group, false)]
+    }
+
     var body: some View {
-        let names = link.choices[group] ?? []
-        let on = link.picked[group] ?? 0
-        let first = group == "LUT" ? -1 : 0                     // LUT: -1 = none
         let bars = link.catalog.first { $0.id == group }?.params.first ?? []
-        VStack(alignment: .leading, spacing: 14) {
-            ForEach(bars, id: \.self) { p in
-                DotSlider(name: p.name, value: link.values[p.key] ?? 0, lo: p.lo, hi: p.hi, div: p.div) { v in
-                    link.holding = p.key; link.set(p.key, v)
-                } end: { link.holding = nil }
-            }
-            ScrollView(.vertical, showsIndicators: false) {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: wide ? 150 : 120), spacing: 8)], alignment: .leading, spacing: 8) {
-                    if group == "LUT" { PageKey(text: "NONE", on: on == -1) { link.send(["t": "choose", "g": group, "i": -1]) } }
-                    ForEach(0..<names.count, id: \.self) { i in
-                        PageKey(text: names[i], on: on == i) { link.send(["t": "choose", "g": group, "i": i]) }
+        ScrollView(.vertical, showsIndicators: false) {
+            VStack(alignment: .leading, spacing: 14) {
+                ForEach(bars, id: \.self) { p in
+                    DotSlider(name: p.name, value: link.values[p.key] ?? 0, lo: p.lo, hi: p.hi, div: p.div) { v in
+                        link.holding = p.key; link.set(p.key, v)
+                    } end: { link.holding = nil }
+                }
+                if group == "SAVE" {
+                    HStack(spacing: 8) {
+                        PageKey(text: "SAVE COPY ON THE PC", on: true) { link.send(["t": "save"]); Sounds.shared.safe("save") }
                     }
                 }
+                ForEach(0..<sections.count, id: \.self) { k in
+                    let sec = sections[k]
+                    let names = link.choices[sec.key] ?? []
+                    let on = link.picked[sec.key] ?? 0
+                    if sections.count > 1 || group == "SAVE" {
+                        Text(group == "SAVE" ? "PRESETS" : sec.title).font(Theme.dot(11)).foregroundStyle(Color(white: 0.55))
+                    }
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: wide ? 150 : 120), spacing: 8)], alignment: .leading, spacing: 8) {
+                        if sec.none { PageKey(text: "NONE", on: on == -1) { link.send(["t": "choose", "g": sec.key, "i": -1]) } }
+                        ForEach(0..<names.count, id: \.self) { i in
+                            PageKey(text: names[i], on: on == i) { link.send(["t": "choose", "g": sec.key, "i": i]) }
+                        }
+                    }
+                    if names.isEmpty { Text(group == "SAVE" ? "NO PRESETS SAVED ON THE PC YET" : "WAITING FOR THE PC…").font(Theme.dot(11)).foregroundStyle(Color(white: 0.5)) }
+                }
             }
-            if names.isEmpty && first == 0 { Text(group == "PRESETS" ? "NO PRESETS SAVED ON THE PC YET" : "WAITING FOR THE PC…").font(Theme.dot(11)).foregroundStyle(Color(white: 0.5)) }
         }
     }
 }

@@ -297,26 +297,25 @@ static class Engine
         ("1.85:1", 1.85), ("21:9", 21 / 9.0), ("2.39:1", 2.39), ("4:5", 0.8), ("3:4", 0.75), ("2:3", 2 / 3.0), ("9:16", 9 / 16.0), ("CIRCLE", 1) };
 
     /// The phone's tool groups, in the phone's order.
-    public static readonly string[] Groups = { "LIGHTING", "COLOR", "CURVE", "COLOR MIX", "GRADING", "MASK", "DETAIL", "EFFECTS", "LUT", "FILTER", "FX", "CROP", "WATERMARK", "PRESETS" };
+    public static readonly string[] Groups = { "LIGHTING", "CURVE", "COLOR", "GRADING", "DETAIL", "EFFECTS", "TONE FX", "STYLE", "MASK", "CROP", "WATERMARK", "SAVE" };
     public static string[] Modes(string g) => g switch
     {
         "CURVE" => new[] { "RGB", "RED", "GREEN", "BLUE" },
-        "COLOR MIX" => new[] { "HUE", "SAT", "LUM" },
+        "COLOR" => new[] { "HUE", "SAT", "LUM" },
         "GRADING" => new[] { "SHADOW", "MID", "HIGH" },
         _ => Array.Empty<string>(),
     };
     public static Param[] Params(string g, int mode) => g switch
     {
         "LIGHTING" => new[] { new Param("EXPOSURE", "EXP", -100, 100, 20), new Param("CONTRAST"), new Param("HIGHLIGHT"), new Param("SHADOW"), new Param("WHITES"), new Param("BLACKS") },
-        "COLOR" => new[] { new Param("TEMP"), new Param("TINT"), new Param("VIBRANCE"), new Param("SATURATION") },
+        "COLOR" => new[] { new Param("TEMP"), new Param("TINT"), new Param("VIBRANCE"), new Param("SATURATION") }
+                     .Concat(Hues.Select((h, i) => new Param(h, mode + "X" + h, hue: i))).ToArray(),
         "CURVE" => Points.Select(p => new Param(p, mode + "C" + p)).ToArray(),
-        "COLOR MIX" => Hues.Select((h, i) => new Param(h, mode + "X" + h, hue: i)).ToArray(),
         "GRADING" => new[] { new Param("HUE", mode + "GH", 0, 360), new Param("AMOUNT", mode + "GS", 0, 100), new Param("LUM", mode + "GL"), new Param("BLEND", "BLEND", 0, 100), new Param("BALANCE") },
         "DETAIL" => new[] { new Param("SHARPEN", lo: 0), new Param("RADIUS", lo: 0), new Param("MASKING", lo: 0), new Param("NOISE", lo: 0), new Param("COLOR NR", lo: 0) },
         "EFFECTS" => new[] { new Param("TEXTURE"), new Param("CLARITY"), new Param("DEHAZE"), new Param("VIGNETTE"), new Param("VIG SIZE", "VIGS"), new Param("VIG FEATHER", "VIGF"), new Param("VIG SHAPE", "VIGR"), new Param("GRAIN", lo: 0), new Param("GRAIN SIZE", lo: 0) },
-        "LUT" => new[] { new Param("AMOUNT", "LOOKA", 0, 100) },
-        "FILTER" => new[] { new Param("AMOUNT", "FILA", 0, 100) },
-        "FX" => new[] { new Param("AMOUNT", "FXA", 0, 100) },
+        "TONE FX" => new[] { new Param("FILTER", "FILA", 0, 100), new Param("LUT", "LOOKA", 0, 100) },
+        "STYLE" => new[] { new Param("AMOUNT", "FXA", 0, 100) },
         "CROP" => new[] { new Param("ANGLE", "ANG", -450, 450, 10) },
         "WATERMARK" => new[] { new Param("SIZE", "MKS", 0, 100) },
         _ => Array.Empty<Param>(),
