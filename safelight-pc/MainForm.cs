@@ -28,7 +28,11 @@ sealed class MainForm : Form
     readonly LinkServer link;
     readonly List<Look> looks = new();
     readonly TextureBrush body;
-    readonly Timer clock = new() { Interval = 15 };
+    readonly Timer clock = new() { Interval = 8 };
+    [DllImport("winmm.dll")] static extern uint timeBeginPeriod(uint ms);
+    [DllImport("winmm.dll")] static extern uint timeEndPeriod(uint ms);
+    readonly System.Diagnostics.Stopwatch frameClock = System.Diagnostics.Stopwatch.StartNew();
+    double lastFrame, stepLeft;                                 // animations run on real time, in 8 ms steps
 
     // photos
     List<string> files = new();
@@ -146,6 +150,7 @@ sealed class MainForm : Form
         link.Arrived += p => Ui(() => { recent.Insert(0, p); if (recent.Count > 40) recent.RemoveAt(40); if (view == null) { var keep = Current; files.Insert(0, p); if (keep != null) sel = files.IndexOf(keep); Dirty(L.Strip); } Dirty(L.Title); });
         try { link.Start(); } catch (Exception e) { note = "PORT " + LinkServer.Port + " BUSY • " + e.Message.ToUpperInvariant(); noteAt = DateTime.Now; }
 
+        try { timeBeginPeriod(1); FormClosed += (_, _) => timeEndPeriod(1); } catch { }   // a steady clock: no uneven frames
         clock.Tick += (s, e) => Tick();
         clock.Start();
 
@@ -185,27 +190,33 @@ sealed class MainForm : Form
         if (showIP && (DateTime.Now - ipAt).TotalMinutes >= 2) { showIP = false; Invalidate(); }
         if (qrShow && (DateTime.Now - qrAt).TotalMinutes >= 2) { qrShow = false; Invalidate(); }
         if (pairWait != null && (DateTime.Now - pairAt).TotalSeconds > 90) { pairWait.TrySetResult(false); pairWait = null; Invalidate(); }
+        // real time since the last frame: animations move by time, not by how often the timer fired
+        double nowMs = frameClock.Elapsed.TotalMilliseconds, dt = Math.Clamp(nowMs - lastFrame, 0, 60);
+        lastFrame = nowMs; stepLeft = Math.Min(stepLeft + dt, 80);
+        int steps = 0; while (stepLeft >= 8) { stepLeft -= 8; steps++; }
+        float glide = 1 - MathF.Pow(0.7f, (float)dt / 15f);   // the old 0.3 per 15 ms, at any frame rate
+
         float target = (page != "tools" || !hidden) ? 1 : 0;
         if (Math.Abs(panelIn - target) > 0.001f || Math.Abs(panelVel) > 0.001f)
         {
-            panelVel = (panelVel + (target - panelIn) * 0.2f) * 0.66f;
-            panelIn += panelVel;
+            bool was = panelIn > 0.01f;
+            for (int i = 0; i < steps; i++) { panelVel = (panelVel + (target - panelIn) * 0.05f) * 0.78f; panelIn += panelVel; }
             if (Math.Abs(panelIn - target) < 0.003f && Math.Abs(panelVel) < 0.003f) { panelIn = target; panelVel = 0; }
-            Dirty(L.Photo, L.Panel, L.Screen);
+            if (!was) Dirty(L.Panel);
+            base.Invalidate();
         }
         if (Math.Abs(screenIn - 1) > 0.001f || Math.Abs(screenVel) > 0.001f)
         {
-            screenVel = (screenVel + (1 - screenIn) * 0.2f) * 0.64f;
-            screenIn += screenVel;
+            for (int i = 0; i < steps; i++) { screenVel = (screenVel + (1 - screenIn) * 0.05f) * 0.78f; screenIn += screenVel; }
             if (Math.Abs(screenIn - 1) < 0.003f && Math.Abs(screenVel) < 0.003f) { screenIn = 1; screenVel = 0; }
             base.Invalidate();
         }
         if (pulses.Count > 0) { pulses.RemoveAll(p => (DateTime.Now - p.at).TotalMilliseconds > 260); base.Invalidate(); }
-        if (Math.Abs(stripScroll - stripTarget) > 0.3f) { stripScroll += (stripTarget - stripScroll) * 0.3f; Dirty(L.Strip); }
+        if (Math.Abs(stripScroll - stripTarget) > 0.3f) { stripScroll += (stripTarget - stripScroll) * glide; Dirty(L.Strip); }
         else if (stripScroll != stripTarget) { stripScroll = stripTarget; Dirty(L.Strip); }
-        if (Math.Abs(libScroll - libTarget) > 0.3f) { libScroll += (libTarget - libScroll) * 0.3f; Dirty(L.Screen); }
+        if (Math.Abs(libScroll - libTarget) > 0.3f) { libScroll += (libTarget - libScroll) * glide; Dirty(L.Screen); }
         else if (libScroll != libTarget) { libScroll = libTarget; Dirty(L.Screen); }
-        if (Math.Abs(panelScroll - panelTarget) > 0.3f) { panelScroll += (panelTarget - panelScroll) * 0.3f; Dirty(L.Panel); }
+        if (Math.Abs(panelScroll - panelTarget) > 0.3f) { panelScroll += (panelTarget - panelScroll) * glide; Dirty(L.Panel); }
         else if (panelScroll != panelTarget) { panelScroll = panelTarget; Dirty(L.Panel); }
         if (glitch > 0)
         {
@@ -698,7 +709,9 @@ sealed class MainForm : Form
         float pw = wide ? Math.Min(S(520f), s.Width * 0.46f) : S(340f);
         float slide = (1 - panelIn) * (pw + S(40f));
         panelRect = new RectangleF(s.Right - S(20f) - pw + slide, s.Y + S(14f), pw, s.Height - S(22f));
-        float right = s.Right - S(12f) - (pw + S(32f)) * panelIn;
+        // the photo takes its new size at once (one redraw); only the panel slides over it
+        float settled = (page != "tools" || !hidden) ? 1 : 0;
+        float right = s.Right - S(12f) - (pw + S(32f)) * settled;
         photoRect = new RectangleF(s.X + S(76f), s.Y + S(7f), right - s.X - S(76f), s.Height - S(14f));
     }
 
@@ -707,6 +720,13 @@ sealed class MainForm : Form
         var l = layers[which];
         var r = Rectangle.Round(rf);
         if (r.Width < 1 || r.Height < 1) return l;
+        if (l.Bmp != null && l.R.Size == r.Size && l.R.Location != r.Location)
+        {
+            // only moved (the panel sliding): keep the picture, move its buttons with it
+            float dx = r.X - l.R.X, dy = r.Y - l.R.Y;
+            foreach (var h in l.Hits) h.R = new RectangleF(h.R.X + dx, h.R.Y + dy, h.R.Width, h.R.Height);
+            l.R = r;
+        }
         if (l.R != r || l.Bmp == null) { l.Bmp?.Dispose(); l.Bmp = new Bitmap(r.Width, r.Height, PixelFormat.Format32bppPArgb); l.R = r; l.Dirty = true; }
         if (!l.Dirty) return l;
         l.Hits.Clear(); hits = l.Hits;
