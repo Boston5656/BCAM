@@ -110,8 +110,8 @@ sealed class Skin
         var lit = Dot;
         return ground switch
         {
-            3 => new Skin { On = Gray(0.04), Mid = Gray(0.23), Low = Gray(0.74), Hi = Color.Black },
-            2 => new Skin { On = Gray(0.03), Mid = Gray(0.08), Low = Gray(0.35), Hi = Color.Black },
+            3 => new Skin { On = Gray(0.0), Mid = Gray(0.2), Low = Gray(0.52), Hi = Color.Black },
+            2 => new Skin { On = Gray(0.0), Mid = Gray(0.12), Low = Gray(0.27), Hi = Color.Black },
             _ => new Skin { On = lit, Mid = Color.FromArgb(204, lit), Low = Color.FromArgb(92, lit), Hi = Gray(0.96) },
         };
     }
