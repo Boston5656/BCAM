@@ -90,8 +90,9 @@ struct ESkin: Equatable {
     init(_ g: EditGround) {
         led = Theme.lit
         switch g {
-        case .white: on = Color(white: 0.04); mid = Color(white: 0.23); low = Color(white: 0.74); hi = .black
-        case .grey: on = Color(white: 0.03); mid = Color(white: 0.08); low = Color(white: 0.35); hi = .black
+        // light grounds: three clearly different darks, the faintest still well apart from the ground itself
+        case .white: on = Color(white: 0.0); mid = Color(white: 0.2); low = Color(white: 0.52); hi = .black
+        case .grey: on = Color(white: 0.0); mid = Color(white: 0.12); low = Color(white: 0.27); hi = .black
         default: on = Theme.lit; mid = Theme.lit.opacity(0.8); low = Theme.lit.opacity(0.36); hi = Color(white: 0.96)
         }
     }

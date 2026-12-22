@@ -59,9 +59,9 @@ struct HinataOverlay: View {
     private var header: some View {
         HStack(spacing: 8) {
             Canvas { ctx, s in
-                let p = min(2.4, Double(s.height) / 7.5)
-                DotType.draw(ctx, "HINATA", CGPoint(x: 0, y: Double(s.height) / 2), p, Theme.accent, anchor: .leading)
-                DotType.draw(ctx, " · " + m.mode.name, CGPoint(x: DotType.width("HINATA", p) + p, y: Double(s.height) / 2), p, Theme.lit, anchor: .leading)
+                let p = min(2.2, Double(s.height) / 10), cy = Double(s.height) / 2 + p * 0.75     // leaves a row above for the bar of Ō / Ū
+                DotType.draw(ctx, "HINATA", CGPoint(x: 0, y: cy), p, Theme.accent, anchor: .leading)
+                DotType.draw(ctx, " · " + m.mode.name, CGPoint(x: DotType.width("HINATA", p) + p, y: cy), p, Theme.lit, anchor: .leading)
             }
             .frame(height: 20)
             ForEach(HinataModel.Mode.allCases, id: \.rawValue) { md in
@@ -228,10 +228,10 @@ enum DotType {
         let w = width(s, p), h = 7 * p
         let x0 = Double(at.x) - w * Double(anchor.x), y0 = Double(at.y) - h * Double(anchor.y)
         if back {
-            ctx.fill(Path(roundedRect: CGRect(x: x0 - p * 1.6, y: y0 - p * 1.6, width: w + p * 3.2, height: h + p * 3.2), cornerRadius: p * 2.5),
-                     with: .color(.black.opacity(0.55)))
+            ctx.fill(Path(roundedRect: CGRect(x: x0 - p * 1.8, y: y0 - p * 1.8, width: w + p * 3.6, height: h + p * 3.6), cornerRadius: p * 2.5),
+                     with: .color(.black.opacity(0.72)))
         }
-        var path = Path()
+        var path = Path(), halo = Path()
         let r = p * 0.4
         var cx = x0
         for ch0 in s {
@@ -240,12 +240,19 @@ enum DotType {
             let g = Font7.glyph(mac ? (ch0 == "Ō" ? "O" : "U") : ch0)
             for j in 0..<7 {
                 for i in 0..<5 where g[j * 5 + i] {
-                    path.addEllipse(in: CGRect(x: cx + (Double(i) + 0.5) * p - r, y: y0 + (Double(j) + 0.5) * p - r, width: 2 * r, height: 2 * r))
+                    let px = cx + (Double(i) + 0.5) * p, py = y0 + (Double(j) + 0.5) * p
+                    path.addEllipse(in: CGRect(x: px - r, y: py - r, width: 2 * r, height: 2 * r))
+                    halo.addEllipse(in: CGRect(x: px - p * 0.8, y: py - p * 0.8, width: p * 1.6, height: p * 1.6))
                 }
             }
-            if mac { for i in 0..<5 { path.addEllipse(in: CGRect(x: cx + (Double(i) + 0.5) * p - r, y: y0 - 1.5 * p - r, width: 2 * r, height: 2 * r)) } }
+            if mac { for i in 0..<5 {
+                let px = cx + (Double(i) + 0.5) * p, py = y0 - 1.5 * p
+                path.addEllipse(in: CGRect(x: px - r, y: py - r, width: 2 * r, height: 2 * r))
+                halo.addEllipse(in: CGRect(x: px - p * 0.8, y: py - p * 0.8, width: p * 1.6, height: p * 1.6))
+            } }
             cx += 6 * p
         }
+        ctx.fill(halo, with: .color(.black.opacity(0.75)))
         ctx.fill(path, with: .color(c))
     }
 
@@ -460,18 +467,16 @@ enum HinataDraw {
         for hh in stride(from: 0, through: 24, by: 3) {
             DotType.draw(ctx, String(format: "%02d", hh % 24), CGPoint(x: X(Double(hh * 60)), y: bot + 9), 1.3, Color(white: 0.42), anchor: .center)
         }
-        if let ev {
-            for (t, n) in [(ev.rise, "RISE"), (ev.set, "SET")] {
-                guard let t else { continue }
-                DotType.draw(ctx, n + " " + Solar.hm(t), CGPoint(x: max(pad, min(W - pad - DotType.width(n + " 00:00", 1.3), X(t) - 6)), y: hz + 10), 1.3, Color(white: 0.62))
-            }
+        if let ev {                                                         // small ticks where the sun crosses the horizon
+            var tk = Path()
+            for t in [ev.rise, ev.set].compactMap({ $0 }) { for k in 1...3 { DotType.dot(&tk, X(t), hz + Double(k) * 3, 0.9) } }
+            ctx.fill(tk, with: .color(.orange.opacity(0.8)))
         }
         let sun = Solar.pos(m.day, m.minute, lat: lat, lon: lon, tz: m.tz)
         let at = CGPoint(x: X(m.minute), y: Y(sun.alt))
         DotType.sun(ctx, at, 5.5, below: sun.alt < 0)
-        let t = String(format: "AZ %.0f° %@ · ALT %+.0f°", sun.az, Solar.dir(sun.az), sun.alt), tp = 1.6, tw = DotType.width(t, tp)
-        let lx = Double(at.x) + 16 + tw < W ? Double(at.x) + 16 : Double(at.x) - 16 - tw
-        DotType.draw(ctx, t, CGPoint(x: max(2, lx), y: sun.alt < 0 ? min(H - 24, Double(at.y) + 16) : max(8, Double(at.y) - 12)), tp, Theme.lit)
+        let t = String(format: "AZ %.0f° %@ · ALT %+.0f°", sun.az, Solar.dir(sun.az), sun.alt), tp = 1.6
+        DotType.draw(ctx, t, CGPoint(x: W - pad, y: 8), tp, sun.alt < 0 ? Color(red: 0.6, green: 0.72, blue: 1) : Theme.lit, anchor: .trailing)
     }
 
     // MARK: TENKYŪ — the earth as a dome below, space above. It rolls up into place when it opens.
@@ -603,9 +608,11 @@ enum HinataDraw {
             DotType.dot(&byPhase[phase(q.alt), default: Path()], Double(p.x), Double(p.y), q.alt > -6 ? 1.4 : 1.1)
         }
         for (c, p) in byPhase { ctx.fill(p, with: .color(c)) }
+        let sunNow = Solar.pos(m.day, m.minute, lat: lat, lon: lon, tz: m.tz), sunAt = proj(sunNow.az, sunNow.alt)
         for hh in 0..<24 {
             let q = Solar.pos(m.day, Double(hh * 60), lat: lat, lon: lon, tz: m.tz)
             guard let p = proj(q.az, q.alt), inside(p) else { continue }
+            if let s = sunAt, abs(Double(p.x - s.x)) < 60 + DotType.width("AZ 000° · BELOW -00°", 1.7), abs(Double(p.y - s.y)) < 40 { continue }
             var big = Path(); DotType.dot(&big, Double(p.x), Double(p.y), 2.6)
             ctx.fill(big, with: .color(phase(q.alt)))
             DotType.draw(ctx, String(format: "%02d", hh), CGPoint(x: Double(p.x), y: Double(p.y) - 11), 1.5, q.alt > -6 ? ink : Color(white: 0.5), anchor: .center)
