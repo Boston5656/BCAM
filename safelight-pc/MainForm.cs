@@ -1291,7 +1291,7 @@ sealed class MainForm : Form
             { int c = (int)(w * 255); var ink = px.Ink(Color.FromArgb(c, c, c)); for (int j = 0; j < 3; j++) for (int i = 0; i < 3; i++) px.Set(x + i, y + j, ink); }
             for (int i = 0; i < 4; i++) { var c = i == ground ? EPix.On : EPix.Low; px.Set(i * 3, 13, c); px.Set(i * 3 + 1, 13, c); }
             px.Draw(g, r.X + (k - 11 * q) / 2, r.Y + (k - 14 * q) / 2, q);
-            hits.Add(new Hit { R = r, Click = () => { groundFrom = GroundC; groundAt = frameClock.Elapsed.TotalMilliseconds; ground = (ground + 1) % 4; Sound.Play("bg" + ground); Invalidate(); }   // every layer re-inks: dark dots on a light ground });
+            hits.Add(new Hit { R = r, Click = () => { groundFrom = GroundC; groundAt = frameClock.Elapsed.TotalMilliseconds; ground = (ground + 1) % 4; Sound.Play("bg" + ground); Invalidate(); } });   // every layer re-inks: dark dots on a light ground
         }
         // left click: BEFORE / AFTER · right click: both pictures
         Key(3, split ? EIcon.Sides : EIcon.Compare, original == null, split || comparing,
