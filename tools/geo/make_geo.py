@@ -50,3 +50,9 @@ raw = z.compress(grid.tobytes()) + z.flush()
 open(f"{out}/hinata.grid", "wb").write(raw)
 json.dump({"w": W, "h": H, "p": provs, "c": countries}, open(f"{out}/hinata.json", "w"), ensure_ascii=False, separators=(",", ":"))
 print(len(provs), "provinces,", len(countries), "countries,", len(raw) // 1024, "KB")
+# a small country-only grid (0.5°) for the widgets: country index + 1, 0 = sea
+pc = np.array([0] + [p["c"] + 1 for p in provs], dtype=np.int64)
+ys = ((np.arange(360) + .5) * H / 360).astype(int); xs = ((np.arange(720) + .5) * W / 720).astype(int)
+small = pc[np.asarray(grid, dtype=np.int64)[np.ix_(ys, xs)].clip(0, len(pc) - 1)].astype("<u2")
+zw = zlib.compressobj(9, zlib.DEFLATED, -15)                    # raw DEFLATE, as NSData .zlib expects
+open(f"{out}/hinata_w.grid", "wb").write(zw.compress(small.tobytes()) + zw.flush())

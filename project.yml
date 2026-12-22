@@ -33,9 +33,16 @@ targets:
       - path: BCAM/Geo
         type: folder
         buildPhase: resources
+    dependencies:
+      - target: OSMKWidget
+    entitlements:
+      path: BCAM/BCAM.entitlements
+      properties:
+        com.apple.security.application-groups: [group.com.boston.bcam]
     info:
       path: BCAM/Info.plist
       properties:
+        ALTAppGroups: [group.com.boston.bcam]
         CFBundleDisplayName: "OSUMIKA"
         CFBundleShortVersionString: "1.12.0"
         CFBundleVersion: "84"
@@ -78,3 +85,36 @@ targets:
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         GENERATE_INFOPLIST_FILE: "NO"
         ENABLE_PREVIEWS: "NO"
+  OSMKWidget:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: OSMKWidget
+      - path: BCAM/UI/Font7.swift
+      - path: BCAM/Features/Hinata/Solar.swift
+      - path: BCAM/Shared/OSMKShare.swift
+      - path: BCAM/Geo/hinata_w.grid
+        buildPhase: resources
+        optional: true
+    entitlements:
+      path: OSMKWidget/OSMKWidget.entitlements
+      properties:
+        com.apple.security.application-groups: [group.com.boston.bcam]
+    info:
+      path: OSMKWidget/Info.plist
+      properties:
+        CFBundleDisplayName: "OSUMIKA"
+        CFBundleShortVersionString: "1.12.0"
+        CFBundleVersion: "84"
+        ALTAppGroups: [group.com.boston.bcam]
+        UIAppFonts: [OSMKDot-RoundFlat-Bold.ttf]
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.boston.bcam.widget
+        TARGETED_DEVICE_FAMILY: "1"
+        GENERATE_INFOPLIST_FILE: "NO"
+        SWIFT_OBJC_BRIDGING_HEADER: ""
+        SKIP_INSTALL: "YES"
+        APPLICATION_EXTENSION_API_ONLY: "YES"

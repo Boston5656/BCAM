@@ -3,6 +3,7 @@ import CoreLocation
 import CoreImage
 import Photos
 import UIKit
+import WidgetKit
 
 struct LensOption {
     let label: String
@@ -1322,6 +1323,12 @@ final class CameraModel: NSObject, ObservableObject {
         if let ui = UIImage(data: out) {
             let s = 1600 / max(ui.size.width, ui.size.height)
             thumb = ui.preparingThumbnail(of: CGSize(width: ui.size.width * s, height: ui.size.height * s))
+        }
+        if let cg = thumb?.cgImage {                                     // the widgets show the newest photo
+            let df = DateFormatter(); df.dateFormat = "yyyy.MM.dd"; let tf = DateFormatter(); tf.dateFormat = "HH:mm"
+            OSMKShare.savePhoto(cg, info: ["meta": meta, "look": lookName, "date": df.string(from: Date()), "time": tf.string(from: Date()),
+                                           "place": OSMKShare.place()?.name ?? ""])
+            WidgetCenter.shared.reloadAllTimelines()
         }
         DispatchQueue.main.async {
             self.lastPhoto = thumb

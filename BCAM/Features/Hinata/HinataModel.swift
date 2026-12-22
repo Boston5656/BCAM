@@ -1,6 +1,7 @@
 import SwiftUI
 import CoreLocation
 import CoreMotion
+import WidgetKit
 
 /// HINATA: where the sun is. Three views — KŌSEKI (map + sun arc), TENKYŪ (the earth below, the sky above), SHŌJUN (AR).
 /// Location is asked coarse (about a kilometre) and never leaves the phone. It lives inside the viewfinder; the shooting camera
@@ -82,6 +83,11 @@ final class HinataModel: NSObject, ObservableObject, CLLocationManagerDelegate {
         lat = (l.coordinate.latitude * 100).rounded() / 100
         lon = (l.coordinate.longitude * 100).rounded() / 100
         noFix = false
+        if let la = lat, let lo = lon {                                   // the widgets work out the sun from the same rough place
+            OSMKShare.savePlace(lat: la, lon: lo)
+            if let g = geo { let p = g.province(lo, la); if p >= 0 { OSMKShare.savePlace(lat: la, lon: lo, name: g.provinces[p].name.uppercased()) } }
+            WidgetCenter.shared.reloadAllTimelines()
+        }
         if manager.desiredAccuracy == kCLLocationAccuracyKilometer, l.horizontalAccuracy < 3000 { manager.stopUpdatingLocation() }
     }
     func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {

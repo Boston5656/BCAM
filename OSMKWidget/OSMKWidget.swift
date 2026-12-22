@@ -1,0 +1,53 @@
+import WidgetKit
+import SwiftUI
+import AppIntents
+
+struct OSMKEntry: TimelineEntry {
+    let date: Date
+    let cfg: OSMKConfig
+}
+
+struct OSMKProvider: AppIntentTimelineProvider {
+    func placeholder(in context: Context) -> OSMKEntry { OSMKEntry(date: Date(), cfg: OSMKConfig()) }
+    func snapshot(for configuration: OSMKConfig, in context: Context) async -> OSMKEntry { OSMKEntry(date: Date(), cfg: configuration) }
+    func timeline(for configuration: OSMKConfig, in context: Context) async -> Timeline<OSMKEntry> {
+        // one still picture per minute for the next hour; iOS asks again after that
+        let now = Date(), start = Date(timeIntervalSinceReferenceDate: (now.timeIntervalSinceReferenceDate / 60).rounded(.down) * 60)
+        let entries = (0..<60).map { OSMKEntry(date: start.addingTimeInterval(Double($0) * 60), cfg: configuration) }
+        return Timeline(entries: entries, policy: .atEnd)
+    }
+}
+
+struct OSMKWidgetView: View {
+    var entry: OSMKEntry
+    @Environment(\.widgetFamily) private var family
+    var body: some View {
+        GeometryReader { g in
+            if let img = WidgetRender.picture(size: g.size, family: family, cfg: entry.cfg, date: entry.date, scale: 2) {
+                Image(decorative: img, scale: 2).resizable().frame(width: g.size.width, height: g.size.height)
+            } else {
+                Color.black
+            }
+        }
+        .containerBackground(for: .widget) { Color(cgColor: CGColor(srgbRed: WColour(hex: entry.cfg.shell.colours[0]).r,
+                                                                    green: WColour(hex: entry.cfg.shell.colours[0]).g,
+                                                                    blue: WColour(hex: entry.cfg.shell.colours[0]).b, alpha: 1)) }
+    }
+}
+
+struct OSMKWidget: Widget {
+    var body: some WidgetConfiguration {
+        AppIntentConfiguration(kind: "OSMKWidget", intent: OSMKConfig.self, provider: OSMKProvider()) { entry in
+            OSMKWidgetView(entry: entry)
+        }
+        .configurationDisplayName("OSUMIKA")
+        .description("Clock, sun, golden hour, calendar, earth and your newest photo, on a dot-matrix screen.")
+        .supportedFamilies([.systemSmall, .systemMedium, .systemLarge])
+        .contentMarginsDisabled()
+    }
+}
+
+@main
+struct OSMKWidgetBundle: WidgetBundle {
+    var body: some Widget { OSMKWidget() }
+}
