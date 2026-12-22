@@ -234,13 +234,16 @@ enum DotType {
         var path = Path()
         let r = p * 0.4
         var cx = x0
-        for ch in s {
-            let g = Font7.glyph(ch)
+        for ch0 in s {
+            // Ō / Ū: the full-height letter with its bar one row above, so it never reads as a small letter
+            let mac = ch0 == "Ō" || ch0 == "Ū"
+            let g = Font7.glyph(mac ? (ch0 == "Ō" ? "O" : "U") : ch0)
             for j in 0..<7 {
                 for i in 0..<5 where g[j * 5 + i] {
                     path.addEllipse(in: CGRect(x: cx + (Double(i) + 0.5) * p - r, y: y0 + (Double(j) + 0.5) * p - r, width: 2 * r, height: 2 * r))
                 }
             }
+            if mac { for i in 0..<5 { path.addEllipse(in: CGRect(x: cx + (Double(i) + 0.5) * p - r, y: y0 - 1.5 * p - r, width: 2 * r, height: 2 * r)) } }
             cx += 6 * p
         }
         ctx.fill(path, with: .color(c))
@@ -407,7 +410,8 @@ enum HinataDraw {
     static func arc(_ ctx: GraphicsContext, _ s: CGSize, _ m: HinataModel, _ ev: Solar.Events?) {
         guard let lat = m.lat, let lon = m.lon else { return }
         let W = Double(s.width), H = Double(s.height)
-        let pad = 10.0, top = 22.0, bot = H - 18
+        let pad = 10.0, ph = min(H - 40, (W - pad * 2) * 0.42)          // never taller than a gentle dome for its width
+        let top = max(22, (H - ph) / 2), bot = top + ph
         let hz = top + (bot - top) * 0.6, up = hz - top, down = bot - hz
         func X(_ mm: Double) -> Double { pad + mm / 1440 * (W - pad * 2) }
         func Y(_ a: Double) -> Double { a >= 0 ? hz - a / 90 * up : hz - a / 90 * down }
@@ -457,7 +461,7 @@ enum HinataDraw {
         DotType.sun(ctx, at, 5.5, below: sun.alt < 0)
         let t = String(format: "AZ %.0f° %@ · ALT %+.0f°", sun.az, Solar.dir(sun.az), sun.alt), tp = 1.6, tw = DotType.width(t, tp)
         let lx = Double(at.x) + 16 + tw < W ? Double(at.x) + 16 : Double(at.x) - 16 - tw
-        DotType.draw(ctx, t, CGPoint(x: max(2, lx), y: max(8, Double(at.y) - 12)), tp, Theme.lit)
+        DotType.draw(ctx, t, CGPoint(x: max(2, lx), y: sun.alt < 0 ? min(H - 24, Double(at.y) + 16) : max(8, Double(at.y) - 12)), tp, Theme.lit)
     }
 
     // MARK: TENKYŪ — the earth as a dome below, space above. It rolls up into place when it opens.
@@ -639,7 +643,7 @@ enum HinataDraw {
         for k in 2...5 { let o = Double(k) * 3; for (a, b) in [(o, 0.0), (-o, 0), (0, o), (0, -o)] { DotType.dot(&rt, cx + a, cy + b, 1) } }
         ctx.fill(rt, with: .color(ink))
         // radar
-        let rr = min(40, h * 0.12), rx = x0 + 14 + rr, ry = y0 + h - 28 - rr
+        let rr = min(40, h * 0.12), rx = x0 + 14 + rr, ry = y0 + h - 34 - rr
         ctx.fill(Path(ellipseIn: CGRect(x: rx - rr, y: ry - rr, width: rr * 2, height: rr * 2)), with: .color(.black.opacity(0.5)))
         ctx.fill(DotType.dotted(DotType.ring(CGPoint(x: rx, y: ry), rr, rr, gap: 4), gap: 4, r: 0.8), with: .color(.white.opacity(0.45)))
         let nA = (-m.facing - 90) * R
@@ -651,7 +655,7 @@ enum HinataDraw {
             let next = [(ev.goldenAM?.0, "GOLDEN HOUR"), (ev.rise, "SUNRISE"), (ev.goldenPM?.0, "GOLDEN HOUR"), (ev.set, "SUNSET")]
                 .compactMap { e -> (Double, String)? in guard let t = e.0 else { return nil }; return (t, e.1) }
                 .filter { $0.0 > m.minute }.min { $0.0 < $1.0 }
-            if let n = next { DotType.draw(ctx, "\(n.1) IN \(Solar.hm(n.0 - m.minute))", CGPoint(x: cx, y: y0 + h - 18), 2, accent, anchor: .center, back: true) }
+            if let n = next { DotType.draw(ctx, "\(n.1) IN \(Solar.hm(n.0 - m.minute))", CGPoint(x: cx, y: y0 + h - 44), 2, accent, anchor: .center, back: true) }
         }
     }
 
