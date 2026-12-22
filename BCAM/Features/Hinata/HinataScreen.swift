@@ -299,9 +299,19 @@ enum DotType {
         let cs: [Color] = below
             ? [Color(red: 0.78, green: 0.86, blue: 1), Color(red: 0.42, green: 0.56, blue: 1), Color(red: 0.3, green: 0.4, blue: 0.9).opacity(0.7)]
             : [Color(red: 1, green: 0.94, blue: 0.82), Color(red: 1, green: 0.55, blue: 0.3), Color(red: 1, green: 0.3, blue: 0.15).opacity(0.7)]
-        ctx.fill(halo, with: .color(cs[2]))
-        ctx.fill(mid, with: .color(cs[1]))
-        ctx.fill(core, with: .color(cs[0]))
+        // glow: soft light under the dots, like an LED bleeding into the glass
+        let gR = r * 5.2
+        let c0 = below ? Color(red: 0.45, green: 0.59, blue: 1) : Color(red: 1, green: 0.59, blue: 0.35)
+        let c1 = below ? Color(red: 0.27, green: 0.35, blue: 0.9) : Color(red: 1, green: 0.27, blue: 0.16)
+        ctx.fill(Path(ellipseIn: CGRect(x: Double(c.x) - gR, y: Double(c.y) - gR, width: gR * 2, height: gR * 2)),
+                 with: .radialGradient(Gradient(stops: [.init(color: c0.opacity(0.7), location: 0), .init(color: c1.opacity(0.32), location: 0.28),
+                                                        .init(color: c1.opacity(0), location: 1)]),
+                                       center: c, startRadius: 0, endRadius: gR))
+        var lit = ctx
+        lit.addFilter(.shadow(color: below ? Color(red: 0.55, green: 0.67, blue: 1).opacity(0.9) : Color(red: 1, green: 0.67, blue: 0.43).opacity(0.9), radius: max(2, r * 0.4)))
+        lit.fill(halo, with: .color(cs[2]))
+        lit.fill(mid, with: .color(cs[1]))
+        lit.fill(core, with: .color(cs[0]))
     }
 
     static func dot(_ path: inout Path, _ x: Double, _ y: Double, _ r: Double) {
