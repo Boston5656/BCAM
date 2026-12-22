@@ -205,6 +205,10 @@ sealed class MainForm : Form
     void Ui(Action a) { if (IsHandleCreated) BeginInvoke(a); }
     int Mode => mode.TryGetValue(group, out var m) ? m : 0;
     Skin Sk => Skin.Of(ground);
+    // text straight on the photo background: the dot colour on a dark ground, near-black on grey or white (it used to vanish there)
+    Color InkOn => ground >= 2 ? Color.FromArgb(8, 8, 8) : Lit;
+    Color InkMid => ground >= 2 ? Color.FromArgb(40, 40, 40) : Color.FromArgb(215, 215, 215);
+    Color InkDim => ground == 3 ? Color.FromArgb(105, 105, 105) : ground == 2 ? Color.FromArgb(55, 55, 55) : Dim;
     bool Cropping => page == "tools" && group == "CROP" && !hidden;
     bool Masking => page == "tools" && group == "MASK" && !hidden;
     Mask Cur => maskSel >= 0 && maskSel < recipe.Masks.Count ? recipe.Masks[maskSel] : null;
@@ -1137,10 +1141,10 @@ sealed class MainForm : Form
     void DrawLibrary(Graphics g, RectangleF s)
     {
         float pad = S(26f), hp = P(1.8f), cy = s.Y + S(34f);
-        Dots.Draw(g, "LIBRARY", s.X + pad, cy - Dots.Height(hp) / 2, hp, Lit);
+        Dots.Draw(g, "LIBRARY", s.X + pad, cy - Dots.Height(hp) / 2, hp, InkOn);
         float x = s.X + pad + Dots.Width("LIBRARY", hp) + S(16f);
         var where = (view == null ? "ALL PHOTOS" : Path.GetFileName(view.TrimEnd(Path.DirectorySeparatorChar)).ToUpperInvariant()) + " • " + files.Count;
-        Dots.Draw(g, where, x, cy - Dots.Height(P(1.25f)) / 2, P(1.25f), Dim);
+        Dots.Draw(g, where, x, cy - Dots.Height(P(1.25f)) / 2, P(1.25f), InkDim);
         float rx = s.Right - pad;
         foreach (var (n, k) in new[] { ("L", 2), ("M", 1), ("S", 0) })
         {
@@ -1158,7 +1162,7 @@ sealed class MainForm : Form
         libTarget = Math.Clamp(libTarget, 0, max); libScroll = Math.Clamp(libScroll, 0, max);
         if (files.Count == 0)
         {
-            Dots.Draw(g, store.Root.Length == 0 ? "PICK THE BACKUP FOLDER IN ↓ BACKUP" : "NO PHOTOS YET • BACK UP FROM THE IPHONE OR + IMPORT", area.X, area.Y + S(10f), P(1.4f), Color.FromArgb(215, 215, 215));
+            Dots.Draw(g, store.Root.Length == 0 ? "PICK THE BACKUP FOLDER IN ↓ BACKUP" : "NO PHOTOS YET • BACK UP FROM THE IPHONE OR + IMPORT", area.X, area.Y + S(10f), P(1.4f), InkMid);
             return;
         }
         var st = g.Save();
@@ -1178,7 +1182,7 @@ sealed class MainForm : Form
             else
             {
                 using (var path = Round(cr, S(10f))) g.FillPath(dark, path);
-                if (Store.Videos.Contains(Path.GetExtension(files[i]).ToLowerInvariant())) Dots.Center(g, "VIDEO", cr, P(1.25f), Dim);
+                if (Store.Videos.Contains(Path.GetExtension(files[i]).ToLowerInvariant())) Dots.Center(g, "VIDEO", cr, P(1.25f), InkDim);
             }
             if (saved.ContainsKey(files[i])) g.FillEllipse(led, cr.Right - S(14f), cr.Y + S(7f), S(7f), S(7f));
             if (over)
@@ -1197,41 +1201,41 @@ sealed class MainForm : Form
     void DrawBackup(Graphics g, RectangleF s)
     {
         float pad = S(30f), hp = P(1.8f), y = s.Y + S(26f), x = s.X + pad, w = s.Width - pad * 2;
-        Dots.Draw(g, "BACKUP", x, y, hp, Lit);
+        Dots.Draw(g, "BACKUP", x, y, hp, InkOn);
         SmallPill(g, s.Right - pad - Dots.Width("EDIT", P(1.25f)) - S(22f), y + Dots.Height(hp) / 2, "EDIT", false, () => ShowScreen("edit"));
         y += Dots.Height(hp) + S(26f);
 
         // state
         bool lk = link.Link != null, lost = !lk && link.LostPhone.Length > 0;
         string state = link.Busy ? "● RECEIVING FROM " + link.Phone.ToUpperInvariant() : lk ? "● " + link.Link.Device.ToUpperInvariant() + " • LINKED" : lost ? "○ " + link.LostPhone.ToUpperInvariant() + " • LINK LOST • WAITING FOR IT" : "○ WAITING FOR THE IPHONE";
-        Dots.Draw(g, state, x, y, P(1.6f), link.Busy ? Green : lk ? Green : lost ? Led : Dim);
+        Dots.Draw(g, state, x, y, P(1.6f), link.Busy ? Green : lk ? Green : lost ? Led : InkDim);
         y += Dots.Height(P(1.6f)) + S(18f);
 
         // progress: a row of LED dots
         float frac = link.Total > 0 ? Math.Clamp(link.Index / (float)link.Total, 0, 1) : 0;
         int n = Math.Max(20, (int)(w / S(9f))); float step = w / n, rr = S(2.6f);
         int lit = (int)Math.Round(frac * n);
-        using (var on = new SolidBrush(link.Busy || frac >= 1 ? Green : Lit)) using (var off = new SolidBrush(Color.FromArgb(34, 34, 34)))
+        using (var on = new SolidBrush(link.Busy || frac >= 1 ? Green : InkOn)) using (var off = new SolidBrush(Color.FromArgb(34, 34, 34)))
             for (int i = 0; i < n; i++) g.FillEllipse(i < lit ? on : off, x + i * step + step / 2 - rr, y - rr, rr * 2, rr * 2);
         y += S(20f);
         string nums = link.Total > 0 ? $"{link.Index:N0} / {link.Total:N0} CHECKED • {link.NewFiles:N0} NEW • {link.Bytes / 1048576.0:0.0} MB" : link.NewFiles > 0 ? $"{link.NewFiles:N0} NEW • {link.Bytes / 1048576.0:0.0} MB" : "NOTHING RECEIVED YET";
         if (link.Busy && link.Speed > 0) nums += $" • {link.Speed:0.0} MB/S";
-        Dots.Draw(g, nums, x, y, P(1.3f), Color.FromArgb(215, 215, 215));
+        Dots.Draw(g, nums, x, y, P(1.3f), InkMid);
         y += Dots.Height(P(1.3f)) + S(10f);
-        if (link.Now.Length > 0) { Dots.Draw(g, "NOW  " + Dots.Fit(link.Now.ToUpperInvariant(), w - S(60f), P(1.3f)), x, y, P(1.3f), Dim); }
+        if (link.Now.Length > 0) { Dots.Draw(g, "NOW  " + Dots.Fit(link.Now.ToUpperInvariant(), w - S(60f), P(1.3f)), x, y, P(1.3f), InkDim); }
         y += Dots.Height(P(1.3f)) + S(30f);
 
         // where it goes + how the phone finds this PC
         float colW = (w - S(30f)) / 2, x2 = x + colW + S(30f), y0 = y, lp = P(1.3f), lh = Dots.Height(lp) + S(12f);
-        Dots.Draw(g, "SAVE TO", x, y, lp, Dim); y += lh;
-        Dots.Draw(g, Dots.Fit(store.Root.Length == 0 ? "NOT CHOSEN" : store.Root.ToUpperInvariant(), colW, lp), x, y, lp, Lit); y += lh + S(4f);
+        Dots.Draw(g, "SAVE TO", x, y, lp, InkDim); y += lh;
+        Dots.Draw(g, Dots.Fit(store.Root.Length == 0 ? "NOT CHOSEN" : store.Root.ToUpperInvariant(), colW, lp), x, y, lp, InkOn); y += lh + S(4f);
         var r1 = SmallPill(g, x, y + S(11f), "CHANGE", store.Root.Length == 0, ChooseFolder);
         SmallPill(g, r1.Right + S(8f), y + S(11f), "OPEN", false, () => { if (store.Root.Length > 0) try { Process.Start(new ProcessStartInfo(store.Root) { UseShellExecute = true }); } catch { } });
         float yb = y + S(40f);
         y = y0;
-        Dots.Draw(g, "THIS PC", x2, y, lp, Dim); y += lh;
-        Dots.Draw(g, Environment.MachineName.ToUpperInvariant() + " • PORT " + LinkServer.Port, x2, y, lp, Lit); y += lh;
-        Dots.Draw(g, "IP " + (showIP ? LinkServer.Address() : "• • • •"), x2, y, lp, Lit); y += lh - S(6f);
+        Dots.Draw(g, "THIS PC", x2, y, lp, InkDim); y += lh;
+        Dots.Draw(g, Environment.MachineName.ToUpperInvariant() + " • PORT " + LinkServer.Port, x2, y, lp, InkOn); y += lh;
+        Dots.Draw(g, "IP " + (showIP ? LinkServer.Address() : "• • • •"), x2, y, lp, InkOn); y += lh - S(6f);
         var ipk = SmallPill(g, x2, y + S(11f), showIP ? "HIDE IP" : "SHOW IP", showIP, ToggleIP);
         SmallPill(g, ipk.Right + S(8f), y + S(11f), "SHOW QR", false, () => { qrShow = true; qrAt = DateTime.Now; Sound.Play("unfold"); });
         y = Math.Max(yb, y + S(40f));
@@ -1245,13 +1249,13 @@ sealed class MainForm : Form
             y += S(36f);
         }
         // how + QR for the phone
-        Dots.Draw(g, "ON THE IPHONE: OSUMIKA → FILE → BACKUP • OR SHOW QR HERE AND SCAN IT • KEEP THE APP OPEN", x, y, P(1.15f), Dim);
+        Dots.Draw(g, "ON THE IPHONE: OSUMIKA → FILE → BACKUP • OR SHOW QR HERE AND SCAN IT • KEEP THE APP OPEN", x, y, P(1.15f), InkDim);
         y += S(34f);
 
         // the last ones that came in
-        Dots.Draw(g, "JUST ARRIVED", x, y, lp, Dim); y += lh;
+        Dots.Draw(g, "JUST ARRIVED", x, y, lp, InkDim); y += lh;
         float tw = S(132f), th = S(99f), gap = S(10f);
-        if (recent.Count == 0) { Dots.Draw(g, "NONE YET", x, y, lp, Dim); return; }
+        if (recent.Count == 0) { Dots.Draw(g, "NONE YET", x, y, lp, InkDim); return; }
         int fit = Math.Max(1, (int)((w + gap) / (tw + gap)));
         using var rim = new SolidBrush(Rim);
         for (int i = 0; i < Math.Min(fit, recent.Count) && y + th < s.Bottom - S(10f); i++)
