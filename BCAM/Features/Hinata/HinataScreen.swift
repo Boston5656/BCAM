@@ -490,9 +490,19 @@ enum HinataDraw {
         let sun = Solar.pos(m.day, m.minute, lat: lat, lon: lon, tz: m.tz)
         // the rim of the earth, in blue dots
         let rim = DotType.ring(CGPoint(x: w / 2, y: cy), r, r, gap: 5).filter { Double($0.y) < h + 4 && Double($0.y) < cy }
+        // the air: a soft blue glow along the edge of the earth, brightest right on the rim
+        let air = Gradient(stops: [.init(color: Color(red: 0.24, green: 0.43, blue: 1).opacity(0), location: 0),
+                                   .init(color: Color(red: 0.31, green: 0.53, blue: 1).opacity(0.22), location: 0.5),
+                                   .init(color: Color(red: 0.47, green: 0.67, blue: 1).opacity(0.38), location: 0.55),
+                                   .init(color: Color(red: 0.35, green: 0.55, blue: 1).opacity(0.16), location: 0.66),
+                                   .init(color: Color(red: 0.24, green: 0.43, blue: 1).opacity(0), location: 1)])
+        ctx.fill(Path(ellipseIn: CGRect(x: w / 2 - r * 1.09, y: cy - r * 1.09, width: r * 2.18, height: r * 2.18)),
+                 with: .radialGradient(air, center: CGPoint(x: w / 2, y: cy), startRadius: r * 0.9, endRadius: r * 1.09))
         var rimDots = Path()
-        for q in rim { DotType.dot(&rimDots, Double(q.x), Double(q.y), 1.2) }
-        ctx.fill(rimDots, with: .color(Color(red: 0.45, green: 0.62, blue: 1).opacity(0.8)))
+        for q in rim { DotType.dot(&rimDots, Double(q.x), Double(q.y), 1.3) }
+        var glowCtx = ctx
+        glowCtx.addFilter(.shadow(color: Color(red: 0.51, green: 0.69, blue: 1).opacity(0.95), radius: 4))
+        glowCtx.fill(rimDots, with: .color(Color(red: 0.59, green: 0.75, blue: 1).opacity(0.95)))
         if let g = m.geo {
             let home = g.country(ofProvince: g.province(lon, lat)), step = 4.2
             var dots = Dots(5)
