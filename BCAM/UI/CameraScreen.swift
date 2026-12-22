@@ -37,6 +37,7 @@ struct CameraScreen: View {
                 .frame(width: 58 * k1, height: 58 * k1)
                 .position(x: 990 * fx, y: 100 * fy)
                 place(fx, fy, GlitchPanel(key: "shot", text: { "SHOT " + String(format: "%04d", cam.shots) }), 1040, 74, 210, 40)
+                SunKey(cam: cam).frame(width: 58 * k1, height: 58 * k1).position(x: 912 * fx, y: 100 * fy)   // HINATA
                 // shutter · PHOTO/VIDEO · play
                 shutterKey.frame(width: 64 * k1, height: 64 * k1).position(x: 912 * fx, y: 176 * fy)
                 modeKeyView.frame(width: 64 * k1, height: 64 * k1).position(x: 912 * fx, y: 260 * fy)

@@ -139,7 +139,7 @@ struct PhoneScreen: View {
             galleryKey.frame(width: k, height: k)
             Spacer(minLength: 0)
             shootKey.frame(width: shootW, height: k * 0.8)
-            VStack { focusKey.frame(width: af, height: af); Spacer(minLength: 0) }
+            VStack { focusKey.frame(width: af, height: af); Spacer(minLength: 0); SunKey(cam: cam).frame(width: af, height: af) }
                 .frame(width: af, height: k)
                 .padding(.leading, k * 0.04)
             Spacer(minLength: 0)
@@ -168,6 +168,8 @@ struct PhoneScreen: View {
                 .overlay(Rectangle().stroke(dbg, lineWidth: 1).allowsHitTesting(false)).position(x: shootW * 0.27, y: row2)
             settingKey.frame(width: k, height: k).contentShape(Rectangle())
                 .overlay(Rectangle().stroke(dbg, lineWidth: 1).allowsHitTesting(false)).position(x: shootW * 0.73, y: row2)
+            SunKey(cam: cam).frame(width: min(af, k), height: min(af, k)).contentShape(Rectangle())
+                .position(x: afX, y: row2)
         }
         .frame(width: w, height: H)
         .overlay(Rectangle().stroke(dbg.opacity(0.5), style: StrokeStyle(lineWidth: 1, dash: [4, 4])).allowsHitTesting(false))

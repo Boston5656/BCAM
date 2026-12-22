@@ -138,11 +138,25 @@ enum DotGridCache {
 }
 
 enum DotIcons {
+    static let sun = ["....X....", ".X.....X.", "...XXX...", "..XXXXX..", "X.XXXXX.X", "..XXXXX..", "...XXX...", ".X.....X.", "....X...."]
     static let photo = ["....XXXX.....", "XXXXXXXXXXXXX", "X...........X", "X....XXX....X", "X...X...X...X",
                         "X...X...X..XX", "X...X...X...X", "X....XXX....X", "X...........X", "XXXXXXXXXXXXX"]
     static let video = ["XXXXXXXXX.....", "X.......X...XX", "X.......X..XXX", "X.......X.XXXX", "X.......XXXXXX",
                         "X.......X.XXXX", "X.......X..XXX", "X.......X...XX", "XXXXXXXXX....."]
     static let play = ["XX......", "XXXX....", "XXXXXX..", "XXXXXXXX", "XXXXXX..", "XXXX....", "XX......"]
+}
+
+/// HINATA on its own key: one press in, one press out.
+struct SunKey: View {
+    @ObservedObject var cam: CameraModel
+    var body: some View {
+        ScreenKey(cols: 13, rows: 13, action: {
+            Haptics.tap()
+            if cam.hinataOpen { cam.hinataOpen = false; Sounds.shared.safe("fold") } else { cam.hinataOpen = true }
+        }) { px, _ in
+            px.bitmap(DotIcons.sun, 2, 2, cam.hinataOpen ? Theme.accent : Theme.lit)
+        }
+    }
 }
 
 // MARK: - metal key with a black dot-matrix face
