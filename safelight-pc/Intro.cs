@@ -2,6 +2,8 @@ using System;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 
+namespace Safelight;
+
 /// DYNAMIC intro when Safelight opens: sheets of poured paint in dot matrix slide past each other (the upper sheet hides the
 /// lower, throws a shadow, catches light on its top-left rim; patches swell and shrink), then the paint runs out along its
 /// flow until the window is black, and one small line "OSMK • SAFELIGHT" locks in the middle. Same pattern as the iPhone.
