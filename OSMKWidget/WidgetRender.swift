@@ -1,6 +1,5 @@
 import Foundation
 import CoreGraphics
-import CoreImage
 import CoreText
 import WidgetKit
 
@@ -127,7 +126,6 @@ enum WidgetRender {
         ctx.draw(img, in: CGRect(x: 0, y: 0, width: r.width, height: r.height)); ctx.restoreGState()
     }
 
-    static let ciContext = CIContext(options: [.useSoftwareRenderer: false, .cacheIntermediates: false])
     struct Area { let layer: DotLayer; let p: Double; let cols: Int; let rows: Int }
 
     /// Draw on the dot layer, then light it as dots with a soft LED glow.
@@ -146,8 +144,8 @@ enum WidgetRender {
         } }
         ctx.setFillColor(red: 0.086, green: 0.086, blue: 0.086, alpha: 1); ctx.addPath(un); ctx.fillPath()
         // glow: the layer blurred a little, under everything
-        let ci = CIImage(cgImage: limg).clampedToExtent().applyingGaussianBlur(sigma: 1.1).cropped(to: CGRect(x: 0, y: 0, width: cols, height: rows))
-        if let blur = ciContext.createCGImage(ci, from: CGRect(x: 0, y: 0, width: cols, height: rows)) {
+        _ = limg
+        if let blur = softGlow(px, cols, rows) {
             ctx.saveGState(); ctx.setAlpha(0.75); ctx.interpolationQuality = .high
             drawUp(ctx, blur, CGRect(x: ox, y: oy, width: Double(cols) * p, height: Double(rows) * p)); ctx.restoreGState()
         }
@@ -180,6 +178,30 @@ enum WidgetRender {
         if let g = CGGradient(colorsSpace: cs, colors: [CGColor(gray: 1, alpha: 0.07), CGColor(gray: 1, alpha: 0.025), CGColor(gray: 1, alpha: 0)] as CFArray, locations: [0, 0.38, 0.39]) {
             ctx.drawLinearGradient(g, start: .zero, end: CGPoint(x: w, y: h), options: [])
         }
+    }
+
+    /// The layer softened on the CPU (two passes of a 3-wide box each way, about a 1-dot Gaussian). No GPU in a widget.
+    static func softGlow(_ src: UnsafeMutablePointer<UInt8>, _ w: Int, _ h: Int) -> CGImage? {
+        let n = w * h * 4
+        var a = [UInt16](repeating: 0, count: n), b = [UInt16](repeating: 0, count: n)
+        for k in 0..<n { a[k] = UInt16(src[k]) * 64 }
+        for _ in 0..<2 {
+            for y in 0..<h { for x in 0..<w { for c in 0..<4 {
+                let k = (y * w + x) * 4 + c
+                let l = x > 0 ? a[k - 4] : a[k], r = x < w - 1 ? a[k + 4] : a[k]
+                b[k] = UInt16((UInt32(l) + UInt32(a[k]) + UInt32(r)) / 3)
+            } } }
+            for y in 0..<h { for x in 0..<w { for c in 0..<4 {
+                let k = (y * w + x) * 4 + c
+                let u = y > 0 ? b[k - w * 4] : b[k], d = y < h - 1 ? b[k + w * 4] : b[k]
+                a[k] = UInt16((UInt32(u) + UInt32(b[k]) + UInt32(d)) / 3)
+            } } }
+        }
+        guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+                                  space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
+              let d = ctx.data?.bindMemory(to: UInt8.self, capacity: n) else { return nil }
+        for k in 0..<n { d[k] = UInt8(min(255, a[k] / 64)) }
+        return ctx.makeImage()
     }
 
     // MARK: what goes on the screen

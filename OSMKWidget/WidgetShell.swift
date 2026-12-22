@@ -1,6 +1,7 @@
 import Foundation
 import CoreGraphics
 import CoreText
+import ImageIO
 
 /// The moulded plastic shell. Its shape is a height field (rolled outer edge, pockets and side ledges on MECHA, panel lines
 /// where colours meet, a soft step into the screen); every pixel is lit from its slope like glossy plastic.
@@ -11,6 +12,14 @@ enum Shell {
     static func image(W: Double, H: Double, scale s: Double, cfg: OSMKConfig) -> CGImage? {
         let key = "\(W)x\(H)@\(s)|\(cfg.shell.rawValue)|\(cfg.pattern.rawValue)|\(cfg.shape.rawValue)"
         if let c = cache[key] { return c }
+        let file = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?
+            .appendingPathComponent("shell-v1-" + key.replacingOccurrences(of: "|", with: "_").replacingOccurrences(of: "@", with: "_") + ".png")
+        if let f = file, let src = CGImageSourceCreateWithURL(f as CFURL, nil), let img = CGImageSourceCreateImageAtIndex(src, 0, nil) {
+            cache[key] = img
+        if let f = file, let dest = CGImageDestinationCreateWithURL(f as CFURL, "public.png" as CFString, 1, nil) {
+            CGImageDestinationAddImage(dest, img, nil); CGImageDestinationFinalize(dest)
+        }; return img
+        }
         let PW = Int((W * s).rounded()), PH = Int((H * s).rounded())
         var D = [UInt8](repeating: 0, count: PW * PH * 4)
         let COL = cfg.shell.colours.map { WColour(hex: $0) }
@@ -44,6 +53,14 @@ enum Shell {
             case .bars: return yy < seam ? 1 : 0
             }
         }
+        let GW = PW + 4, GH = PH + 4
+        var RG = [UInt8](repeating: 0, count: GW * GH)
+        if twoTone { for j in 0..<GH { for i in 0..<GW { RG[j * GW + i] = UInt8(region((Double(i - 2) + 0.5) / s, (Double(j - 2) + 0.5) / s)) } } }
+        let off = max(1, Int((0.7 * s).rounded()))
+        func edgeAt(_ i: Int, _ j: Int) -> Bool {                     // pixel (i, j) sits on a seam between two colours
+            let gi = min(GW - 1 - off, max(off, i + 2)), gj = min(GH - 1 - off, max(off, j + 2)), r0 = RG[gj * GW + gi]
+            return RG[gj * GW + gi + off] != r0 || RG[gj * GW + gi - off] != r0 || RG[(gj + off) * GW + gi] != r0 || RG[(gj - off) * GW + gi] != r0
+        }
         func hgt(_ px: Double, _ py: Double) -> Double? {
             let dout = -sdRR(px, py, 0, 0, W, H, R)
             if dout < -0.6 { return nil }
@@ -52,10 +69,7 @@ enum Shell {
                 for (xa, xb) in pk { for yy in [py, H - py] where yy < dp + 1 { h -= 0.85 * ss(-0.35, 0.45, min(dp - yy, px - (xa + yy), (xb - yy) - px)) } }
                 for xx in [px, W - px] where xx < lw + 1 { h -= 0.7 * ss(-0.35, 0.45, min(lw - xx, py - (ly0 - (lw - xx)), (ly1 + (lw - xx)) - py)) }
             }
-            if twoTone {
-                let r0 = region(px, py)
-                if region(px + 0.7, py) != r0 || region(px - 0.7, py) != r0 || region(px, py + 0.7) != r0 || region(px, py - 0.7) != r0 { h -= 0.28 }
-            }
+            if twoTone, edgeAt(Int(px * s), Int(py * s)) { h -= 0.28 }
             let dw = sdRR(px, py, wx0, wy0, wx1, wy1, sr)
             if dw < 0 { return nil }
             if dw < 1.6 { let t = dw / 1.6; h = min(h, 1 - (1 - t) * (1 - t) * 0.5) }
@@ -65,11 +79,19 @@ enum Shell {
         func rnd() -> Double { seed = (seed * 16807) % 2147483647; return Double(seed) / 2147483647 }
         let Lv = (-0.42, -0.62, 0.66), Ln = (Lv.0 * Lv.0 + Lv.1 * Lv.1 + Lv.2 * Lv.2).squareRoot()
         let lx = Lv.0 / Ln, ly = Lv.1 / Ln, lz = Lv.2 / Ln, K = 1.35, e = 0.5 / s
+        _ = e
+        let HW = PW + 2, HH = PH + 2
+        var HG = [Double](repeating: .nan, count: HW * HH)
+        for j in 0..<HH { for i in 0..<HW { HG[j * HW + i] = hgt((Double(i - 1) + 0.5) / s, (Double(j - 1) + 0.5) / s) ?? .nan } }
+        let e2 = 1 / s
         for j in 0..<PH {
             for i in 0..<PW {
                 let px = (Double(i) + 0.5) / s, py = (Double(j) + 0.5) / s
-                guard let h = hgt(px, py) else { continue }
-                let hx = hgt(px + e, py) ?? h, hx0 = hgt(px - e, py) ?? h, hy = hgt(px, py + e) ?? h, hy0 = hgt(px, py - e) ?? h
+                let h = HG[(j + 1) * HW + i + 1]
+                if h.isNaN { continue }
+                func at(_ di: Int, _ dj: Int) -> Double { let v = HG[(j + 1 + dj) * HW + i + 1 + di]; return v.isNaN ? h : v }
+                let hx = at(1, 0), hx0 = at(-1, 0), hy = at(0, 1), hy0 = at(0, -1)
+                let e = e2 / 2
                 var nx = -(hx - hx0) / (2 * e) * K, ny = -(hy - hy0) / (2 * e) * K, nz = 1.0
                 let nl = (nx * nx + ny * ny + nz * nz).squareRoot(); nx /= nl; ny /= nl; nz /= nl
                 let dif = max(0, nx * lx + ny * ly + nz * lz)
@@ -79,7 +101,7 @@ enum Shell {
                 let yy = min(py, H - py), xx = min(px, W - px)
                 let inPocket = mecha && pk.contains { min(dp - yy, px - ($0.0 + yy), ($0.1 - yy) - px) > -0.15 }
                 let inLedge = mecha && min(lw - xx, py - (ly0 - (lw - xx)), (ly1 + (lw - xx)) - py) > -0.15
-                let col = pat == .bars && (inPocket || inLedge) ? COL[2] : COL[region(px, py)]
+                let col = pat == .bars && (inPocket || inLedge) ? COL[2] : COL[twoTone ? Int(RG[(j + 2) * GW + i + 2]) : 0]
                 let shade = (0.42 + 0.62 * dif) * (1 - 0.3 * low), gloss = 0.32 * pow(sp, 14) + 0.08 * pow(sp, 3), refl = 0.05 * env + (rnd() - 0.5) * 0.012
                 var r = col.r * shade + gloss + refl, g = col.g * shade + gloss + refl, b = col.b * shade + gloss + refl
                 if col.lum < 0.2 { r += 0.03 * dif; g += 0.03 * dif; b += 0.03 * dif }
@@ -103,6 +125,9 @@ enum Shell {
         guard let img = ctx.makeImage() else { return nil }
         if cache.count > 6 { cache.removeAll() }
         cache[key] = img
+        if let f = file, let dest = CGImageDestinationCreateWithURL(f as CFURL, "public.png" as CFString, 1, nil) {
+            CGImageDestinationAddImage(dest, img, nil); CGImageDestinationFinalize(dest)
+        }
         return img
     }
 

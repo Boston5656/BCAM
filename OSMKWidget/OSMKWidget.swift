@@ -26,7 +26,8 @@ struct OSMKWidgetView: View {
             if let img = WidgetRender.picture(size: g.size, family: family, cfg: entry.cfg, date: entry.date, scale: 2) {
                 Image(decorative: img, scale: 2).resizable().frame(width: g.size.width, height: g.size.height)
             } else {
-                Color.black
+                Text("OSUMIKA").font(.system(size: 12, weight: .bold, design: .monospaced)).foregroundStyle(.orange)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity).background(Color.black)
             }
         }
         .containerBackground(for: .widget) { Color(cgColor: CGColor(srgbRed: WColour(hex: entry.cfg.shell.colours[0]).r,
