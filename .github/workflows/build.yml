@@ -7,7 +7,7 @@ permissions:
   contents: write
 jobs:
   build:
-    runs-on: macos-15
+    runs-on: macos-15-intel     # arm64 Macs were full (jobs not picked up); the Intel Mac builds the same iPhone app
     steps:
       - uses: actions/checkout@v4
       - name: Install XcodeGen
