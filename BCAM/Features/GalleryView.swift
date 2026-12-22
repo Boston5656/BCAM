@@ -6,7 +6,8 @@ struct BottomStrip: View {
     var short = false
     var hist = true                 // PHONE shows its histogram in the island bay instead
     var body: some View {
-        if cam.galleryOpen && (cam.galleryFull || cam.selecting) { GalleryBar(cam: cam) }
+        if cam.hinataOpen { HinataBar(cam: cam) }
+        else if cam.galleryOpen && (cam.galleryFull || cam.selecting) { GalleryBar(cam: cam) }
         else { LEDBar(hist: cam.hist, name: cam.ledName, info: cam.galleryInfo, note: cam.toast, short: short, showHist: hist) }
     }
 }

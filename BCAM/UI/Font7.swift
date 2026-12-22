@@ -81,7 +81,14 @@ enum Font7 {
         "Z": "11111000010001000100010001000011111",
         "\"": "01010010100000000000000000000000000",
         "%": "11001110010001000100010001001110011",
-        "_": "00000000000000000000000000000011111"
+        "_": "00000000000000000000000000000011111",
+        "°": "01100100101001001100000000000000000",
+        "·": "00000000000000000100000000000000000",
+        "Ō": "11111000000111010001100011000101110",
+        "Ū": "11111000001000110001100011000101110",
+        "→": "00000001000001011111000100010000000",
+        "←": "00000001000100011111010000010000000",
+        "'": "00100001000100000000000000000000000"
     ]
     /// Parsed once, read-only afterwards → safe from any thread (watermark renders off the main thread).
     private static let table: [Character: [Bool]] = raw.mapValues { bits in bits.map { b in b == "1" } }
@@ -93,6 +100,7 @@ enum Font7 {
 
     static func glyph(_ c: Character) -> [Bool] {
         if let g = table[c] { return g }
+        if c == "–" || c == "—", let g = table["-"] { return g }
         let up = String(c).uppercased()
         if up.count == 1, let g = table[Character(up)] { return g }
         return blank

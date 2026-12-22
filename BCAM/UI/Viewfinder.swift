@@ -49,6 +49,7 @@ struct Viewfinder: View {
                 if cam.gripSetupOpen { GripPage(cam: cam).frame(width: g.size.width, height: g.size.height) }
                 if cam.galleryOpen { GalleryOverlay(cam: cam).frame(width: g.size.width, height: g.size.height) }
                 if cam.optionMode != nil { OptionPage(cam: cam).frame(width: g.size.width, height: g.size.height) }
+                if cam.hinataOpen { HinataOverlay(cam: cam, fit: fit).frame(width: g.size.width, height: g.size.height) }
                 if cam.isRecording {
                     TimelineView(.periodic(from: .now, by: 0.5)) { _ in
                         HStack(spacing: 6) {

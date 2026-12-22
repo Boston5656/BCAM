@@ -217,7 +217,14 @@ final class CameraModel: NSObject, ObservableObject {
     @Published var hot = false                                      // iOS: the phone is getting too warm
     @Published var export: ExportJob?                               // EXPORT page
     @Published var testOpen = false                                 // ABOUT › LENS TEST
-    @Published var hinataOpen = false { didSet { restCheck() } }    // HINATA (sun · map · AR): the shooting camera stays off
+    @Published var hinataOpen = false {                              // HINATA (sun · map · AR) inside the viewfinder: the camera rests except in AR
+        didSet {
+            if hinataOpen, !oldValue { settingsOpen = false; menuOpen = false; galleryOpen = false; optionMode = nil }
+            if !hinataOpen { hinataAR = false }
+            restCheck()
+        }
+    }
+    @Published var hinataAR = false { didSet { restCheck() } }      // SHŌJUN draws over the live viewfinder
     @Published var backupOpen = false                               // FILE › OSMK BACKUP (camera stays off)
     @Published var permsOpen = false                                // what iOS allows
     @Published var selecting = false { didSet { if !selecting { picked = [] } } }

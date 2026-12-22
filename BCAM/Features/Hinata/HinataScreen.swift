@@ -1,65 +1,83 @@
 import SwiftUI
 import simd
 
-/// HINATA page. Opens with the DYNAMIC intro, then the map. Pure black, dot matrix, the same keys as the other pages.
-struct HinataScreen: View {
+// HINATA lives inside the viewfinder, like the gallery and settings. The strip below the viewfinder becomes its time bar
+// (LIVE · today's sun curve to scrub · the time). The shutter goes straight back to shooting.
+
+struct HinataOverlay: View {
     @ObservedObject var cam: CameraModel
-    @StateObject private var m = HinataModel()
+    @ObservedObject var m = HinataModel.shared
+    let fit: CGRect                                   // where the live picture sits in the viewfinder (for SHŌJUN)
 
     var body: some View {
-        ZStack {
-            Color.black.ignoresSafeArea()
-            GeometryReader { g in
-                let land = g.size.width > g.size.height
-                VStack(spacing: 8) {
-                    header
-                    content(land: land).frame(maxWidth: .infinity, maxHeight: .infinity)
-                    footer
+        GeometryReader { g in
+            let land = g.size.width > g.size.height
+            ZStack(alignment: .topLeading) {
+                if m.mode != .ar { Color.black }
+                if m.mode == .ar, m.lat != nil {
+                    Canvas { ctx, s in
+                        HinataDraw.ar(ctx, s, m, events, fit: fit, fpx: focalPixels, top: 34, front: cam.isFrontLens)
+                    }
+                    .allowsHitTesting(false)
                 }
-                .padding(.horizontal, land ? 18 : 12).padding(.vertical, 8)
-            }
-            if m.intro {
-                LiquidIntro(line: OSMKLine.hinata) { withAnimation(.easeOut(duration: 0.35)) { m.intro = false }; m.appeared() }
-                    .transition(.opacity).zIndex(2)
+                VStack(spacing: 6) {
+                    header
+                    if m.mode == .ar && m.lat != nil { Spacer(minLength: 0) } else { content(land: land).frame(maxWidth: .infinity, maxHeight: .infinity) }
+                    Canvas { ctx, s in eventLine(ctx, s) }.frame(height: 13).allowsHitTesting(false)
+                }
+                .padding(.horizontal, 12).padding(.vertical, 9)
+                if m.intro {
+                    LiquidIntro(line: OSMKLine.hinata) { withAnimation(.easeOut(duration: 0.35)) { m.intro = false }; m.appeared() }
+                        .transition(.opacity)
+                }
             }
         }
-        .onAppear { m.start(); Sounds.shared.safe("unfold") }
-        .onDisappear { m.stop() }
-    }
-
-    // MARK: header / footer
-
-    private var header: some View {
-        HStack(spacing: 10) {
-            (Text("HINATA").foregroundColor(Theme.accent) + Text(" · " + m.mode.name).foregroundColor(Theme.lit))
-                .font(Theme.dot(18)).lineLimit(1).minimumScaleFactor(0.6)
-            Spacer(minLength: 6)
-            ForEach(HinataModel.Mode.allCases, id: \.rawValue) { md in
-                PageKey(text: md.key, on: m.mode == md) { m.mode = md }
-            }
-            BackWord { cam.hinataOpen = false; Haptics.tap(); Sounds.shared.safe("fold") }
+        .onAppear {
+            m.onMode = { md in cam.hinataAR = md == .ar }
+            m.start()
+            cam.hinataAR = false
+            Sounds.shared.safe("unfold")
         }
-        .frame(height: 34)
+        .onDisappear { m.stop(); cam.hinataAR = false }
     }
 
-    private var footer: some View {
-        let ev = events
-        return VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 10) {
-                PageKey(text: "LIVE", on: m.live) { m.live = true; m.nowTick() }
-                Slider(value: Binding(get: { m.minute }, set: { m.live = false; m.minute = $0 }), in: 0...1439, step: 1)
-                    .tint(Theme.accent)
-                Text(Solar.hm(m.minute)).font(Theme.dot(16)).foregroundStyle(Theme.lit).frame(width: 64, alignment: .trailing)
-            }
-            Text("RISE \(Solar.hm(ev?.rise))  SET \(Solar.hm(ev?.set))  GOLDEN \(span(ev?.goldenPM))  BLUE \(span(ev?.bluePM))")
-                .font(.system(size: 11, design: .monospaced)).foregroundStyle(Color(white: 0.62)).lineLimit(1).minimumScaleFactor(0.7)
-        }
+    /// Pixels per unit of the lens: from the 35 mm-equivalent focal length and the crop shown.
+    private var focalPixels: Double {
+        let f = max(8, Double(cam.focalNow))
+        let r = max(Double(cam.renderer.ratio), 1 / max(0.01, Double(cam.renderer.ratio)))
+        let longMM = r >= 4.0 / 3 ? 34.6 : 25.96 * r              // long side of the shown crop, on a 35 mm-equivalent 4:3 frame
+        return Double(max(fit.width, fit.height)) / 2 * f / (longMM / 2)
     }
-    private func span(_ s: (Double, Double)?) -> String { s.map { "\(Solar.hm($0.0))–\(Solar.hm($0.1))" } ?? "—" }
 
     private var events: Solar.Events? {
         guard let lat = m.lat, let lon = m.lon else { return nil }
         return Solar.events(m.day, lat: lat, lon: lon, tz: m.tz)
+    }
+
+    // MARK: header
+
+    private var header: some View {
+        HStack(spacing: 8) {
+            Canvas { ctx, s in
+                let p = min(2.4, Double(s.height) / 7.5)
+                DotType.draw(ctx, "HINATA", CGPoint(x: 0, y: Double(s.height) / 2), p, Theme.accent, anchor: .leading)
+                DotType.draw(ctx, " · " + m.mode.name, CGPoint(x: DotType.width("HINATA", p) + p, y: Double(s.height) / 2), p, Theme.lit, anchor: .leading)
+            }
+            .frame(height: 20)
+            ForEach(HinataModel.Mode.allCases, id: \.rawValue) { md in
+                HDotKey(text: md.key, on: m.mode == md) { if m.mode != md { m.mode = md; Haptics.tick(); Sounds.shared.safe("page") } }
+            }
+            HDotKey(text: "BACK", on: false, ink: Theme.red) { cam.hinataOpen = false; Haptics.tap(); Sounds.shared.safe("fold") }
+        }
+        .frame(height: 22)
+    }
+
+    private func eventLine(_ ctx: GraphicsContext, _ s: CGSize) {
+        let ev = events
+        func span(_ v: (Double, Double)?) -> String { v.map { "\(Solar.hm($0.0))-\(Solar.hm($0.1))" } ?? "--" }
+        let t = "RISE \(Solar.hm(ev?.rise))  SET \(Solar.hm(ev?.set))  GOLDEN \(span(ev?.goldenPM))  BLUE \(span(ev?.bluePM))"
+        let p = min(1.7, Double(s.width) / max(1, DotType.width(t, 1)))
+        DotType.draw(ctx, t, CGPoint(x: 0, y: s.height / 2), p, Color(white: 0.62), anchor: .leading, back: m.mode == .ar)
     }
 
     // MARK: views
@@ -67,28 +85,25 @@ struct HinataScreen: View {
     @ViewBuilder private func content(land: Bool) -> some View {
         let _ = m.redraw
         if m.lat == nil {
-            VStack(spacing: 10) {
-                Text(m.noFix ? "NO LOCATION" : "FINDING WHERE YOU ARE…").font(Theme.dot(14)).foregroundStyle(Theme.lit)
-                Text("HINATA uses your rough position (about 1 km) to work out the sun. It stays on this iPhone. If it does not come, allow Location for OSUMIKA in iOS Settings.")
-                    .font(.system(size: 12, design: .monospaced)).foregroundStyle(Color(white: 0.6)).multilineTextAlignment(.center).frame(maxWidth: 420)
+            Canvas { ctx, s in
+                let c = CGPoint(x: s.width / 2, y: s.height / 2)
+                DotType.draw(ctx, m.noFix ? "NO LOCATION" : "FINDING WHERE YOU ARE...", CGPoint(x: c.x, y: c.y - 22), 2.2, Theme.lit, anchor: .center)
+                DotType.draw(ctx, "ROUGH POSITION (ABOUT 1 KM) · STAYS ON THIS IPHONE", CGPoint(x: c.x, y: c.y + 4), 1.4, Color(white: 0.55), anchor: .center)
+                DotType.draw(ctx, "NOT COMING? ALLOW LOCATION FOR OSUMIKA IN IOS SETTINGS", CGPoint(x: c.x, y: c.y + 20), 1.4, Color(white: 0.55), anchor: .center)
             }
         } else {
             switch m.mode {
             case .map:
-                let stack = land ? AnyLayout(HStackLayout(spacing: 12)) : AnyLayout(VStackLayout(spacing: 12))
+                let stack = land ? AnyLayout(HStackLayout(spacing: 10)) : AnyLayout(VStackLayout(spacing: 10))
                 stack {
                     animated { ctx, s in HinataDraw.map(ctx, s, m) }
                         .contentShape(Rectangle()).onTapGesture { m.zoom2.toggle(); Haptics.tick(); Sounds.shared.safe("tap") }
-                        .overlay(alignment: .topLeading) { Text(m.zoom2 ? "2X · PROVINCE" : "1X · COUNTRY  (TAP = 2X)").font(.system(size: 10, design: .monospaced)).foregroundStyle(Color(white: 0.5)).padding(4) }
                     Canvas { ctx, s in HinataDraw.arc(ctx, s, m, events) }
                 }
             case .earth:
                 animated { ctx, s in HinataDraw.earth(ctx, s, m) }
             case .ar:
-                ZStack {
-                    HinataPreview(session: m.camera.session).clipShape(RoundedRectangle(cornerRadius: 14))
-                    Canvas { ctx, s in HinataDraw.ar(ctx, s, m, events) }
-                }
+                EmptyView()
             }
         }
     }
@@ -101,6 +116,196 @@ struct HinataScreen: View {
     }
 }
 
+/// A small dot-matrix pill key, in the same dots as the rest of the app.
+struct HDotKey: View {
+    let text: String
+    let on: Bool
+    var ink: Color = Theme.lit
+    let action: () -> Void
+    private var cols: Int { DotPix.w7(text) + 8 }
+    var body: some View {
+        Canvas { ctx, s in
+            var px = DotPix(cols, 11)
+            if on { for y in 0..<11 { for x in 0..<cols where DotGridCache.inside(x, y, cols, 11, .capsule) { px.set(x, y, Theme.accent.opacity(0.5)) } } }
+            px.text7(text, 4, 2, on ? Color.black : ink)
+            px.draw(ctx, s, shape: .capsule, pad: 0)
+        }
+        .aspectRatio(CGFloat(cols) / 11, contentMode: .fit)
+        .contentShape(Rectangle())
+        .onTapGesture { action() }
+    }
+}
+
+/// The strip under the viewfinder while HINATA is open: LIVE │ today's sun, scrubbed with a finger │ the time.
+struct HinataBar: View {
+    @ObservedObject var cam: CameraModel
+    @ObservedObject var m = HinataModel.shared
+    private let rows = 15
+    @State private var lastHour = -1
+
+    var body: some View {
+        GeometryReader { g in
+            let p = g.size.height * 0.76 / CGFloat(rows)
+            let inset = g.size.width * 0.035
+            let cols = max(60, Int((g.size.width - inset * 2) / max(0.5, p)))
+            ZStack {
+                Capsule().fill(Color(white: 0.012))
+                    .overlay(Capsule().strokeBorder(Color.black.opacity(0.7), lineWidth: 1))
+                    .shadow(color: .white.opacity(0.7), radius: 0, x: 0, y: 1.5)
+                Canvas { ctx, size in draw(ctx, size, cols) }
+                    .padding(.vertical, g.size.height * 0.12)
+                    .padding(.horizontal, inset)
+            }
+            .contentShape(Rectangle())
+            .gesture(DragGesture(minimumDistance: 0)
+                .onChanged { v in
+                    let lay = layout(cols), c0 = Double((v.startLocation.x - inset) / max(0.5, p))
+                    guard c0 >= Double(lay.t0) - 2 else { return }
+                    let c = Double((v.location.x - inset) / max(0.5, p))
+                    let f = max(0, min(1, (c - Double(lay.t0)) / Double(max(1, lay.t1 - lay.t0))))
+                    m.live = false
+                    m.minute = (f * 1439).rounded()
+                    let h = Int(m.minute) / 60
+                    if h != lastHour { lastHour = h; Haptics.tick() }
+                }
+                .onEnded { v in
+                    let lay = layout(cols)
+                    let c0 = Double((v.startLocation.x - inset) / max(0.5, p)), c1 = Double((v.location.x - inset) / max(0.5, p))
+                    if c0 < Double(lay.t0) - 2, c1 < Double(lay.t0) - 2 { m.live = true; m.nowTick(); Haptics.tap(); Sounds.shared.safe("tap") }
+                    lastHour = -1
+                })
+        }
+    }
+
+    private func layout(_ cols: Int) -> (t0: Int, t1: Int) {
+        let t0 = 2 + DotPix.w7("LIVE") + 5, t1 = cols - DotPix.w7("00:00") - 6
+        return (t0, max(t0 + 10, t1))
+    }
+
+    private func draw(_ ctx: GraphicsContext, _ size: CGSize, _ cols: Int) {
+        var px = DotPix(cols, rows)
+        if !cam.toast.isEmpty {
+            let s = LEDBar.plain(cam.toast), w = DotPix.w7(s)
+            px.text7(s, max(0, (cols - w) / 2), 4, Theme.litMid)
+            px.draw(ctx, size, shape: .rect, pad: 0)
+            return
+        }
+        let lay = layout(cols)
+        px.text7("LIVE", 2, 4, m.live ? Theme.accent : Color(white: 0.42))
+        for y in 2..<(rows - 2) { px.set(lay.t0 - 3, y, Color(white: 0.3)) }
+        px.text7(Solar.hm(m.minute), lay.t1 + 4, 4, m.live ? Theme.lit : Theme.accent)
+        guard let lat = m.lat, let lon = m.lon else {
+            px.text7("FINDING YOU", lay.t0 + 2, 4, Color(white: 0.4))
+            px.draw(ctx, size, shape: .rect, pad: 0)
+            return
+        }
+        let mid = 7, span = Double(lay.t1 - lay.t0)
+        func row(_ alt: Double) -> Int { mid - Int((alt / 90 * 6).rounded()) }
+        for c in lay.t0...lay.t1 where c % 2 == 0 { px.set(c, mid, Color(white: 0.22)) }
+        for h in stride(from: 0, through: 24, by: 6) { px.set(lay.t0 + Int(Double(h) / 24 * span), rows - 1, Color(white: 0.34)) }
+        let blue = Color(red: 0.45, green: 0.6, blue: 1)
+        for c in lay.t0...lay.t1 {
+            let mm = Double(c - lay.t0) / span * 1440
+            let a = Solar.pos(m.day, mm, lat: lat, lon: lon, tz: m.tz).alt
+            let col: Color = a > 6 ? Theme.lit.opacity(0.75) : (a >= -4 ? .orange : (a >= -6 ? blue : Color(white: 0.26)))
+            px.set(c, row(a), col)
+        }
+        let cur = lay.t0 + Int((m.minute / 1440 * span).rounded())
+        let sa = Solar.pos(m.day, m.minute, lat: lat, lon: lon, tz: m.tz).alt, sr = row(sa)
+        for y in 0..<rows where abs(y - sr) > 1 { px.set(cur, y, Color(white: 0.3)) }
+        for dy in -1...1 { for dx in -1...1 { px.set(cur + dx, sr + dy, sa > 0 ? Theme.accent : blue) } }
+        px.draw(ctx, size, shape: .rect, pad: 0)
+    }
+}
+
+// MARK: - dot-matrix type and marks drawn straight into a Canvas
+
+enum DotType {
+    static func width(_ s: String, _ p: Double) -> Double { Double(max(0, s.count * 6 - 1)) * p }
+
+    /// 5×7 dots of the app's own font. `anchor` places the text box on `at` (.leading = left edge, middle).
+    static func draw(_ ctx: GraphicsContext, _ s: String, _ at: CGPoint, _ p: Double, _ c: Color, anchor: UnitPoint = .leading, back: Bool = false) {
+        let w = width(s, p), h = 7 * p
+        let x0 = Double(at.x) - w * Double(anchor.x), y0 = Double(at.y) - h * Double(anchor.y)
+        if back {
+            ctx.fill(Path(roundedRect: CGRect(x: x0 - p * 1.6, y: y0 - p * 1.6, width: w + p * 3.2, height: h + p * 3.2), cornerRadius: p * 2.5),
+                     with: .color(.black.opacity(0.55)))
+        }
+        var path = Path()
+        let r = p * 0.4
+        var cx = x0
+        for ch in s {
+            let g = Font7.glyph(ch)
+            for j in 0..<7 {
+                for i in 0..<5 where g[j * 5 + i] {
+                    path.addEllipse(in: CGRect(x: cx + (Double(i) + 0.5) * p - r, y: y0 + (Double(j) + 0.5) * p - r, width: 2 * r, height: 2 * r))
+                }
+            }
+            cx += 6 * p
+        }
+        ctx.fill(path, with: .color(c))
+    }
+
+    /// Dots spaced evenly along a polyline.
+    static func dotted(_ pts: [CGPoint], gap: Double, r: Double) -> Path {
+        var p = Path()
+        guard pts.count > 1 else { return p }
+        var carry = 0.0
+        for k in 1..<pts.count {
+            let a = pts[k - 1], b = pts[k]
+            let dx = Double(b.x - a.x), dy = Double(b.y - a.y), L = hypot(dx, dy)
+            guard L > 0 else { continue }
+            var t = carry
+            while t <= L {
+                let x = Double(a.x) + dx * t / L, y = Double(a.y) + dy * t / L
+                p.addEllipse(in: CGRect(x: x - r, y: y - r, width: 2 * r, height: 2 * r))
+                t += gap
+            }
+            carry = t - L
+        }
+        return p
+    }
+
+    static func ring(_ c: CGPoint, _ rx: Double, _ ry: Double, gap: Double) -> [CGPoint] {
+        let n = max(12, Int(2 * Double.pi * max(rx, ry) / gap))
+        return (0...n).map { k in
+            let a = Double(k) / Double(n) * 2 * .pi
+            return CGPoint(x: Double(c.x) + cos(a) * rx, y: Double(c.y) + sin(a) * ry)
+        }
+    }
+
+    /// The sun as a disc of dots with a fading dot halo. Below the horizon it turns blue.
+    static func sun(_ ctx: GraphicsContext, _ c: CGPoint, _ r: Double, below: Bool = false) {
+        let p = max(2.0, r / 3.0), n = Int(ceil(r * 2.4 / p))
+        var core = Path(), mid = Path(), halo = Path()
+        for j in -n...n {
+            for i in -n...n {
+                let x = Double(c.x) + Double(i) * p, y = Double(c.y) + Double(j) * p
+                let d = hypot(Double(i), Double(j)) * p / r
+                if d <= 1 {
+                    core.addEllipse(in: CGRect(x: x - p * 0.42, y: y - p * 0.42, width: p * 0.84, height: p * 0.84))
+                } else if d <= 1.6 {
+                    let q = p * 0.42 * (1.7 - d) / 0.7
+                    mid.addEllipse(in: CGRect(x: x - q, y: y - q, width: q * 2, height: q * 2))
+                } else if d <= 2.4 {
+                    let q = p * 0.22 * (2.5 - d) / 0.9
+                    if q > 0.3 { halo.addEllipse(in: CGRect(x: x - q, y: y - q, width: q * 2, height: q * 2)) }
+                }
+            }
+        }
+        let cs: [Color] = below
+            ? [Color(red: 0.78, green: 0.86, blue: 1), Color(red: 0.42, green: 0.56, blue: 1), Color(red: 0.3, green: 0.4, blue: 0.9).opacity(0.7)]
+            : [Color(red: 1, green: 0.94, blue: 0.82), Color(red: 1, green: 0.55, blue: 0.3), Color(red: 1, green: 0.3, blue: 0.15).opacity(0.7)]
+        ctx.fill(halo, with: .color(cs[2]))
+        ctx.fill(mid, with: .color(cs[1]))
+        ctx.fill(core, with: .color(cs[0]))
+    }
+
+    static func dot(_ path: inout Path, _ x: Double, _ y: Double, _ r: Double) {
+        path.addEllipse(in: CGRect(x: x - r, y: y - r, width: 2 * r, height: 2 * r))
+    }
+}
+
 // MARK: - drawing
 
 enum HinataDraw {
@@ -109,7 +314,7 @@ enum HinataDraw {
     // appear: dots pour in from the top left, and a light ripple runs over home while the view settles
     static func poured(_ x: Double, _ y: Double, _ s: CGSize, _ m: HinataModel) -> Double {
         let e = min(1, Date().timeIntervalSince(m.enter) / 1.0), f = e * e * (3 - 2 * e) * 1.45 - 0.15
-        let pos = x / s.width * 0.62 + y / s.height * 0.38 + (Pour.n2(x * 0.02, y * 0.02) - 0.5) * 0.22
+        let pos = x / Double(s.width) * 0.62 + y / Double(s.height) * 0.38 + (Pour.n2(x * 0.02, y * 0.02) - 0.5) * 0.22
         return max(0, min(1, (f - pos) * 6))
     }
     static func ripple(_ x: Double, _ y: Double, _ m: HinataModel) -> Double {
@@ -119,123 +324,164 @@ enum HinataDraw {
     }
 
     struct Dots {
-        var paths = [Path](repeating: Path(), count: 5)
+        var paths: [Path]
+        init(_ n: Int) { paths = [Path](repeating: Path(), count: n) }
         mutating func add(_ b: Int, _ x: Double, _ y: Double, _ r: Double) { paths[b].addEllipse(in: CGRect(x: x - r, y: y - r, width: r * 2, height: r * 2)) }
-        func fill(_ ctx: GraphicsContext, _ colors: [Color]) { for (i, p) in paths.enumerated() { ctx.fill(p, with: .color(colors[i])) } }
+        func fill(_ ctx: GraphicsContext, _ colors: [Color]) { for (i, p) in paths.enumerated() where i < colors.count { ctx.fill(p, with: .color(colors[i])) } }
     }
 
-    static func label(_ ctx: GraphicsContext, _ s: String, _ p: CGPoint, _ c: Color, size: CGFloat = 11, anchor: UnitPoint = .leading, dot: Bool = false) {
-        ctx.draw(Text(s).font(dot ? Theme.dot(size) : .system(size: size, design: .monospaced)).foregroundColor(c), at: p, anchor: anchor)
-    }
-    static func glow(_ ctx: GraphicsContext, _ p: CGPoint, _ r: Double) {
-        let g = Gradient(colors: [Color(red: 1, green: 0.95, blue: 0.86), Color(red: 1, green: 0.47, blue: 0.27).opacity(0.9), Color(red: 1, green: 0.24, blue: 0.12).opacity(0)])
-        ctx.fill(Path(ellipseIn: CGRect(x: p.x - r * 3, y: p.y - r * 3, width: r * 6, height: r * 6)),
-                 with: .radialGradient(g, center: p, startRadius: 0, endRadius: r * 3))
+    static func phase(_ alt: Double) -> Color {
+        if alt > 6 { return Color(white: 0.85) }
+        if alt >= -4 { return .orange }
+        if alt >= -6 { return Color(red: 0.45, green: 0.6, blue: 1) }
+        return Color(white: 0.3)
     }
 
     // MARK: KŌSEKI — the country, then its province at 2X. No streets: coarse on purpose.
     static func map(_ ctx: GraphicsContext, _ s: CGSize, _ m: HinataModel) {
-        guard let g = m.geo, let lat = m.lat, let lon = m.lon else { label(ctx, "LOADING MAP…", CGPoint(x: 8, y: 20), Color(white: 0.5)); return }
+        guard let g = m.geo, let lat = m.lat, let lon = m.lon else {
+            DotType.draw(ctx, "LOADING MAP...", CGPoint(x: 6, y: 12), 1.6, Color(white: 0.5)); return
+        }
+        let W = Double(s.width), H = Double(s.height)
         let p = g.province(lon, lat), c = g.country(ofProvince: p)
         var bb: [Double]
         if !m.zoom2 { bb = c >= 0 ? g.countries[c].box : [lon - 12, lat - 9, lon + 12, lat + 9] }
         else if p >= 0 { let b = g.provinces[p].box, mx = (b[2] - b[0]) * 0.35 + 0.15, my = (b[3] - b[1]) * 0.35 + 0.15; bb = [b[0] - mx, b[1] - my, b[2] + mx, b[3] + my] }
         else { bb = [lon - 3, lat - 2, lon + 3, lat + 2] }
-        let mid = (bb[1] + bb[3]) / 2, k = cos(mid * R), pad = 20.0
-        let sc = min((s.width - pad * 2) / ((bb[2] - bb[0]) * k), (s.height - pad * 2) / (bb[3] - bb[1]))
+        let mid = (bb[1] + bb[3]) / 2, k = cos(mid * R), pad = 16.0
+        let sc = min((W - pad * 2) / ((bb[2] - bb[0]) * k), (H - pad * 2) / (bb[3] - bb[1]))
         let cx = (bb[0] + bb[2]) / 2
-        let step = m.zoom2 ? 5.0 : 4.5, rd = step * 0.32
-        var dots = Dots()
+        let step = m.zoom2 ? 5.0 : 4.4, rd = step * 0.4
+        let dl = step / (k * sc), dq = step / sc
+        // 0 other countries · 1 home country · 2 home border · 3 province borders (2X) · 4 my province · 5 my province's edge
+        var dots = Dots(6)
         var y = step / 2
-        while y < s.height {
+        while y < H {
             var x = step / 2
-            while x < s.width {
-                let l = cx + (x - s.width / 2) / (k * sc), q = mid - (y - s.height / 2) / sc
+            while x < W {
+                let l = cx + (x - W / 2) / (k * sc), q = mid - (y - H / 2) / sc
                 let id = g.province(l, q)
                 if id >= 0 {
-                    var bucket = 0, size = 0.42, live = false
-                    if c >= 0, g.country(ofProvince: id) == c {
-                        bucket = 2; size = 0.78; live = true
-                        if id == p { bucket = 4; size = 1 } else if m.zoom2 { bucket = 1; size = 0.6 }
-                    }
                     let pz = poured(x, y, s, m)
                     if pz > 0 {
-                        let r = rd * 1.15 * size * (live ? ripple(x, y, m) : 1) * pz
-                        if r > 0.35 { dots.add(bucket, x, y, r) }
+                        var bucket = 0, size = 0.36
+                        if c >= 0, g.country(ofProvince: id) == c {
+                            let around = [g.province(l + dl, q), g.province(l - dl, q), g.province(l, q + dq), g.province(l, q - dq)]
+                            if id == p {
+                                bucket = around.allSatisfy { $0 == p } ? 4 : 5; size = 1
+                            } else if around.contains(where: { $0 < 0 || g.country(ofProvince: $0) != c }) {
+                                bucket = 2; size = 0.95
+                            } else if m.zoom2, around.contains(where: { $0 != id }) {
+                                bucket = 3; size = 0.7
+                            } else {
+                                bucket = 1; size = m.zoom2 ? 0.62 : 0.74
+                            }
+                        }
+                        let r = rd * size * (bucket > 0 ? ripple(x, y, m) : 1) * pz
+                        if r > 0.3 { dots.add(bucket, x, y, r) }
                     }
                 }
                 x += step
             }
             y += step
         }
-        dots.fill(ctx, [Color(white: 0.24), Color(white: 0.42), Color(white: 0.66), Color(white: 0.8), Color(white: 0.95)])
+        dots.fill(ctx, [Color(white: 0.13), Color(white: 0.5), Color(white: 0.92), Color(white: 0.72), Theme.accent.opacity(0.85), Theme.accent])
         // marker, snapped to a coarse grid so it never points closer than a few dots
         let sn = step * 3
-        let mx = floor((s.width / 2 + (lon - cx) * k * sc) / sn) * sn + sn / 2, my = floor((s.height / 2 - (lat - mid) * sc) / sn) * sn + sn / 2
+        let mx = floor((W / 2 + (lon - cx) * k * sc) / sn) * sn + sn / 2, my = floor((H / 2 - (lat - mid) * sc) / sn) * sn + sn / 2
         let at = CGPoint(x: mx, y: my)
         let sun = Solar.pos(m.day, m.minute, lat: lat, lon: lon, tz: m.tz)
         if sun.alt > 0 {
-            var ray = Path(); ray.move(to: at); ray.addLine(to: CGPoint(x: mx + sin(sun.az * R) * 60, y: my - cos(sun.az * R) * 60))
-            ctx.stroke(ray, with: .color(Color(red: 1, green: 0.7, blue: 0.42)), style: StrokeStyle(lineWidth: 1.5, dash: [3, 4]))
+            let ray = DotType.dotted([at, CGPoint(x: mx + sin(sun.az * R) * 64, y: my - cos(sun.az * R) * 64)], gap: 4, r: 1.1)
+            ctx.fill(ray, with: .color(Color(red: 1, green: 0.72, blue: 0.45)))
         }
-        for r in [12.0, 24.0] { ctx.stroke(Path(ellipseIn: CGRect(x: mx - r, y: my - r, width: r * 2, height: r * 2)), with: .color(Theme.red.opacity(0.5))) }
-        glow(ctx, at, 4)
+        ctx.fill(DotType.dotted(DotType.ring(at, 15, 15, gap: 4), gap: 4, r: 0.9), with: .color(.white.opacity(0.75)))
+        DotType.sun(ctx, at, 3.5)
         let name = m.zoom2 && p >= 0 ? g.provinces[p].name : (c >= 0 ? g.countries[c].name : "")
-        label(ctx, name.uppercased(), CGPoint(x: min(mx + 18, s.width - 160), y: my - 12), Theme.accent, size: 15, dot: true)
+        let np = 2.0, nw = DotType.width(name.uppercased(), np)
+        DotType.draw(ctx, name.uppercased(), CGPoint(x: min(mx + 22, W - nw - 6), y: my - 16), np, Theme.lit, back: true)
+        DotType.draw(ctx, m.zoom2 ? "2X · PROVINCE" : "1X · COUNTRY · TAP = 2X", CGPoint(x: 2, y: 6), 1.4, Color(white: 0.5), back: true)
     }
 
-    // MARK: the sun's arc for today
+    // MARK: the sun's whole day — up over the horizon by day, down under it by night, on one even scale
     static func arc(_ ctx: GraphicsContext, _ s: CGSize, _ m: HinataModel, _ ev: Solar.Events?) {
-        guard let ev, let lat = m.lat, let lon = m.lon else { return }
-        let t0 = max(0, (ev.civilDawn ?? 0) - 60), t1 = min(1440, (ev.civilDusk ?? 1440) + 60)
-        let top = 34.0, bot = s.height - 46, pad = 22.0, maxAlt = max(15, ev.path.map { $0.1 }.max() ?? 15)
-        func X(_ mm: Double) -> Double { pad + (mm - t0) / (t1 - t0) * (s.width - pad * 2) }
-        func Y(_ a: Double) -> Double { bot - a / maxAlt * (bot - top) }
-        for (span, c) in [(ev.goldenAM, Color.orange.opacity(0.12)), (ev.goldenPM, Color.orange.opacity(0.12)), (ev.blueAM, Color.blue.opacity(0.14)), (ev.bluePM, Color.blue.opacity(0.14))] {
-            if let sp = span { ctx.fill(Path(CGRect(x: X(sp.0), y: top - 14, width: max(1, X(sp.1) - X(sp.0)), height: bot - top + 14)), with: .color(c)) }
+        guard let lat = m.lat, let lon = m.lon else { return }
+        let W = Double(s.width), H = Double(s.height)
+        let pad = 10.0, top = 22.0, bot = H - 18
+        let hz = top + (bot - top) * 0.6, up = hz - top, down = bot - hz
+        func X(_ mm: Double) -> Double { pad + mm / 1440 * (W - pad * 2) }
+        func Y(_ a: Double) -> Double { a >= 0 ? hz - a / 90 * up : hz - a / 90 * down }
+        // golden and blue hours: faint dot columns
+        if let ev {
+            for (span, c) in [(ev.goldenAM, Color.orange.opacity(0.35)), (ev.goldenPM, Color.orange.opacity(0.35)),
+                              (ev.blueAM, Color(red: 0.45, green: 0.6, blue: 1).opacity(0.4)), (ev.bluePM, Color(red: 0.45, green: 0.6, blue: 1).opacity(0.4))] {
+                guard let sp = span else { continue }
+                var band = Path()
+                var x = X(sp.0)
+                while x <= X(sp.1) {
+                    var y = top
+                    while y <= bot { DotType.dot(&band, x, y, 0.8); y += 5 }
+                    x += 5
+                }
+                ctx.fill(band, with: .color(c))
+            }
         }
-        var h = Path(); h.move(to: CGPoint(x: pad, y: Y(0))); h.addLine(to: CGPoint(x: s.width - pad, y: Y(0)))
-        ctx.stroke(h, with: .color(Color(white: 0.3)))
-        var p = Path(), on = false
-        for (mm, a) in ev.path where mm >= t0 && mm <= t1 {
-            if a > -1 { let pt = CGPoint(x: X(mm), y: Y(a)); if on { p.addLine(to: pt) } else { p.move(to: pt) }; on = true } else { on = false }
+        ctx.fill(DotType.dotted([CGPoint(x: pad, y: hz), CGPoint(x: W - pad, y: hz)], gap: 5, r: 0.8), with: .color(.white.opacity(0.4)))
+        // today's path: bright above the horizon, dim below
+        var above = Path(), below = Path()
+        var runA = [CGPoint](), runB = [CGPoint]()
+        func flush() {
+            above.addPath(DotType.dotted(runA, gap: 4.5, r: 1.2)); below.addPath(DotType.dotted(runB, gap: 4.5, r: 0.9))
+            runA = []; runB = []
         }
-        ctx.stroke(p, with: .color(Color(white: 0.8)), style: StrokeStyle(lineWidth: 1.4, dash: [5, 5]))
-        for hh in stride(from: 0, through: 23, by: (t1 - t0) > 900 ? 2 : 1) {
-            let mm = Double(hh * 60); guard mm >= t0, mm <= t1 else { continue }
-            label(ctx, String(format: "%02d", hh), CGPoint(x: X(mm), y: bot + 14), Color(white: 0.45), size: 10, anchor: .center)
+        for mm in stride(from: 0.0, through: 1440, by: 4) {
+            let a = Solar.pos(m.day, mm, lat: lat, lon: lon, tz: m.tz).alt
+            let pt = CGPoint(x: X(mm), y: Y(a))
+            if a >= 0 { if !runB.isEmpty { runB.append(pt); flush() }; runA.append(pt) }
+            else { if !runA.isEmpty { runA.append(pt); flush() }; runB.append(pt) }
+        }
+        flush()
+        ctx.fill(below, with: .color(.white.opacity(0.28)))
+        ctx.fill(above, with: .color(.white.opacity(0.85)))
+        for hh in stride(from: 0, through: 24, by: 3) {
+            DotType.draw(ctx, String(format: "%02d", hh % 24), CGPoint(x: X(Double(hh * 60)), y: bot + 9), 1.3, Color(white: 0.42), anchor: .center)
+        }
+        if let ev {
+            for (t, n) in [(ev.rise, "RISE"), (ev.set, "SET")] {
+                guard let t else { continue }
+                DotType.draw(ctx, n + " " + Solar.hm(t), CGPoint(x: max(pad, min(W - pad - DotType.width(n + " 00:00", 1.3), X(t) - 6)), y: hz + 10), 1.3, Color(white: 0.62))
+            }
         }
         let sun = Solar.pos(m.day, m.minute, lat: lat, lon: lon, tz: m.tz)
-        if sun.alt > -6, m.minute >= t0, m.minute <= t1 {
-            let at = CGPoint(x: X(m.minute), y: Y(max(sun.alt, -6)))
-            glow(ctx, at, 7)
-            label(ctx, String(format: "AZ %.0f° %@ · ALT %+.0f°", sun.az, Solar.dir(sun.az), sun.alt), CGPoint(x: min(at.x + 14, s.width - 150), y: at.y - 14), Theme.lit)
-        } else {
-            label(ctx, String(format: "SUN BELOW HORIZON · %.0f°", sun.alt), CGPoint(x: pad, y: 14), Color(red: 0.56, green: 0.7, blue: 1))
-        }
-        label(ctx, "RISE \(Solar.hm(ev.rise))", CGPoint(x: pad, y: bot + 30), Color(white: 0.7))
-        label(ctx, "SET \(Solar.hm(ev.set))", CGPoint(x: s.width - pad, y: bot + 30), Color(white: 0.7), anchor: .trailing)
+        let at = CGPoint(x: X(m.minute), y: Y(sun.alt))
+        DotType.sun(ctx, at, 5.5, below: sun.alt < 0)
+        let t = String(format: "AZ %.0f° %@ · ALT %+.0f°", sun.az, Solar.dir(sun.az), sun.alt), tp = 1.6, tw = DotType.width(t, tp)
+        let lx = Double(at.x) + 16 + tw < W ? Double(at.x) + 16 : Double(at.x) - 16 - tw
+        DotType.draw(ctx, t, CGPoint(x: max(2, lx), y: max(8, Double(at.y) - 12)), tp, Theme.lit)
     }
 
     // MARK: TENKYŪ — the earth as a dome below, space above. It rolls up into place when it opens.
     static func earth(_ ctx: GraphicsContext, _ s: CGSize, _ m: HinataModel) {
         guard let lat = m.lat, let lon = m.lon else { return }
-        let w = s.width, h = s.height
-        ctx.fill(Path(CGRect(origin: .zero, size: s)), with: .color(Color(red: 0.02, green: 0.02, blue: 0.03)))
+        let w = Double(s.width), h = Double(s.height)
         var seed = 7
         func rnd() -> Double { seed = (seed * 16807) % 2147483647; return Double(seed) / 2147483647 }
-        for _ in 0..<140 { let x = rnd() * w, y = rnd() * h * 0.6, a = 0.15 + 0.5 * rnd(); ctx.fill(Path(CGRect(x: x, y: y, width: 1.4, height: 1.4)), with: .color(.white.opacity(a))) }
+        var stars = Path()
+        for _ in 0..<140 { DotType.dot(&stars, rnd() * w, rnd() * h * 0.6, 0.5 + 0.6 * rnd()) }
+        ctx.fill(stars, with: .color(.white.opacity(0.45)))
         let ge = min(1, Date().timeIntervalSince(m.enter) / 1.3), gu = 1 - pow(1 - ge, 3)
-        let r = max(w * 0.8, 520), horizon = h * (0.5 + 0.62 * (1 - gu)), cy = horizon + r
+        let r = max(w * 0.8, 520), horizon = h * (0.55 + 0.62 * (1 - gu)), cy = horizon + r
         let back = dest(lon, lat, m.facing + 180, 66 + 70 * (1 - gu)), rot = bearing(back.0, back.1, lon, lat) * R
         let o = Ortho(l0: back.0, p0: back.1, g: rot, r: r, cx: w / 2, cy: cy)
-        ctx.fill(Path(ellipseIn: CGRect(x: w / 2 - r * 1.05, y: cy - r * 1.05, width: r * 2.1, height: r * 2.1)),
-                 with: .radialGradient(Gradient(colors: [Color(red: 0.35, green: 0.55, blue: 0.86).opacity(0.35), .clear]), center: CGPoint(x: w / 2, y: cy), startRadius: r * 0.98, endRadius: r * 1.05))
-        ctx.fill(Path(ellipseIn: CGRect(x: w / 2 - r, y: cy - r, width: r * 2, height: r * 2)), with: .color(Color(red: 0.04, green: 0.06, blue: 0.08)))
         let sun = Solar.pos(m.day, m.minute, lat: lat, lon: lon, tz: m.tz)
+        // the rim of the earth, in blue dots
+        let rim = DotType.ring(CGPoint(x: w / 2, y: cy), r, r, gap: 5).filter { Double($0.y) < h + 4 && Double($0.y) < cy }
+        var rimDots = Path()
+        for q in rim { DotType.dot(&rimDots, Double(q.x), Double(q.y), 1.2) }
+        ctx.fill(rimDots, with: .color(Color(red: 0.45, green: 0.62, blue: 1).opacity(0.8)))
         if let g = m.geo {
             let home = g.country(ofProvince: g.province(lon, lat)), step = 4.2
-            var dots = Dots()
+            var dots = Dots(5)
             var y = horizon - r * 0.02
             while y < h {
                 var x = step / 2
@@ -254,12 +500,14 @@ enum HinataDraw {
                 }
                 y += step
             }
-            dots.fill(ctx, [Color(white: 0.24), .clear, Color(white: 0.6), Color(white: 0.6), Color(white: 0.95)])
+            dots.fill(ctx, [Color(white: 0.2), .clear, Color(white: 0.55), Color(white: 0.5), Theme.accent])
         }
         if let p = o.f(lon, lat) {
-            for q in [18.0, 40.0] { ctx.stroke(Path(ellipseIn: CGRect(x: p.x - q * 1.6, y: p.y - q * 0.55, width: q * 3.2, height: q * 1.1)), with: .color(Theme.red.opacity(0.7))) }
-            glow(ctx, p, 5)
-            label(ctx, "YOU", CGPoint(x: p.x + 14, y: p.y - 10), Theme.accent, size: 14, dot: true)
+            for q in [18.0, 40.0] {
+                ctx.fill(DotType.dotted(DotType.ring(p, q * 1.6, q * 0.55, gap: 4), gap: 4, r: 0.9), with: .color(Theme.red.opacity(0.8)))
+            }
+            DotType.sun(ctx, p, 3.5)
+            DotType.draw(ctx, "YOU", CGPoint(x: Double(p.x) + 14, y: Double(p.y) - 12), 2, Theme.lit, back: true)
         }
         // sky: across = azimuth (±90° from where you face), up = altitude above the dome
         func sky(_ az: Double, _ alt: Double) -> CGPoint? {
@@ -267,113 +515,143 @@ enum HinataDraw {
             guard abs(d) <= 90 else { return nil }
             return CGPoint(x: w / 2 + d / 90 * (w / 2), y: horizon - alt / 90 * (horizon - 24))
         }
-        var path = Path(), on = false
+        var run = [CGPoint](), path = Path()
         for mm in stride(from: 0.0, through: 1440, by: 5) {
             let q = Solar.pos(m.day, mm, lat: lat, lon: lon, tz: m.tz)
-            if q.alt > 0, let pt = sky(q.az, q.alt) { if on { path.addLine(to: pt) } else { path.move(to: pt) }; on = true } else { on = false }
+            if q.alt > 0, let pt = sky(q.az, q.alt) { run.append(pt) } else { path.addPath(DotType.dotted(run, gap: 5, r: 1)); run = [] }
         }
-        ctx.stroke(path, with: .color(.white.opacity(0.45)), style: StrokeStyle(lineWidth: 1.4, dash: [5, 6]))
+        path.addPath(DotType.dotted(run, gap: 5, r: 1))
+        ctx.fill(path, with: .color(.white.opacity(0.55)))
         if sun.alt > 0, let pt = sky(sun.az, sun.alt) {
-            glow(ctx, pt, 10)
-            label(ctx, String(format: "AZ %.0f° %@ · ALT %+.0f°", sun.az, Solar.dir(sun.az), sun.alt), CGPoint(x: min(pt.x + 20, w - 170), y: pt.y), Theme.lit)
+            DotType.sun(ctx, pt, 8)
+            let t = String(format: "AZ %.0f° %@ · ALT %+.0f°", sun.az, Solar.dir(sun.az), sun.alt)
+            DotType.draw(ctx, t, CGPoint(x: min(Double(pt.x) + 26, w - DotType.width(t, 1.7) - 4), y: Double(pt.y)), 1.7, Theme.lit)
         } else {
             let d = (sun.az - m.facing + 540).truncatingRemainder(dividingBy: 360) - 180
-            let t = sun.alt <= 0 ? String(format: "SUN BELOW HORIZON · %.0f° · %@", sun.alt, Solar.dir(sun.az)) : (d > 0 ? String(format: "SUN → TURN RIGHT %.0f°", d) : String(format: "← SUN · TURN LEFT %.0f°", -d))
-            label(ctx, t, CGPoint(x: 14, y: horizon - 18), Theme.accent, size: 12)
+            let t = sun.alt <= 0 ? String(format: "SUN BELOW HORIZON · %.0f° · %@", sun.alt, Solar.dir(sun.az))
+                                 : (d > 0 ? String(format: "SUN → TURN RIGHT %.0f°", d) : String(format: "← SUN · TURN LEFT %.0f°", -d))
+            DotType.draw(ctx, t, CGPoint(x: 6, y: horizon - 22), 1.7, Theme.accent)
         }
         for a in stride(from: -90.0, through: 90, by: 45) {
             let az = (m.facing + a + 360).truncatingRemainder(dividingBy: 360)
-            label(ctx, Solar.dir(az), CGPoint(x: max(10, min(w - 10, w / 2 + a / 90 * (w / 2))), y: 14), Color(white: 0.55), size: 10, anchor: .center)
+            DotType.draw(ctx, Solar.dir(az), CGPoint(x: max(10, min(w - 10, w / 2 + a / 90 * (w / 2))), y: 8), 1.5, Color(white: 0.55), anchor: .center)
         }
     }
 
-    // MARK: SHŌJUN — game HUD over the live camera
-    static func ar(_ ctx: GraphicsContext, _ s: CGSize, _ m: HinataModel, _ ev: Solar.Events?) {
+    // MARK: SHŌJUN — dot-matrix HUD over the live viewfinder. The sun is always drawn where it really is: overhead, underfoot, behind.
+    static func ar(_ ctx: GraphicsContext, _ s: CGSize, _ m: HinataModel, _ ev: Solar.Events?, fit: CGRect, fpx: Double, top: Double, front: Bool) {
         guard let lat = m.lat, let lon = m.lon else { return }
-        let w = s.width, h = s.height, f = (max(w, h) / 2) / tan(m.camera.fov / 2 * R)
-        let accent = Theme.red, ink = Color.white.opacity(0.9)
+        var ctx = ctx
+        ctx.clip(to: Path(roundedRect: fit, cornerRadius: 14))
+        let x0 = Double(fit.minX), y0 = Double(fit.minY), w = Double(fit.width), h = Double(fit.height)
+        let cx = x0 + w / 2, cy = y0 + h / 2
+        let ink = Color.white.opacity(0.9), accent = Theme.red
+        if front {
+            DotType.draw(ctx, "SHŌJUN NEEDS THE BACK CAMERA", CGPoint(x: cx, y: cy), 2, ink, anchor: .center, back: true)
+            return
+        }
         func proj(_ az: Double, _ alt: Double) -> CGPoint? {
             let d = HinataModel.sky(az, alt)
             let cz = simd_dot(d, m.fwd); guard cz > 0.05 else { return nil }
-            return CGPoint(x: w / 2 + simd_dot(d, m.right) / cz * f, y: h / 2 - simd_dot(d, m.up) / cz * f)
+            return CGPoint(x: cx + simd_dot(d, m.right) / cz * fpx, y: cy - simd_dot(d, m.up) / cz * fpx)
         }
-        // horizon and its compass ticks
-        var hz = Path(), on = false
-        for a in stride(from: 0.0, through: 360, by: 3) {
-            if let p = proj(a, 0) { if on { hz.addLine(to: p) } else { hz.move(to: p) }; on = true } else { on = false }
+        func inside(_ p: CGPoint, _ e: Double = 0) -> Bool { Double(p.x) > x0 - e && Double(p.x) < x0 + w + e && Double(p.y) > y0 - e && Double(p.y) < y0 + h + e }
+        // horizon, with dot ticks and the compass points on it
+        var hzPath = Path(), run = [CGPoint]()
+        for a in stride(from: 0.0, through: 360, by: 2) {
+            if let p = proj(a, 0), inside(p, 200) { run.append(p) } else { hzPath.addPath(DotType.dotted(run, gap: 6, r: 1)); run = [] }
         }
-        ctx.stroke(hz, with: .color(.white.opacity(0.55)), lineWidth: 1)
+        hzPath.addPath(DotType.dotted(run, gap: 6, r: 1))
+        ctx.fill(hzPath, with: .color(.white.opacity(0.6)))
+        var ticks = Path()
         for a in stride(from: 0.0, to: 360, by: 15) {
-            guard let p = proj(a, 0), p.x > 0, p.x < w else { continue }
-            if Int(a) % 45 == 0 { label(ctx, Solar.dir(a), CGPoint(x: p.x, y: p.y + 14), Int(a) % 90 == 0 ? accent : ink, size: 11, anchor: .center) }
-            ctx.fill(Path(CGRect(x: p.x, y: p.y, width: 1, height: Int(a) % 45 == 0 ? 10 : 5)), with: .color(ink))
+            guard let p = proj(a, 0), inside(p) else { continue }
+            let big = Int(a) % 45 == 0
+            for k in 1...(big ? 3 : 2) { DotType.dot(&ticks, Double(p.x), Double(p.y) + Double(k) * 3.5, 1) }
+            if big { DotType.draw(ctx, Solar.dir(a), CGPoint(x: Double(p.x), y: Double(p.y) + 20), 1.7, Int(a) % 90 == 0 ? accent : ink, anchor: .center) }
         }
-        // today's path: amber in golden hour, blue in blue hour, dashed white by day
-        var prev: CGPoint?
-        for mm in stride(from: 0.0, through: 1440, by: 4) {
+        ctx.fill(ticks, with: .color(ink))
+        // the whole day's path, every 3 minutes: white by day, amber in golden hour, blue in blue hour, grey at night
+        var byPhase = [Color: Path]()
+        for mm in stride(from: 0.0, through: 1440, by: 3) {
             let q = Solar.pos(m.day, mm, lat: lat, lon: lon, tz: m.tz)
-            guard q.alt > -8, let p = proj(q.az, q.alt) else { prev = nil; continue }
-            if let a = prev, abs(a.x - p.x) < w / 2 {
-                var seg = Path(); seg.move(to: a); seg.addLine(to: p)
-                let c: Color = q.alt >= -4 && q.alt <= 6 ? .orange : (q.alt < -4 ? Color(red: 0.45, green: 0.6, blue: 1) : .white.opacity(0.6))
-                ctx.stroke(seg, with: .color(c), style: StrokeStyle(lineWidth: 2, dash: q.alt > 6 ? [5, 5] : []))
-            }
-            prev = p
+            guard let p = proj(q.az, q.alt), inside(p, 10) else { continue }
+            DotType.dot(&byPhase[phase(q.alt), default: Path()], Double(p.x), Double(p.y), q.alt > -6 ? 1.4 : 1.1)
         }
+        for (c, p) in byPhase { ctx.fill(p, with: .color(c)) }
         for hh in 0..<24 {
             let q = Solar.pos(m.day, Double(hh * 60), lat: lat, lon: lon, tz: m.tz)
-            guard q.alt > -4, let p = proj(q.az, q.alt) else { continue }
-            ctx.fill(Path(ellipseIn: CGRect(x: p.x - 3, y: p.y - 3, width: 6, height: 6)), with: .color(Color(red: 1, green: 0.82, blue: 0.66)))
-            label(ctx, String(format: "%02d:00", hh), CGPoint(x: p.x, y: p.y - 12), ink, size: 10, anchor: .center)
+            guard let p = proj(q.az, q.alt), inside(p) else { continue }
+            var big = Path(); DotType.dot(&big, Double(p.x), Double(p.y), 2.6)
+            ctx.fill(big, with: .color(phase(q.alt)))
+            DotType.draw(ctx, String(format: "%02d", hh), CGPoint(x: Double(p.x), y: Double(p.y) - 11), 1.5, q.alt > -6 ? ink : Color(white: 0.5), anchor: .center)
         }
-        // the sun: target box, or an arrow at the edge
+        // the sun
         let sun = Solar.pos(m.day, m.minute, lat: lat, lon: lon, tz: m.tz)
+        let below = sun.alt < 0
         let d = (sun.az - m.facing + 540).truncatingRemainder(dividingBy: 360) - 180
-        if sun.alt > -2, let p = proj(sun.az, sun.alt), p.x > 0, p.x < w, p.y > 0, p.y < h {
-            glow(ctx, p, 13)
+        let altTxt = below ? String(format: "BELOW %.0f°", sun.alt) : String(format: "ALT %+.0f°", sun.alt)
+        if let p = proj(sun.az, sun.alt), inside(p) {
+            DotType.sun(ctx, p, 12, below: below)
             let b = 30.0
-            for (a, c) in [(-1.0, -1.0), (1, -1), (-1, 1), (1, 1)] {
-                var k = Path(); k.move(to: CGPoint(x: p.x + a * b, y: p.y + c * (b - 10))); k.addLine(to: CGPoint(x: p.x + a * b, y: p.y + c * b)); k.addLine(to: CGPoint(x: p.x + a * (b - 10), y: p.y + c * b))
-                ctx.stroke(k, with: .color(accent), lineWidth: 1.5)
+            var corners = Path()
+            for (sx, sy) in [(-1.0, -1.0), (1, -1), (-1, 1), (1, 1)] {
+                for k in 0..<4 {
+                    DotType.dot(&corners, Double(p.x) + sx * b, Double(p.y) + sy * (b - Double(k) * 3.2), 1.1)
+                    DotType.dot(&corners, Double(p.x) + sx * (b - Double(k) * 3.2), Double(p.y) + sy * b, 1.1)
+                }
             }
-            if hypot(p.x - w / 2, p.y - h / 2) < 36 { label(ctx, "SUN LOCKED", CGPoint(x: w / 2, y: h / 2 + 56), accent, size: 18, anchor: .center, dot: true) }
-            label(ctx, String(format: "AZ %.0f° · ALT %+.0f°", sun.az, sun.alt), CGPoint(x: p.x + 40, y: p.y), ink)
-        } else if sun.alt > -2 {
-            let ang = atan2(-(sun.alt - m.pitch), d), ex = w / 2 + cos(ang) * (w / 2 - 50), ey = h / 2 - sin(ang) * (h / 2 - 60)
-            var tri = Path(); tri.move(to: CGPoint(x: 18, y: 0)); tri.addLine(to: CGPoint(x: -8, y: -11)); tri.addLine(to: CGPoint(x: -8, y: 11)); tri.closeSubpath()
-            ctx.fill(tri.applying(CGAffineTransform(rotationAngle: -ang).concatenating(CGAffineTransform(translationX: ex, y: ey))), with: .color(accent))
-            label(ctx, String(format: "SUN %.0f° %@", abs(d), d > 0 ? "R" : "L"), CGPoint(x: max(40, min(w - 40, ex)), y: ey + (ey < h / 2 ? 28 : -22)), accent, size: 12, anchor: .center)
+            ctx.fill(corners, with: .color(accent))
+            if hypot(Double(p.x) - cx, Double(p.y) - cy) < 36 { DotType.draw(ctx, "SUN LOCKED", CGPoint(x: cx, y: cy + 56), 2.6, accent, anchor: .center, back: true) }
+            DotType.draw(ctx, String(format: "AZ %.0f° · ", sun.az) + altTxt, CGPoint(x: Double(p.x) + 40, y: Double(p.y)), 1.7, ink, back: true)
         } else {
-            label(ctx, String(format: "SUN BELOW HORIZON · %.0f°", sun.alt), CGPoint(x: w / 2, y: 70), accent, size: 12, anchor: .center)
+            // off screen or behind: a dot arrow on the edge pointing the way to turn
+            let ang = atan2(sun.alt - m.pitch, d == 0 ? 0.001 : d)
+            let ex = cx + cos(ang) * (w / 2 - 44), ey = cy - sin(ang) * (h / 2 - 50)
+            var tri = Path()
+            for u in 0...5 {
+                let half = Double(5 - u) / 2
+                for v in stride(from: -half, through: half, by: 1) {
+                    let ax = Double(u) * 3.2 - 8, ay = v * 3.2
+                    DotType.dot(&tri, ex + ax * cos(ang) + ay * sin(ang), ey - ax * sin(ang) + ay * cos(ang), 1.3)
+                }
+            }
+            ctx.fill(tri, with: .color(below ? Color(red: 0.55, green: 0.68, blue: 1) : accent))
+            let t = String(format: "SUN %.0f° %@ · ", abs(d), d > 0 ? "R" : "L") + altTxt
+            let ly = ey + (ey < cy ? 26 : -24)
+            DotType.draw(ctx, t, CGPoint(x: max(x0 + 6 + DotType.width(t, 1.7) / 2, min(x0 + w - 6 - DotType.width(t, 1.7) / 2, ex)), y: ly), 1.7, accent, anchor: .center, back: true)
         }
-        // compass tape
-        ctx.fill(Path(CGRect(x: w * 0.15, y: 8, width: w * 0.7, height: 38)), with: .color(.black.opacity(0.45)))
-        let pxDeg = w * 0.7 / 120
+        // compass tape under the header
+        let tapeY = max(y0, Double(top)) + 4, tw = w * 0.7, tx = cx - tw / 2
+        ctx.fill(Path(roundedRect: CGRect(x: tx, y: tapeY, width: tw, height: 36), cornerRadius: 8), with: .color(.black.opacity(0.45)))
+        let pxDeg = tw / 120
+        var tape = Path()
         for a in stride(from: (m.facing - 60).rounded(.up), through: m.facing + 60, by: 1) where Int(a) % 5 == 0 {
-            let x = w / 2 + (a - m.facing) * pxDeg, n = (Int(a) % 360 + 360) % 360
-            ctx.fill(Path(CGRect(x: x, y: 40 - (n % 15 == 0 ? 10 : 5), width: 1, height: n % 15 == 0 ? 10 : 5)), with: .color(ink))
-            if n % 15 == 0 { label(ctx, n % 45 == 0 ? Solar.dir(Double(n)) : "\(n)", CGPoint(x: x, y: 20), n % 90 == 0 ? accent : ink, size: 10, anchor: .center) }
+            let x = cx + (a - m.facing) * pxDeg, n = (Int(a) % 360 + 360) % 360
+            for k in 0..<(n % 15 == 0 ? 3 : 1) { DotType.dot(&tape, x, tapeY + 31 - Double(k) * 3.4, 0.9) }
+            if n % 15 == 0 { DotType.draw(ctx, n % 45 == 0 ? Solar.dir(Double(n)) : "\(n)", CGPoint(x: x, y: tapeY + 11), 1.4, n % 90 == 0 ? accent : ink, anchor: .center) }
         }
-        glow(ctx, CGPoint(x: max(w * 0.15 + 6, min(w * 0.85 - 6, w / 2 + d * pxDeg)), y: 30), 3)
-        label(ctx, String(format: "%03.0f°", m.facing), CGPoint(x: w / 2, y: 58), ink, size: 11, anchor: .center)
+        ctx.fill(tape, with: .color(ink))
+        DotType.sun(ctx, CGPoint(x: max(tx + 6, min(tx + tw - 6, cx + d * pxDeg)), y: tapeY + 22), 2.4, below: below)
+        DotType.draw(ctx, String(format: "%03.0f°", m.facing), CGPoint(x: cx, y: tapeY + 48), 1.7, ink, anchor: .center, back: true)
         // reticle
         var rt = Path()
-        rt.move(to: CGPoint(x: w / 2 - 14, y: h / 2)); rt.addLine(to: CGPoint(x: w / 2 - 4, y: h / 2)); rt.move(to: CGPoint(x: w / 2 + 4, y: h / 2)); rt.addLine(to: CGPoint(x: w / 2 + 14, y: h / 2))
-        rt.move(to: CGPoint(x: w / 2, y: h / 2 - 14)); rt.addLine(to: CGPoint(x: w / 2, y: h / 2 - 4)); rt.move(to: CGPoint(x: w / 2, y: h / 2 + 4)); rt.addLine(to: CGPoint(x: w / 2, y: h / 2 + 14))
-        ctx.stroke(rt, with: .color(ink), lineWidth: 1)
+        for k in 2...5 { let o = Double(k) * 3; for (a, b) in [(o, 0.0), (-o, 0), (0, o), (0, -o)] { DotType.dot(&rt, cx + a, cy + b, 1) } }
+        ctx.fill(rt, with: .color(ink))
         // radar
-        let rx = 58.0, ry = h - 62, rr = 40.0
+        let rr = min(40, h * 0.12), rx = x0 + 14 + rr, ry = y0 + h - 28 - rr
         ctx.fill(Path(ellipseIn: CGRect(x: rx - rr, y: ry - rr, width: rr * 2, height: rr * 2)), with: .color(.black.opacity(0.5)))
-        ctx.stroke(Path(ellipseIn: CGRect(x: rx - rr, y: ry - rr, width: rr * 2, height: rr * 2)), with: .color(.white.opacity(0.35)))
+        ctx.fill(DotType.dotted(DotType.ring(CGPoint(x: rx, y: ry), rr, rr, gap: 4), gap: 4, r: 0.8), with: .color(.white.opacity(0.45)))
         let nA = (-m.facing - 90) * R
-        label(ctx, "N", CGPoint(x: rx + cos(nA) * (rr + 9), y: ry + sin(nA) * (rr + 9)), accent, size: 10, anchor: .center)
-        if sun.alt > -6 { let sA = (d - 90) * R, sr = max(6, rr * (1 - max(0, min(90, sun.alt)) / 90)); glow(ctx, CGPoint(x: rx + cos(sA) * sr, y: ry + sin(sA) * sr), 3) }
+        DotType.draw(ctx, "N", CGPoint(x: rx + cos(nA) * (rr + 8), y: ry + sin(nA) * (rr + 8)), 1.4, accent, anchor: .center)
+        let sA = (d - 90) * R, sr = rr * (0.15 + 0.85 * (1 - max(-90, min(90, sun.alt)) / 180))
+        DotType.sun(ctx, CGPoint(x: rx + cos(sA) * sr, y: ry + sin(sA) * sr), 2.4, below: below)
         // next event
         if let ev {
             let next = [(ev.goldenAM?.0, "GOLDEN HOUR"), (ev.rise, "SUNRISE"), (ev.goldenPM?.0, "GOLDEN HOUR"), (ev.set, "SUNSET")]
                 .compactMap { e -> (Double, String)? in guard let t = e.0 else { return nil }; return (t, e.1) }
                 .filter { $0.0 > m.minute }.min { $0.0 < $1.0 }
-            if let n = next { label(ctx, "\(n.1) IN \(Solar.hm(n.0 - m.minute))", CGPoint(x: w / 2, y: h - 22), accent, size: 15, anchor: .center, dot: true) }
+            if let n = next { DotType.draw(ctx, "\(n.1) IN \(Solar.hm(n.0 - m.minute))", CGPoint(x: cx, y: y0 + h - 18), 2, accent, anchor: .center, back: true) }
         }
     }
 
