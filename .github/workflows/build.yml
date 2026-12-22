@@ -41,12 +41,13 @@ jobs:
           exit 1
       - name: Entitlements for AltStore (app group shared with the widget)
         run: |
-          brew install ldid
           APP=build/Build/Products/Release-iphoneos/BCAM.app
           ls -la "$APP/PlugIns" || { echo '::error::widget not embedded'; exit 1; }
-          for x in "$APP"/PlugIns/*.appex; do ldid -SOSMKWidget/OSMKWidget.entitlements "$x/$(defaults read "$PWD/$x/Info" CFBundleExecutable)"; done
-          ldid -SBCAM/BCAM.entitlements "$APP/BCAM"
-          ldid -e "$APP/BCAM"
+          # ad-hoc signature carrying the entitlements; AltStore re-signs with your Apple ID and registers the group
+          for x in "$APP"/PlugIns/*.appex; do codesign -f -s - --entitlements OSMKWidget/OSMKWidget.entitlements "$x"; done
+          codesign -f -s - --entitlements BCAM/BCAM.entitlements "$APP"
+          codesign -d --entitlements - "$APP"
+          codesign -d --entitlements - "$APP"/PlugIns/*.appex
       - name: Package IPA
         run: |
           test -f build/Build/Products/Release-iphoneos/BCAM.app/BCAM || { echo 'BUILD FAILED: no app binary'; exit 1; }
