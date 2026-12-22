@@ -1,0 +1,14 @@
+welcome_osumika	オスミカへ、ようこそ。
+welcome_safelight	セーフライトへ、ようこそ。
+mode_m	エム・モード。
+mode_p	ピー・モード。
+mode_s	エス・モード。
+hinata	ひなた。
+pc_connected	ピーシーに接続しました。
+pc_lost	接続が切れました。
+up_start	アップロードを開始します。
+up_done	アップロードが完了しました。
+paused	一時停止しました。
+resumed	再開します。
+cancelled	キャンセルしました。
+error	エラーが発生しました。

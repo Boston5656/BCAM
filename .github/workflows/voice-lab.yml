@@ -1,0 +1,19 @@
+name: Voice lab
+# Runs only on the voice-lab branch: makes the voice lines to listen to. No app build, no release.
+on:
+  push:
+    branches: [voice-lab]
+jobs:
+  voice:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.11' }
+      - run: |
+          pip install -q "kokoro>=0.9.4" "misaki[ja]" soundfile
+          python -m unidic download || true
+      - run: python tools/voice/make.py
+      - uses: actions/upload-artifact@v4
+        with: { name: voice_raw, path: voice_raw, retention-days: 7 }
