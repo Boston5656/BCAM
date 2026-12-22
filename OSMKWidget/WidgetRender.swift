@@ -225,8 +225,12 @@ enum WidgetRender {
             let pw = (W * 0.55).rounded(); photoUnder(P, X + 1, Y + 1, pw - 2, H - 2, 7)
             let st = min(10, ((H - 4) / 7).rounded(.down)); var y = Y + 2
             let i = P.photo?.1 ?? [:]
-            for (t, c, al) in [("OSUMIKA", P.accent, 1.0), (i["date"] ?? "--", P.white, 1), (i["time"] ?? "", P.white, 0.8),
-                               (i["meta"] ?? "", P.grey, 1), (i["look"] ?? "", P.red, 1), (i["place"] ?? "", P.grey, 0.8)] {
+            let date: String = i["date"] ?? "--", time: String = i["time"] ?? "", meta: String = i["meta"] ?? ""
+            let look: String = i["look"] ?? "", place: String = i["place"] ?? ""
+            var lines: [(String, WColour, Double)] = [("OSUMIKA", P.accent, 1.0)]
+            lines.append((date, P.white, 1.0)); lines.append((time, P.white, 0.8)); lines.append((meta, P.grey, 1.0))
+            lines.append((look, P.red, 1.0)); lines.append((place, P.grey, 0.8))
+            for (t, c, al) in lines {
                 let room = Int((W - pw - 3) / 6); a.layer.text(String(t.uppercased().prefix(max(1, room))), X + pw + 3, y, c, 1, al); y += st
             }
         }
