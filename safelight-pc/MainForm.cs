@@ -180,8 +180,19 @@ sealed class MainForm : Form
         AllowDrop = true;
         DragEnter += (s, e) => e.Effect = e.Data.GetDataPresent(DataFormats.FileDrop) ? DragDropEffects.Copy : DragDropEffects.None;
         DragDrop += (s, e) => Import((string[])e.Data.GetData(DataFormats.FileDrop));
-        Shown += (s, e) => Glitch();
+        // DYNAMIC intro first (poured paint that runs out to black, then "OSMK • SAFELIGHT"); a click skips it
+        introTimer.Tick += (s, e) =>
+        {
+            if (introAt is DateTime t0 && (DateTime.Now - t0).TotalSeconds < LiquidIntro.Length) { base.Invalidate(); return; }
+            EndIntro();
+        };
+        Shown += (s, e) => { introAt = DateTime.Now; introTimer.Start(); };
+        MouseDown += (s, e) => { if (introAt != null) EndIntro(); };
     }
+
+    DateTime? introAt;
+    readonly Timer introTimer = new() { Interval = 16 };
+    void EndIntro() { if (introAt == null) return; introAt = null; introTimer.Stop(); Invalidate(); Glitch(); }
 
     string Current => sel >= 0 && sel < files.Count ? files[sel] : null;
     static string RecipeFile => Path.Combine(Store.ConfigDir, "recipes3.json");
@@ -767,6 +778,11 @@ sealed class MainForm : Form
         var g = e.Graphics;
         g.CompositingMode = CompositingMode.SourceOver;
         float W = ClientSize.Width, H = ClientSize.Height;
+        if (introAt is DateTime ia)
+        {
+            LiquidIntro.Draw(g, W, H, (DateTime.Now - ia).TotalSeconds, MathF.Max(6, MathF.Round(S(8f))), Skin.Dot, Color.FromArgb(255, 46, 46));
+            return;
+        }
         Arrange(W, H);
         g.FillRectangle(body, 0, 0, W, H);
 

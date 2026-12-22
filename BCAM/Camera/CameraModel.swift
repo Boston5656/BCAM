@@ -42,16 +42,16 @@ final class CameraModel: NSObject, ObservableObject {
         ("SHOOT", "EXPOSURE · LENS", ["MODE", "EV", "SHUTTER", "ISO", "WB", "ZOOM", "LENS", "FLASH", "TIMER"]),
         ("LOOK", "LUT · EFFECT · FILTER", ["LOOK", "FX", "MIST", "FAVONLY", "LUT+"]),
         ("FRAME", "SHAPE · GRID", ["RATIO", "CIRCLEBG", "GRID", "FLIP"]),
-        ("FILE", "SIZE · MARK · GPS", ["FILE", "MP", "WMARK", "KEEP", "GPS", "GALLERY", "BACKUP"]),
+        ("FILE", "SIZE · MARK · GPS", ["FILE", "MP", "WMARK", "KEEP", "GPS", "GALLERY", "BACKUP", "HINATA"]),
         ("VIDEO", "SIZE · SPEED", ["VRES", "FPS"]),
         ("3D", "3DCAM · SPATIAL", ["3DVIEWS", "3DSPEED", "3DOUT", "3DDEPTH", "3DSWAP", "3DIMPORT"]),
         ("GRIP", "KNOBS · KEYS", ["GRIP", "LEARN", "SLIDER", "QUICK", "PILL"]),
         ("STYLE", "BODY · DOTS · SOUND", ["UI", "BODY", "DOTS", "NAME", "SHUTFX", "SOUND"]),
         ("ABOUT", "ACCESS · RESET", ["ABOUT", "PERMS", "RESET"])]
     static var version: String { (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "" }
-    static let tileTitles = ["EV": "EXPOSURE", "WB": "WHITE BAL", "LOOK": "LOOK / LUT", "WMARK": "WATERMARK", "KEEP": "KEEP ORIGINAL",
+    static let tileTitles = ["HINATA": "HINATA", "EV": "EXPOSURE", "WB": "WHITE BAL", "LOOK": "LOOK / LUT", "WMARK": "WATERMARK", "KEEP": "KEEP ORIGINAL",
                              "LUT+": "IMPORT LUT", "GRIP": "GRIP", "GALLERY": "GALLERY", "FAVONLY": "LUT LIST", "VRES": "VIDEO RES", "FPS": "VIDEO FPS", "FX": "EFFECT", "MODE": "MODE", "NAME": "LED NAME", "PILL": "— KEY", "BODY": "BODY", "DOTS": "DOT COLOUR", "SLIDER": "SCROLL STRIP", "UI": "UI MODE", "SHUTFX": "SHUTTER FX", "TIMER": "SELF-TIMER", "QUICK": "QUICK MENU", "MIST": "FILTER", "3DVIEWS": "3DCAM VIEWS", "3DDEPTH": "3D TILT", "3DSPEED": "3DCAM SPEED", "3DOUT": "3DCAM FILE", "3DIMPORT": "IMPORT 3D", "3DSWAP": "3D EYES", "CIRCLEBG": "CIRCLE EDGE", "LEARN": "ANOTHER GRIP", "LENSTEST": "LENS TEST", "BACKUP": "OSMK BACKUP", "ABOUT": "VERSION", "PERMS": "PERMISSIONS", "GPS": "GPS IN PHOTOS"]
-    static let tileHints = ["EV": "RING", "SHUTTER": "LEFT KNOB", "ISO": "RIGHT KNOB", "LOOK": "ALL LUTS", "GRIP": "WHAT EACH KNOB DOES ›", "LEARN": "CHOOSE · TEACH ›", "LENSTEST": "WHAT THIS PHONE CAN DO ›", "BACKUP": "WI-FI → SAFELIGHT PC ›",
+    static let tileHints = ["HINATA": "SUN · MAP · AR ›", "EV": "RING", "SHUTTER": "LEFT KNOB", "ISO": "RIGHT KNOB", "LOOK": "ALL LUTS", "GRIP": "WHAT EACH KNOB DOES ›", "LEARN": "CHOOSE · TEACH ›", "LENSTEST": "WHAT THIS PHONE CAN DO ›", "BACKUP": "WI-FI → SAFELIGHT PC ›",
                             "LUT+": ".CUBE · .PNG", "GALLERY": "PHOTOS ›", "WMARK": "WATERMARK", "KEEP": "SAVE CLEAN COPY", "FAVONLY": "★ ONLY", "FLASH": "LED / SCREEN", "RESET": "EXPOSURE · LOOK · FRAME", "MODE": "PHOTO · VIDEO · 3D · TRIO", "NAME": "BOTTOM BAR", "PILL": "KEY FACE", "BODY": "METAL · CAMERA · LEATHER", "DOTS": "ALL DISPLAYS", "SLIDER": "STRIP CONTROLS", "ABOUT": "LENS · SENSOR", "UI": "CAMERA / PHONE", "SHUTFX": "PHONE KEY", "TIMER": "OFF · 3S · 10S", "FX": "VHS · COMPACT · 8BIT", "QUICK": "CHOOSE ITEMS", "3DDEPTH": "HOW FAR IT MOVES", "3DSPEED": "LOOP", "3DVIEWS": "2 = REAL PHOTOS ONLY", "MIST": "BLACK MIST · WHITE MIST", "3DOUT": "VIDEO / GIF", "3DIMPORT": "IPHONE SPATIAL PHOTO", "3DSWAP": "IF DEPTH LOOKS INSIDE OUT", "CIRCLEBG": "RATIO › CIRCLE", "PERMS": "WHAT IOS ALLOWS ›", "GPS": "PHOTOS MAP", "RATIO": "SHAPE"]
     static let evValues: [Float] = (-9...9).map { Float((Double($0) / 3.0 * 10).rounded() / 10) }
     static let wbValues = [0] + Array(stride(from: 2300, through: 10000, by: 100))
@@ -217,6 +217,7 @@ final class CameraModel: NSObject, ObservableObject {
     @Published var hot = false                                      // iOS: the phone is getting too warm
     @Published var export: ExportJob?                               // EXPORT page
     @Published var testOpen = false                                 // ABOUT › LENS TEST
+    @Published var hinataOpen = false { didSet { restCheck() } }    // HINATA (sun · map · AR): the shooting camera stays off
     @Published var backupOpen = false                               // FILE › OSMK BACKUP (camera stays off)
     @Published var permsOpen = false                                // what iOS allows
     @Published var selecting = false { didSet { if !selecting { picked = [] } } }
@@ -667,6 +668,7 @@ final class CameraModel: NSObject, ObservableObject {
             if Date().timeIntervalSince(resetArmed) < 3 { resetArmed = .distantPast; resetAll() } else { resetArmed = Date(); say("PRESS AGAIN = RESET") }
         case "LENSTEST": testOpen = true; Sounds.shared.safe("unfold")
         case "BACKUP": backupOpen = true; Sounds.shared.safe("unfold")
+        case "HINATA": hinataOpen = true
         case "PERMS": permsOpen = true; Sounds.shared.safe("unfold")
         case "NAME": askText("NAME")
         case "ABOUT":
@@ -698,6 +700,7 @@ final class CameraModel: NSObject, ObservableObject {
         case "PERMS": return "ACCESS"
         case "LENSTEST": return "3 LENSES"
         case "BACKUP": return "PC"
+        case "HINATA": return "SUN"
         case "GPS": return !Locator.shared.allowed ? "NO ACCESS" : (Locator.shared.on ? "ON" : "OFF")
         case "ABOUT": return Self.version
         case "NAME": return ledName

@@ -20,6 +20,11 @@ jobs:
           curl -fsSL -o BCAM/Fonts/Doto.ttf "https://github.com/google/fonts/raw/main/ofl/doto/Doto%5BROND,wght%5D.ttf" || echo "font download failed"
           curl -fsSL -o BCAM/Fonts/OFL.txt "https://github.com/google/fonts/raw/main/ofl/doto/OFL.txt" || true
           ls -la BCAM/Fonts
+      - name: HINATA map data (Natural Earth, public domain)
+        run: |
+          python3 -m pip install --quiet --break-system-packages pillow numpy || python3 -m pip install --quiet --user pillow numpy
+          python3 tools/geo/make_geo.py BCAM/Geo
+          ls -la BCAM/Geo
       - name: Generate project
         run: xcodegen generate
       - name: Build (unsigned)

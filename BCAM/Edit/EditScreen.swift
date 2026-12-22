@@ -567,28 +567,14 @@ private struct EditBar: View {
 
 // MARK: - OSMK • SAFELIGHT フォトエディットシステム
 
-/// Tiny dots in the middle of pure black: half a second to come up softly while the letters run and lock, then it stays;
-/// the page fades in under it. 2 s, together with the torn page 3 s (cut to sl_open.wav). Tap skips.
+/// DYNAMIC intro: poured paint in dot matrix flows, runs out until black, then the small line "OSMK • SAFELIGHT …" locks.
+/// About 3.3 s; tap skips.
 struct EditIntro: View {
     var onDone: () -> Void
-    @State private var start = Date()
     static let fade = 0.45
-    private static let stay = 2.0 - fade
-    private let still = UIAccessibility.isReduceMotionEnabled
-
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 60)) { tl in
-            Canvas { ctx, size in OSMKLine.draw(ctx, size, still ? 1.0 : tl.date.timeIntervalSince(start), OSMKLine.safelight, still: still) }
-        }
-        .background(Color.black)
-        .ignoresSafeArea()
-        .contentShape(Rectangle())
-        .onTapGesture { Sounds.shared.hush("open"); onDone() }
-        .task {
-            try? await Task.sleep(nanoseconds: UInt64((still ? 0.8 : Self.stay) * 1_000_000_000))
-            if !Task.isCancelled { onDone() }
-        }
-        .accessibilityLabel("OSMK Safelight photo edit system")
+        LiquidIntro(line: OSMKLine.safelight) { Sounds.shared.hush("open"); onDone() }
+            .accessibilityLabel("OSMK Safelight photo edit system")
     }
 }
 
@@ -596,6 +582,7 @@ struct EditIntro: View {
 enum OSMKLine {
     static let camera = Array("OSMK • OSUMIKA カメラシステム")
     static let safelight = Array("OSMK • SAFELIGHT フォトエディットシステム")
+    static let hinata = Array("OSMK • HINATA ひなたシステム")
 
     static func draw(_ ctx: GraphicsContext, _ size: CGSize, _ e: Double, _ text: [Character], still: Bool) {
         let n = text.count

@@ -23,10 +23,14 @@ targets:
         excludes:
           - "LUTs/**"
           - "Skins/**"
+          - "Geo/**"
       - path: BCAM/LUTs
         type: folder
         buildPhase: resources
       - path: BCAM/Skins
+        type: folder
+        buildPhase: resources
+      - path: BCAM/Geo
         type: folder
         buildPhase: resources
     info:

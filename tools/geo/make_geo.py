@@ -1,0 +1,52 @@
+# HINATA map data, made at build time from Natural Earth (public domain): states / provinces, 1:10m.
+# Writes BCAM/Geo/hinata.grid — one UInt16 per 0.06° cell (0 = sea, else province number + 1), raw DEFLATE —
+# and BCAM/Geo/hinata.json — province names, their country, and boxes for the 1X / 2X map views.
+import json, os, sys, urllib.request, zlib
+import numpy as np
+from PIL import Image, ImageDraw
+
+URL = "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/master/geojson/ne_10m_admin_1_states_provinces.geojson"
+W, H = 6000, 3000                    # 0.06°
+out = sys.argv[1] if len(sys.argv) > 1 else "BCAM/Geo"
+os.makedirs(out, exist_ok=True)
+data = json.loads(urllib.request.urlopen(URL, timeout=300).read())
+img = Image.new("I", (W, H), 0)
+d = ImageDraw.Draw(img)
+X = lambda lon: (lon + 180) / 360 * W
+Y = lambda lat: (90 - lat) / 180 * H
+provs, countries, cidx = [], [], {}
+def near(parts, reach):
+    parts = sorted(parts, key=lambda a: -a[0]); B = list(parts[0][1]); box = list(B)
+    for _, b in parts[1:]:
+        if b[0] > B[0] - reach and b[2] < B[2] + reach and b[1] > B[1] - reach and b[3] < B[3] + reach:
+            box = [min(box[0], b[0]), min(box[1], b[1]), max(box[2], b[2]), max(box[3], b[3])]
+    return box
+for f in data["features"]:
+    p, g = f["properties"], f["geometry"]
+    if not g: continue
+    polys = [g["coordinates"]] if g["type"] == "Polygon" else g["coordinates"]
+    cname = p.get("admin") or p.get("geonunit") or "?"
+    if cname not in cidx: cidx[cname] = len(countries); countries.append({"n": cname, "parts": []})
+    n = len(provs) + 1
+    box = [180, 90, -180, -90]; mine = []
+    for poly in polys:
+        ring = poly[0]
+        if len(ring) < 3: continue
+        xs = [q[0] for q in ring]; ys = [q[1] for q in ring]
+        b = [min(xs), min(ys), max(xs), max(ys)]
+        box = [min(box[0], b[0]), min(box[1], b[1]), max(box[2], b[2]), max(box[3], b[3])]
+        area = abs(sum(ring[i-1][0]*ring[i][1] - ring[i][0]*ring[i-1][1] for i in range(len(ring)))) / 2
+        countries[cidx[cname]]["parts"].append((area, b)); mine.append((area, b))
+        d.polygon([(X(q[0]), Y(q[1])) for q in ring], fill=n)     # holes are left filled: an enclave drawn earlier must not be erased
+    if mine: box = near(mine, 2.5)                                   # far-off islands don't stretch the 2X view
+    provs.append({"n": p.get("name_en") or p.get("name") or "?", "c": cidx[cname], "b": [round(v, 3) for v in box]})
+# country box: its biggest piece plus every piece within 12° of it (so far islands don't shrink the map)
+for c in countries:
+    parts = c.pop("parts")
+    c["b"] = [round(v, 3) for v in (near(parts, 12) if parts else [-12, -9, 12, 9])]
+grid = np.asarray(img, dtype=np.int64).clip(0, 65535).astype("<u2")
+z = zlib.compressobj(9, zlib.DEFLATED, -15)
+raw = z.compress(grid.tobytes()) + z.flush()
+open(f"{out}/hinata.grid", "wb").write(raw)
+json.dump({"w": W, "h": H, "p": provs, "c": countries}, open(f"{out}/hinata.json", "w"), ensure_ascii=False, separators=(",", ":"))
+print(len(provs), "provinces,", len(countries), "countries,", len(raw) // 1024, "KB")

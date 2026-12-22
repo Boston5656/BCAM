@@ -15,7 +15,7 @@ extension CameraModel {
     static let quickDefault = ["MODE", "EV", "SHUTTER", "ISO", "WB", "LOOK", "FX", "MIST", "FLASH", "RATIO", "TIMER"]
     /// Everything that may be put in the quick menu.
     static let quickPool = modes + ["MIST", "TIMER", "3DVIEWS", "3DSPEED", "3DDEPTH", "CIRCLEBG", "SLIDER", "SHUTFX", "PILL", "BODY", "DOTS"]
-    static let quickPages = ["UI", "SETTINGS", "GALLERY", "GRIP SETUP", "REST"]
+    static let quickPages = ["UI", "SETTINGS", "GALLERY", "HINATA", "GRIP SETUP", "REST"]
 
     /// The user's own rows first, then the fixed ones.
     var quickRows: [QuickRow] {
@@ -62,6 +62,7 @@ extension CameraModel {
         case "SETTINGS": openSettings()
         case "GALLERY": openGallery()
         case "REST": startRest()
+        case "HINATA": hinataOpen = true
         default: openGrip()
         }
     }
@@ -78,12 +79,12 @@ extension CameraModel {
 
     // MARK: - rest: no camera while a full page covers the picture
 
-    var cameraResting: Bool { (galleryOpen || settingsOpen || edit != nil || restOn || gripSetupOpen) && !isRecording }
+    var cameraResting: Bool { (galleryOpen || settingsOpen || edit != nil || restOn || gripSetupOpen || hinataOpen) && !isRecording }
 
     /// Shutter pressed on a full page → back to the camera first (no photo is taken).
     func backToCamera() -> Bool {
         if restShown { endRest(); return true }
-        if edit != nil || export != nil || permsOpen || testOpen || backupOpen || lesson != nil { return true }                  // shutter / volume keys do nothing while a photo is being edited
+        if edit != nil || export != nil || permsOpen || testOpen || backupOpen || hinataOpen || lesson != nil { return true }                  // shutter / volume keys do nothing while a photo is being edited
         guard cameraResting else { return false }
         galleryOpen = false; settingsOpen = false; gripSetupOpen = false; optionMode = nil
         Haptics.tap()

@@ -13,3 +13,7 @@ The parts below come from others and stay under their own licences.
 
 Nothing else was copied from another app or project: the code, the 5×7 Latin dots,
 the dot icons, the LUT colour looks, the sounds and the skin textures were made for OSMK.
+
+## Natural Earth (map data in HINATA)
+
+The country and province shapes used by HINATA come from Natural Earth (naturalearthdata.com), 1:10m admin-1 states and provinces. Natural Earth is in the public domain; no permission is needed. The app ships only a coarse grid made from it at build time (about 6 km cells), never streets or addresses.
