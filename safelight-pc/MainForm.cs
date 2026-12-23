@@ -173,6 +173,12 @@ sealed class MainForm : Form
     float lutScroll, lutMax;
     // masks
     int maskSel, maskTab; bool maskPick, maskShow = true, maskHold; int maskArm = -1;
+    bool lassoOpen, lassoSnap = true; int maskInk;                   // LASSO still taking points · SNAP to edges · colour of the mask dots
+    static readonly string[] InkNames = { "BLUE", "RED", "GREEN", "WHITE" };
+    static readonly Color[] MaskInks = { Color.FromArgb(41, 120, 255), Color.FromArgb(255, 59, 48), Color.FromArgb(61, 255, 122), Color.FromArgb(245, 245, 245) };
+    Bitmap dotsPic; string dotsKey;
+    byte[] snapGrey; int snapW, snapH; string snapFor;               // the picture in grey for SNAP
+    PointF steady; DateTime sentPaint;                               // BRUSH: steady hand, and how often the photo follows
 
     // panel
     float panelScroll, panelTarget;
@@ -1705,6 +1711,20 @@ sealed class MainForm : Form
                 o.Add((Ray(0, m.Reach), "aim")); o.Add((Ray(m.S, m.Reach * 0.72), "spread")); o.Add((Ray(-q, m.Reach * 0.5), "edge")); o.Add((Pt(0, 0), "move"));
                 break;
             }
+            case 5:
+            {
+                double z = Math.Min(imgRect.Width, imgRect.Height) * 0.28 * px, q = m.Rx * (1 - e);
+                o.Add((Pt(0, z), "turn")); o.Add((Pt(m.Rx, 0), "rx")); o.Add((Pt(-Math.Max(q, S(20f) * px), 0), "edge")); o.Add((Pt(0, 0), "move"));
+                break;
+            }
+            case 6:
+                if (m.Pts.Count > 0)
+                {
+                    var r = m.Pts[0]; int n = r.Count / 2;
+                    if (n <= 40) for (int j = 0; j < n; j++) o.Add((Out(r[j * 2], r[j * 2 + 1]), "v:" + j));
+                    if (n >= 3) o.Add((Out(m.U, m.V), "move"));
+                }
+                break;
         }
         return o;
     }
@@ -1714,17 +1734,32 @@ sealed class MainForm : Form
         var m = Cur;
         if (m != null && (maskShow || maskHold))
         {
-            // the mask in red, small and enlarged
-            int w = Math.Max(1, (int)(imgRect.Width / 4)), h = Math.Max(1, (int)(imgRect.Height / 4));
-            var a = m.Picture(w, h);
-            using var red = new Bitmap(w, h, PixelFormat.Format32bppArgb);
-            var d = red.LockBits(new Rectangle(0, 0, w, h), ImageLockMode.WriteOnly, PixelFormat.Format32bppArgb);
-            var px = new int[w * h];
-            for (int i = 0; i < px.Length; i++) px[i] = (a[i] * 140 / 255) << 24 | 0xE5483B;
-            Marshal.Copy(px, 0, d.Scan0, px.Length);
-            red.UnlockBits(d);
+            // where the mask works, as LED dots (BLUE by default, as on the phone); drawn once per change, then reused
+            var fl = m.Flat(); double fs = 0; for (int i = 0; i < fl.Length; i++) fs += fl[i] * (1 + (i % 7) * 0.13);
+            string key = string.Join(",", m.Params(1)) + "|" + fl.Length + "|" + fs.ToString("R") + "|" + imgRect + "|" + maskInk;
+            if (dotsKey != key || dotsPic == null)
+            {
+                dotsPic?.Dispose(); dotsKey = key;
+                float gap = S(6f), sp = gap / 2;
+                int w = Math.Max(1, (int)(imgRect.Width / sp) + 1), h = Math.Max(1, (int)(imgRect.Height / sp) + 1);
+                var a = m.Picture(w, h, 1);
+                dotsPic = new Bitmap(Math.Max(1, (int)imgRect.Width), Math.Max(1, (int)imgRect.Height), PixelFormat.Format32bppPArgb);
+                using var dg = Graphics.FromImage(dotsPic);
+                dg.SmoothingMode = SmoothingMode.AntiAlias;
+                using var path = new GraphicsPath();
+                int row = 0;
+                for (float y = gap / 2; y < imgRect.Height; y += gap * 0.87f, row++)
+                    for (float x = row % 2 == 0 ? 0 : gap / 2; x < imgRect.Width + gap; x += gap)
+                    {
+                        int ix = Math.Min(w - 1, (int)(x / sp)), iy = Math.Min(h - 1, (int)(y / sp));
+                        float s = a[iy * w + ix] / 255f;
+                        if (s > 0.04f) { float rr = S(0.45f) + s * S(2.2f); path.AddEllipse(x - rr, y - rr, rr * 2, rr * 2); }
+                    }
+                using var ink = new SolidBrush(Color.FromArgb(220, MaskInks[Math.Clamp(maskInk, 0, 3)]));
+                dg.FillPath(ink, path);
+            }
             var st = g.Save(); g.SetClip(imgRect, CombineMode.Intersect);
-            g.DrawImage(red, imgRect);
+            g.DrawImageUnscaled(dotsPic, (int)imgRect.X, (int)imgRect.Y);
             g.Restore(st);
         }
         if (maskPick && !maskHold) return;
@@ -1734,11 +1769,12 @@ sealed class MainForm : Form
             if (i == maskSel) continue;
             var o = recipe.Masks[i];
             PointF? at = null;
-            if (o.Type != 3) at = Out(o.U, o.V);
+            if (o.Type != 3 && (o.Type != 6 || o.Shaped)) at = Out(o.U, o.V);
             else if (o.Pts.Count > 0 && o.Pts[0].Count > 1) at = Out(o.Pts[0][0], o.Pts[0][1]);
             if (at is PointF p) { g.FillEllipse(shade, p.X - S(8f), p.Y - S(8f), S(16f), S(16f)); g.FillEllipse(white, p.X - S(3f), p.Y - S(3f), S(6f), S(6f)); }
         }
         if (m == null || m.Type == 3) { if (m != null) Brush(g); return; }
+        if (m.Type == 6) { Lasso(g, m); return; }
         // outline
         double kk = Math.PI / 180, ca = Math.Cos(m.A * kk), sa = Math.Sin(m.A * kk), e = m.Edge / 100.0;
         PointF Pt(double along, double across) => Out(m.U + ca * along - sa * across, m.V + sa * along + ca * across);
@@ -1751,6 +1787,12 @@ sealed class MainForm : Form
             double b = e * 0.42;
             g.DrawLine(pen, Pt(0, -far), Pt(0, far));
             if (b * imgRect.Height > 3) { g.DrawLine(faint, Pt(-b, -far), Pt(-b, far)); g.DrawLine(faint, Pt(b, -far), Pt(b, far)); }
+        }
+        else if (m.Type == 5)
+        {
+            double w = m.Rx, q = w * (1 - e);
+            g.DrawLine(pen, Pt(-w, -far), Pt(-w, far)); g.DrawLine(pen, Pt(w, -far), Pt(w, far));
+            if (m.Edge > 3 && q * imgRect.Height > 3) { g.DrawLine(faint, Pt(-q, -far), Pt(-q, far)); g.DrawLine(faint, Pt(q, -far), Pt(q, far)); }
         }
         else if (m.Type == 1)
         {
@@ -1774,6 +1816,30 @@ sealed class MainForm : Form
             int n = big ? 18 : 13;
             for (int i = 0; i < n; i++) { double a = i / (double)n * 2 * Math.PI; g.FillEllipse(white, p.X + (float)Math.Cos(a) * r - S(1.05f), p.Y + (float)Math.Sin(a) * r - S(1.05f), S(2.1f), S(2.1f)); }
             if (big) g.FillEllipse(lit, p.X - S(2.2f), p.Y - S(2.2f), S(4.4f), S(4.4f));
+        }
+    }
+
+    /// LASSO: the ring, its corners and its middle; while still open, the first point is lit (click it to close).
+    void Lasso(Graphics g, Mask m)
+    {
+        if (m.Pts.Count == 0 || m.Pts[0].Count < 2) return;
+        var r = m.Pts[0]; var l = new List<PointF>();
+        for (int i = 0; i + 1 < r.Count; i += 2) l.Add(Out(r[i], r[i + 1]));
+        if (l.Count >= 3) l.Add(l[0]);
+        using var pen = new Pen(Lit, S(1.6f)) { DashPattern = new[] { 1f, 2.5f } };
+        using var white = new SolidBrush(Color.White); using var shade = new SolidBrush(Color.FromArgb(140, 0, 0, 0)); using var lit = new SolidBrush(Lit);
+        var st = g.Save(); g.SetClip(imgRect, CombineMode.Intersect);
+        if (l.Count >= 2) g.DrawLines(pen, l.ToArray());
+        g.Restore(st);
+        foreach (var (p, kind) in Knobs(m))
+        {
+            if (kind == "move") { g.FillEllipse(shade, p.X - S(10f), p.Y - S(10f), S(20f), S(20f)); g.FillEllipse(lit, p.X - S(3f), p.Y - S(3f), S(6f), S(6f)); continue; }
+            g.FillEllipse(shade, p.X - S(5f), p.Y - S(5f), S(10f), S(10f)); g.FillEllipse(white, p.X - S(2.4f), p.Y - S(2.4f), S(4.8f), S(4.8f));
+        }
+        if (lassoOpen)
+        {
+            var f = l[0];
+            g.FillEllipse(shade, f.X - S(11f), f.Y - S(11f), S(22f), S(22f)); g.FillEllipse(lit, f.X - S(7f), f.Y - S(7f), S(14f), S(14f)); g.FillEllipse(white, f.X - S(3f), f.Y - S(3f), S(6f), S(6f));
         }
     }
 
@@ -2235,6 +2301,8 @@ sealed class MainForm : Form
             case 0: return S((y + 0.75) / 1.5);
             case 1: return S((1 - Math.Sqrt((x / 0.82) * (x / 0.82) + (y / 0.92) * (y / 0.92))) / 0.75);
             case 2: { double a = Math.Abs(Math.Atan2(x, y + 1.05)), r = Math.Sqrt(x * x + (y + 1.05) * (y + 1.05)); return S((1 - a / 0.62) / 0.6) * S((1 - r / 2.15) / 0.35); }
+            case 5: return S((1 - Math.Abs(y) / 0.42) / 0.55);
+            case 6: { double a = Math.Atan2(y, x), r = Math.Sqrt(x / 0.95 * (x / 0.95) + y / 0.85 * (y / 0.85)), edge = 0.62 + 0.16 * Math.Sin(a * 3) + 0.06 * Math.Cos(a * 5); return S((edge - r) / 0.12 + 0.5); }
             default: return Math.Abs(x) < 0.9 ? S((1 - Math.Abs(y - Math.Sin(x * 3.2) * 0.38) / 0.42) / 0.6) : 0;
         }
     }
@@ -2245,11 +2313,17 @@ sealed class MainForm : Form
         if (m == null || maskPick) { PickMask(b); return; }
         b.Y += 2;
         Tabs(b, new[] { "SHAPE", "LIGHT", "COLOR", "DETAIL" }, maskTab, i => { maskTab = i; Glitch("tab" + i); });
-        int i0 = maskSel;
+        // a joined mask (ADD / SUBTRACT / INTERSECT) has its own shape, but the light, colour and detail of the mask it joins
+        int i0 = maskTab == 0 ? maskSel : MaskHead(maskSel);
         Param Pm(string n, string k = null, int lo = -100, int hi = 100, int div = 1) => new Param(n, "@" + i0 + ":" + (k ?? n), lo, hi, div);
+        if (i0 != maskSel) { b.Body.Text("SETTINGS OF MASK " + (i0 + 1) + " (JOINED)", 0, b.Y + 2, EPix.Mid); b.Y += 12; }
         var ps = maskTab switch
         {
-            0 => (m.Type == 3 ? new[] { Pm("SIZE", lo: 4, hi: 100) } : Array.Empty<Param>()).Concat(new[] { Pm("EDGE", lo: 0), Pm("AMOUNT", "AMT", 0) }).ToArray(),
+            0 => (m.Type == 3 ? new[] { Pm("SIZE", lo: 4, hi: 100) } : Array.Empty<Param>())
+                 .Concat(new[] { Pm(m.Type == 6 ? "FEATHER" : "EDGE", "EDGE", lo: 0), Pm("EXPAND"), Pm("FALLOFF"), Pm("DENSITY", "AMT", 0) })
+                 .Concat(m.Type == 1 ? new[] { Pm("ROUND", lo: 0) } : Array.Empty<Param>())
+                 .Concat(m.Rg == 1 ? new[] { Pm("LUM LOW", "RLOW", 0), Pm("LUM HIGH", "RHIGH", 0), Pm("SOFT", "RSOFT", 0) }
+                       : m.Rg == 2 ? new[] { Pm("HUE", "RHUE", 0, 360), Pm("WIDTH", "RWIDTH", 0), Pm("SOFT", "RSOFT", 0) } : Array.Empty<Param>()).ToArray(),
             1 => new[] { Pm("EXPOSURE", "EXP", div: 20), Pm("CONTRAST"), Pm("HIGHLIGHT"), Pm("SHADOW") },
             2 => new[] { Pm("TEMP"), Pm("TINT"), Pm("SATURATION") },
             _ => new[] { Pm("CLARITY"), Pm("SHARPEN", lo: 0), Pm("BLUR", lo: 0) },
@@ -2258,14 +2332,27 @@ sealed class MainForm : Form
         foreach (var p in ps) Slider(b, p);
         if (maskTab != 0) return;
         b.Y += 3;
-        Flow(b, new (string, bool, Action)[]
+        var keys = new List<(string, bool, Action)>();
+        if (m.Type == 6)
+        {
+            if (lassoOpen) keys.Add(("CLOSE", true, CloseLasso));
+            keys.Add(("SNAP", lassoSnap, () => { lassoSnap = !lassoSnap; Sound.Play(lassoSnap ? "unfold" : "fold"); Dirty(L.Panel); }));
+        }
+        keys.Add(("JOIN: " + Mask.Ops[Math.Clamp(m.Op, 0, 3)], m.Op != 0, () =>
+        {
+            if (maskSel == 0) { Tell("JOIN NEEDS A MASK BEFORE IT", "no"); return; }
+            Step("tab" + maskSel % 4, () => Cur.Op = (Cur.Op + 1) % 4);
+        }));
+        keys.Add(("RANGE: " + Mask.Ranges[Math.Clamp(m.Rg, 0, 2)], m.Rg != 0, () => Step("tab" + (Cur.Rg + 1) % 3, () => Cur.Rg = (Cur.Rg + 1) % 3)));
+        keys.Add(("DOTS: " + InkNames[Math.Clamp(maskInk, 0, 3)], false, () => { maskInk = (maskInk + 1) % 4; maskShow = true; Sound.Play("tap"); Invalidate(); }));
+        Flow(b, keys.Concat(new (string, bool, Action)[]
         {
             ("INVERT", m.Inv, () => Step("flip", () => Cur.Inv = !Cur.Inv)),
             ("COPY", false, () => Step("copy", () => { recipe.Masks.Add(Cur.Copy()); maskSel = recipe.Masks.Count - 1; })),
-            ("DELETE", false, () => Step("bin", () => { recipe.Masks.RemoveAt(maskSel); maskSel = Math.Max(0, maskSel - 1); maskPick = recipe.Masks.Count == 0; })),
-        });
+            ("DELETE", false, () => Step("bin", () => { lassoOpen = false; recipe.Masks.RemoveAt(maskSel); maskSel = Math.Max(0, maskSel - 1); maskPick = recipe.Masks.Count == 0; })),
+        }).ToArray());
         b.Y += 2;
-        var hint = m.Type == 3 ? "PAINT ON THE PHOTO" : "DRAG THE POINTS ON THE PHOTO";
+        var hint = m.Type == 3 ? "PAINT ON THE PHOTO" : m.Type == 6 ? (lassoOpen ? (lassoSnap ? "CLICK POINTS • SNAPS TO EDGES • CLICK THE FIRST TO CLOSE" : "CLICK POINTS • CLICK THE FIRST TO CLOSE") : "DRAG THE CORNERS OR THE MIDDLE") : "DRAG THE POINTS ON THE PHOTO";
         b.Body.Text(hint, 0, b.Y + 2, EPix.Mid); b.Y += 12;
     }
 
@@ -2273,12 +2360,13 @@ sealed class MainForm : Form
     {
         int cols = 2, cw = b.C / cols, w = cw - 5, h = 42;
         var shades = Enumerable.Range(1, 8).Select(s => b.Body.Ink(Color.FromArgb((int)((0.16 + s / 8.0 * 0.84) * 255), Sk.On))).ToArray();
-        for (int n = 0; n < Mask.Names.Length; n++)
+        for (int n = 0; n < Mask.Shown.Length; n++)
         {
-            int x0 = (n % cols) * cw, y0 = 5 + (n / cols) * (h + 20); bool armed = maskArm == n; double half = (h - 3) / 2.0;
+            int kind = Mask.Shown[n];
+            int x0 = (n % cols) * cw, y0 = 5 + (n / cols) * (h + 20); bool armed = maskArm == kind; double half = (h - 3) / 2.0;
             for (int j = 0; j < h - 2; j++) for (int i = 0; i < w - 4; i++)
             {
-                double px = (i - (w - 5) / 2.0) / half, py = (j - half) / half, a = Strength(n, px, py);
+                double px = (i - (w - 5) / 2.0) / half, py = (j - half) / half, a = Strength(kind, px, py);
                 if (a > 0.05) b.Body.Set(x0 + 2 + i, y0 + j, shades[Math.Clamp((int)Math.Ceiling(a * 8) - 1, 0, 7)]);
             }
             if (armed)
@@ -2286,12 +2374,12 @@ sealed class MainForm : Form
                 for (int i = 0; i < w; i++) { b.Body.Set(x0 + i, y0 - 4, EPix.On); b.Body.Set(x0 + i, y0 + h + 13, EPix.On); }
                 for (int j = -3; j < h + 13; j++) { b.Body.Set(x0, y0 + j, EPix.On); b.Body.Set(x0 + w - 1, y0 + j, EPix.On); }
             }
-            var nm = Mask.Names[n];
+            var nm = Mask.Name(kind);
             b.Body.Text(nm, x0 + (w - EPix.W(nm)) / 2, y0 + h + 3, armed ? EPix.On : EPix.Mid);
-            int k = n;
-            b.Hits.Add(new Hit { R = new RectangleF(x0 * Q - S(2f), (y0 - 5) * Q, cw * Q, (h + 20) * Q), Key = "maskkind:" + k, Click = () => { maskArm = maskArm == k ? -1 : k; if (maskArm >= 0) Tell(k == 3 ? "NOW PAINT ON THE PHOTO" : "NOW DRAG ON THE PHOTO • OR CLICK TO DROP IT", null); Dirty(L.Panel); } });
+            int k = kind;
+            b.Hits.Add(new Hit { R = new RectangleF(x0 * Q - S(2f), (y0 - 5) * Q, cw * Q, (h + 20) * Q), Key = "maskkind:" + k, Click = () => { maskArm = maskArm == k ? -1 : k; if (maskArm >= 0) Tell(k == 3 ? "NOW PAINT ON THE PHOTO" : k == 6 ? "NOW CLICK POINTS ON THE PHOTO" : "NOW DRAG ON THE PHOTO • OR CLICK TO DROP IT", null); Dirty(L.Panel); } });
         }
-        b.Y = 5 + ((Mask.Names.Length + cols - 1) / cols) * (h + 20);
+        b.Y = 5 + ((Mask.Shown.Length + cols - 1) / cols) * (h + 20);
     }
 
     // MARK: curve
@@ -2793,9 +2881,66 @@ sealed class MainForm : Form
             if (kind == 0) { nm.A = 90; nm.Edge = 60; }
             if (kind == 1) { double w = imgRect.Width / imgRect.Height; nm.Rx = Math.Min(w, 1) * 0.22; nm.Ry = 0.22; }
             if (kind == 2) { nm.A = 90; nm.Reach = 0.5; }
-            recipe.Masks.Add(nm); maskSel = recipe.Masks.Count - 1; maskPick = false; maskTab = kind == 3 ? 0 : 1; maskShow = true;
+            if (kind == 5) { nm.A = 90; nm.Rx = 0.06; }
+            if (kind == 6) { nm.Pts.Add(new List<double> { u, v }); nm.Edge = 20; lassoOpen = true; }
+            recipe.Masks.Add(nm); maskSel = recipe.Masks.Count - 1; maskPick = false; maskTab = kind == 3 || kind == 6 ? 0 : 1; maskShow = true;
         });
-        Tell(kind == 3 ? "PAINT ON THE PHOTO" : "DRAG THE POINTS ON THE PHOTO", null);
+        Tell(kind == 3 ? "PAINT ON THE PHOTO" : kind == 6 ? "CLICK POINTS • CLICK THE FIRST TO CLOSE" : "DRAG THE POINTS ON THE PHOTO", null);
+    }
+
+    /// The mask whose sliders count for mask i (itself, or the first of the masks it is joined to).
+    int MaskHead(int i)
+    {
+        int h = Math.Min(i, recipe.Masks.Count - 1);
+        while (h > 0 && recipe.Masks[h].Op != 0) h--;
+        return Math.Max(0, h);
+    }
+
+    /// LASSO done (the ring was always closed in the picture); the corners can still be moved.
+    void CloseLasso()
+    {
+        if (!lassoOpen) return;
+        lassoOpen = false;
+        var m = Cur;
+        if (m != null && m.Type == 6 && !m.Shaped) { Step("bin", () => { recipe.Masks.RemoveAt(maskSel); maskSel = Math.Max(0, maskSel - 1); maskPick = recipe.Masks.Count == 0; }); Tell("A LASSO NEEDS 3 POINTS", "no"); return; }
+        Sound.Play("keep"); Glitch(null); Dirty(L.Panel, L.Photo);
+    }
+
+    /// SNAP: the shown picture in grey, long side 640 (u · h, v · h), made once per photo and shape.
+    bool SnapGrey()
+    {
+        if (shown == null) return false;
+        string key = Current + "|" + shown.Width + "x" + shown.Height + "|" + shownWhole;
+        if (snapFor == key && snapGrey != null) return true;
+        float k = 640f / Math.Max(shown.Width, shown.Height);
+        int w = Math.Max(3, (int)(shown.Width * k)), h = Math.Max(3, (int)(shown.Height * k));
+        using var small = new Bitmap(shown, w, h);
+        var d = small.LockBits(new Rectangle(0, 0, w, h), ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
+        var px = new byte[w * h * 4]; Marshal.Copy(d.Scan0, px, 0, px.Length); small.UnlockBits(d);
+        var g = new byte[w * h];
+        for (int i = 0; i < w * h; i++) g[i] = (byte)((px[i * 4 + 2] * 54 + px[i * 4 + 1] * 183 + px[i * 4] * 19) >> 8);
+        snapGrey = g; snapW = w; snapH = h; snapFor = key;
+        return true;
+    }
+
+    /// LASSO open: a click adds a corner (with SNAP: along the edges to it).
+    void LassoPoint(Point p)
+    {
+        var m = Cur; if (m == null || m.Pts.Count == 0) return;
+        var r = m.Pts[0]; var (u, v) = Into(p);
+        var first = Out(r[0], r[1]);
+        if (r.Count >= 6 && Math.Sqrt((first.X - p.X) * (first.X - p.X) + (first.Y - p.Y) * (first.Y - p.Y)) < S(14f)) { CloseLasso(); return; }
+        var add = new List<double>();
+        if (lassoSnap && SnapGrey())
+        {
+            double k = snapH; double lu = r[^2], lv = r[^1];
+            var path = Mask.Snap(snapGrey, snapW, snapH, (int)(lu * k), (int)(lv * k), (int)(u * k), (int)(v * k));
+            for (int j = 1; j < path.Count; j++) { add.Add(path[j].x / k); add.Add(path[j].y / k); }
+        }
+        if (add.Count == 0) { add.Add(u); add.Add(v); } else { add[^2] = u; add[^1] = v; }
+        Keep(); r.AddRange(add); m.Centre(); Changed(true);
+        Sound.Play("point" + (r.Count / 2) % 5);
+        knob = "lassodraw"; maskHold = true;
     }
 
     /// A kind is chosen: the mask is drawn by dragging, from anywhere over the screen (also beside the photo).
@@ -2806,6 +2951,7 @@ sealed class MainForm : Form
         NewMask(k, p);
         var m = Cur; if (m == null) return;
         if (k == 3) { if (imgRect.Contains(p)) MaskGrab(p); return; }
+        if (k == 6) { knob = "lassodraw"; mask0 = m.Copy(); maskHold = true; return; }
         (drawU, drawV) = Into(p);
         knob = "draw"; mask0 = m.Copy(); maskHold = true;
     }
@@ -2815,11 +2961,12 @@ sealed class MainForm : Form
     {
         var m = Cur;
         if (m == null || maskPick) return;
+        if (m.Type == 6 && lassoOpen) { LassoPoint(p); return; }
         if (m.Type == 3)
         {
             if (!imgRect.Contains(p)) return;
             Keep(); var (u, v) = Into(p);
-            m.Pts.Add(new List<double> { u, v }); knob = "paint"; maskHold = true; Changed(true); return;
+            m.Pts.Add(new List<double> { u, v }); knob = "paint"; maskHold = true; steady = new PointF((float)u, (float)v); sentPaint = DateTime.Now; Changed(true); return;
         }
         float best = S(18f);
         foreach (var (at, kind) in Knobs(m))
@@ -2838,7 +2985,36 @@ sealed class MainForm : Form
         var m = Cur; if (m == null || knob == null) return;
         Keep();
         var (u, v) = Into(p);
-        if (knob == "paint") { var st = m.Pts[^1]; st.Add(u); st.Add(v); Changed(true); return; }
+        if (knob == "paint")
+        {
+            // steady hand: the line point trails the pointer on a short string; the photo follows about 20 times a second
+            double sx = steady.X, sy = steady.Y, ddx = u - sx, ddy = v - sy, dd = Math.Sqrt(ddx * ddx + ddy * ddy), str = m.R * 0.35;
+            if (dd <= str) return;
+            double kk = (dd - str) / dd; sx += ddx * kk; sy += ddy * kk; steady = new PointF((float)sx, (float)sy);
+            var st = m.Pts[^1];
+            if (Math.Sqrt((sx - st[^2]) * (sx - st[^2]) + (sy - st[^1]) * (sy - st[^1])) <= Math.Max(0.003, m.R * 0.12)) return;
+            st.Add(sx); st.Add(sy);
+            if ((DateTime.Now - sentPaint).TotalMilliseconds > 45) { sentPaint = DateTime.Now; Changed(true); } else Dirty(L.Photo);
+            return;
+        }
+        if (knob == "lassodraw")
+        {
+            var r = m.Pts[0];
+            if (Math.Sqrt((u - r[^2]) * (u - r[^2]) + (v - r[^1]) * (v - r[^1])) < 0.006) return;
+            r.Add(u); r.Add(v); m.Centre(); Changed(true); return;
+        }
+        if (knob.StartsWith("v:"))
+        {
+            int j = int.Parse(knob[2..]); var r = m.Pts[0];
+            if (r.Count > j * 2 + 1) { r[j * 2] = u; r[j * 2 + 1] = v; m.Centre(); Changed(true); }
+            return;
+        }
+        if (knob == "move" && m.Type == 6)
+        {
+            double nu = u - ku, nv = v - kv, du = nu - m.U, dv = nv - m.V; var r = m.Pts[0];
+            for (int j = 0; j + 1 < r.Count; j += 2) { r[j] += du; r[j + 1] += dv; }
+            m.U = nu; m.V = nv; Changed(true); return;
+        }
         if (knob == "draw")
         {
             double ddx = u - drawU, ddy = v - drawV, d = Math.Sqrt(ddx * ddx + ddy * ddy), an = Math.Atan2(ddy, ddx) * 180 / Math.PI;
@@ -2848,6 +3024,7 @@ sealed class MainForm : Form
                 case 0: m.U = (u + drawU) / 2; m.V = (v + drawV) / 2; m.A = an + 180; m.Edge = (int)Math.Clamp(d / 2 / 0.42 * 100, 3, 100); break;
                 case 1: m.U = drawU; m.V = drawV; m.Rx = m.Ry = Math.Max(0.01, d); break;
                 case 2: m.U = drawU; m.V = drawV; m.A = an; m.Reach = Math.Max(0.02, d); break;
+                case 5: m.U = drawU; m.V = drawV; m.A = an; m.Rx = Math.Max(0.005, d); break;
             }
             Changed(true); return;
         }
@@ -2856,13 +3033,13 @@ sealed class MainForm : Form
         switch (knob)
         {
             case "move": m.U = u - ku; m.V = v - kv; break;
-            case "turn": m.A = m.Type == 0 ? ang - 90 : ang + 90; break;
+            case "turn": m.A = m.Type == 0 || m.Type == 5 ? ang - 90 : ang + 90; break;
             case "edge":
                 if (m.Type == 0) m.Edge = (int)Math.Clamp(Math.Abs(along) / 0.42 * 100, 0, 100);
-                else if (m.Type == 1) m.Edge = (int)Math.Clamp((1 - Math.Max(0, -along) / Math.Max(0.001, m.Rx)) * 100, 0, 100);
+                else if (m.Type == 1 || m.Type == 5) m.Edge = (int)Math.Clamp((1 - Math.Max(0, -along) / Math.Max(0.001, m.Rx)) * 100, 0, 100);
                 else { double g = Math.Abs(Math.Atan2(across, along)) * 180 / Math.PI; m.Edge = (int)Math.Clamp((1 - g / Math.Max(1, m.S)) * 100, 0, 100); }
                 break;
-            case "rx": m.Rx = Math.Max(0.01, Math.Abs(along)); break;
+            case "rx": m.Rx = Math.Max(m.Type == 5 ? 0.005 : 0.01, Math.Abs(along)); break;
             case "ry": m.Ry = Math.Max(0.01, Math.Abs(across)); break;
             case "aim": m.A = ang; m.Reach = Math.Max(0.02, dist); break;
             case "spread": m.S = Math.Clamp(Math.Abs(Math.Atan2(across, along)) * 180 / Math.PI, 2, 89); break;

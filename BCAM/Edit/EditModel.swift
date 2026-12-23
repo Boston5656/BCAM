@@ -111,6 +111,30 @@ final class EditModel: ObservableObject {
     @Published var maskShow = false
     @Published var maskHold = false                     // being moved right now: show where it works
     @Published var maskTip: CGPoint?                    // brush under the finger
+    @Published var lassoOpen = false                    // LASSO: still taking points (tap the first one, or CLOSE, to finish)
+    @Published var lassoSnap = UserDefaults.standard.object(forKey: "osmk.lassoSnap") as? Bool ?? true { didSet { UserDefaults.standard.set(lassoSnap, forKey: "osmk.lassoSnap") } }
+    /// Colour of the mask dots: BLUE (OSMK), RED, GREEN, WHITE.
+    @Published var maskInk = UserDefaults.standard.integer(forKey: "osmk.maskInk") { didSet { UserDefaults.standard.set(maskInk, forKey: "osmk.maskInk") } }
+    static let inkNames = ["BLUE", "RED", "GREEN", "WHITE"]
+    static let inks: [Color] = [Color(red: 0.16, green: 0.47, blue: 1), Color(red: 1, green: 0.23, blue: 0.19), Color(red: 0.24, green: 1, blue: 0.48), Color(white: 0.96)]
+    private var grey: (data: [UInt8], w: Int, h: Int)?
+
+    /// SNAP: the photo in grey, long side 640, in the untouched photo's shape (u · h, v · h). Made once per photo.
+    func snapGrey() -> (data: [UInt8], w: Int, h: Int)? {
+        if let grey { return grey }
+        guard let s = small else { return nil }
+        let k = 640 / max(s.extent.width, s.extent.height)
+        let img = s.transformed(by: CGAffineTransform(scaleX: k, y: k))
+        let w = max(3, Int(img.extent.width.rounded(.down))), h = max(3, Int(img.extent.height.rounded(.down)))
+        var d = [UInt8](repeating: 0, count: w * h)
+        let mono = img.applyingFilter("CIPhotoEffectMono")
+        d.withUnsafeMutableBytes { b in
+            guard let p = b.baseAddress else { return }
+            ctx.render(mono, toBitmap: p, rowBytes: w, bounds: CGRect(x: img.extent.minX, y: img.extent.minY, width: CGFloat(w), height: CGFloat(h)), format: .L8, colorSpace: nil)
+        }
+        grey = (d, w, h)
+        return grey
+    }
     private(set) var person: PersonMask?
     var sourceSize: CGSize { small?.extent.size ?? CGSize(width: 1, height: 1) }
     var sourceRatio: Double { Double(sourceSize.width / max(1, sourceSize.height)) }
@@ -185,7 +209,7 @@ final class EditModel: ObservableObject {
         let sm = CIImage(cgImage: cg)
         DispatchQueue.main.async {
             guard !self.closed else { return }
-            self.full = big; self.small = sm
+            self.full = big; self.small = sm; self.grey = nil
             self.maskPick = self.recipe.masks == nil
             self.refresh()
             if self.recipe.masks?.contains(where: { $0.kind == .person }) == true { self.findPerson { _ in self.refresh() } }

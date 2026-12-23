@@ -107,80 +107,93 @@ sealed class Look
 /// A local adjustment, as on the phone: where (shape) and what (its own sliders).
 sealed class Mask
 {
-    public static readonly string[] Names = { "LINEAR", "RADIAL", "CONE", "BRUSH" };
+    /// Kinds as on the phone: 0 LINEAR · 1 RADIAL · 2 CONE · 3 BRUSH · 5 BAND · 6 LASSO (4 PERSON is phone only).
+    public static string Name(int t) => t switch { 0 => "LINEAR", 1 => "RADIAL", 2 => "CONE", 3 => "BRUSH", 5 => "BAND", 6 => "LASSO", _ => "MASK" };
+    public static readonly int[] Shown = { 0, 1, 5, 2, 3, 6 };
+    public static readonly string[] Ops = { "OWN", "ADD", "SUBTRACT", "INTERSECT" };
     public int Type;
     // lengths are parts of the picture's height; U = x / height, V = y / height (finished picture)
     public double U = 0.5, V = 0.5, A, Rx = 0.22, Ry = 0.22, S = 26, Reach = 0.6, R = 0.06;
     public int Edge = 50, Amt = 100;
     public bool Inv;
-    public List<List<double>> Pts = new();        // brush strokes: u, v, u, v …
+    public int Ex, Fo, Rd, Op;                    // EXPAND, FALLOFF, ROUND (RADIAL), how it joins the mask before it
+    public int Rg, Rl = 50, Rhi = 100, Rs = 30, Rh = 30, Rw = 30;   // RANGE: 0 off · 1 LUM · 2 COLOR; low, high, soft, hue, width
+    public static readonly string[] Ranges = { "OFF", "LUM", "COLOR" };
+    public float[] RangeParams() => new float[] { Rg, Rl / 100f, Rhi / 100f, Rs / 100f, Rh, Rw / 100f };
+    [DllImport("osmk_core.dll", CallingConvention = CallingConvention.Cdecl)]
+    static extern void bc_range_apply(byte[] bgra, int w, int h, float[] rp, byte[] mask);
+    /// RANGE: the mask only where the picture has that brightness or colour (the phone's C).
+    public void Range(byte[] bgra, int w, int h, byte[] mask) { if (Rg == 0) return; try { bc_range_apply(bgra, w, h, RangeParams(), mask); } catch { } }
+    public List<List<double>> Pts = new();        // brush strokes / the lasso ring: u, v, u, v …
     public Dictionary<string, int> Set = new();
 
     public int this[string k, int d]
     {
-        get => k switch { "EDGE" => Edge, "AMT" => Amt, "SIZE" => (int)Math.Round(R * 500), _ => Set.TryGetValue(k, out var x) ? x : d };
-        set { switch (k) { case "EDGE": Edge = value; break; case "AMT": Amt = value; break; case "SIZE": R = value / 500.0; break; default: if (value == d) Set.Remove(k); else Set[k] = value; break; } }
-    }
-    [JsonIgnore] public bool Works => Amt > 0 && Set.Count > 0 && (Type != 3 || Pts.Count > 0);
-    public Mask Copy() => new() { Type = Type, U = U, V = V, A = A, Rx = Rx, Ry = Ry, S = S, Reach = Reach, R = R, Edge = Edge, Amt = Amt, Inv = Inv,
-        Pts = Pts.Select(p => p.ToList()).ToList(), Set = new Dictionary<string, int>(Set) };
-
-    static float Soft(float t) { t = Math.Clamp(t, 0, 1); return t * t * (3 - 2 * t); }
-
-    /// Strength 0…1 at (u, v), without AMOUNT and INVERT (the C of the phone, MaskCore.c).
-    public float Shape(float u, float v, float ca, float sa)
-    {
-        float dx = u - (float)U, dy = v - (float)V, e = Edge / 100f;
-        if (Type == 0) { float b = Math.Max(0.0006f, e * 0.42f); return Soft(((dx * ca + dy * sa) / b + 1) * 0.5f); }
-        if (Type == 1)
+        get => k switch { "EDGE" => Edge, "AMT" => Amt, "SIZE" => (int)Math.Round(R * 500), "EXPAND" => Ex, "FALLOFF" => Fo, "ROUND" => Rd,
+                       "RLOW" => Rl, "RHIGH" => Rhi, "RSOFT" => Rs, "RHUE" => Rh, "RWIDTH" => Rw, _ => Set.TryGetValue(k, out var x) ? x : d };
+        set
         {
-            float x = (dx * ca + dy * sa) / Math.Max(0.001f, (float)Rx), y = (-dx * sa + dy * ca) / Math.Max(0.001f, (float)Ry);
-            return Soft((1 - MathF.Sqrt(x * x + y * y)) / Math.Max(0.004f, e));
+            switch (k)
+            {
+                case "EDGE": Edge = value; break; case "AMT": Amt = value; break; case "SIZE": R = value / 500.0; break;
+                case "EXPAND": Ex = value; break; case "FALLOFF": Fo = value; break; case "ROUND": Rd = value; break;
+                case "RLOW": Rl = value; break; case "RHIGH": Rhi = value; break; case "RSOFT": Rs = value; break; case "RHUE": Rh = value; break; case "RWIDTH": Rw = value; break;
+                default: if (value == d) Set.Remove(k); else Set[k] = value; break;
+            }
         }
-        float r = MathF.Sqrt(dx * dx + dy * dy), Rr = Math.Max(0.001f, (float)Reach);
-        if (r >= Rr) return 0;
-        float g = MathF.Abs(MathF.Atan2(dy * ca - dx * sa, dx * ca + dy * sa));
-        return Soft((1 - g / Math.Max(0.001f, (float)(S * Math.PI / 180))) / Math.Max(0.008f, e)) * Soft((1 - r / Rr) / Math.Max(0.006f, e * 0.8f));
+    }
+    /// It has a shape at all.
+    [JsonIgnore] public bool Shaped => Amt > 0 && (Type != 3 || Pts.Count > 0) && (Type != 6 || (Pts.Count > 0 && Pts[0].Count >= 6));
+    [JsonIgnore] public bool Works => Shaped && Set.Count > 0;
+    public Mask Copy() => new() { Type = Type, U = U, V = V, A = A, Rx = Rx, Ry = Ry, S = S, Reach = Reach, R = R, Edge = Edge, Amt = Amt, Inv = Inv,
+        Ex = Ex, Fo = Fo, Rd = Rd, Op = Op, Rg = Rg, Rl = Rl, Rhi = Rhi, Rs = Rs, Rh = Rh, Rw = Rw, Pts = Pts.Select(p => p.ToList()).ToList(), Set = new Dictionary<string, int>(Set) };
+
+    /// LASSO: its middle (where the move knob sits).
+    public void Centre()
+    {
+        if (Type != 6 || Pts.Count == 0 || Pts[0].Count < 2) return;
+        double su = 0, sv = 0; int n = 0;
+        for (int i = 0; i + 1 < Pts[0].Count; i += 2) { su += Pts[0][i]; sv += Pts[0][i + 1]; n++; }
+        U = su / n; V = sv / n;
     }
 
-    /// The mask as bytes for a picture w × h (strength × AMOUNT, inverted if asked).
-    public byte[] Picture(int w, int h)
+    [DllImport("osmk_core.dll", CallingConvention = CallingConvention.Cdecl)]
+    static extern void bc_mask(float[] p, float[] pts, int n, float[] t, int w, int y0, int y1, byte[] o);
+    [DllImport("osmk_core.dll", CallingConvention = CallingConvention.Cdecl)]
+    static extern int bc_snap(byte[] grey, int w, int h, int x0, int y0, int x1, int y1, int[] o, int max);
+
+    /// SNAP (no AI): the path along the strongest edges between two points of a grey picture. Pixels, start to end.
+    public static List<(int x, int y)> Snap(byte[] grey, int w, int h, int x0, int y0, int x1, int y1)
+    {
+        var o = new int[1200]; var l = new List<(int, int)>();
+        try { int n = bc_snap(grey, w, h, x0, y0, x1, y1, o, 600); for (int i = 0; i < n; i++) l.Add((o[i * 2], o[i * 2 + 1])); } catch { }
+        return l;
+    }
+
+    /// The numbers the C core takes (MaskCore.h), the same as the phone's.
+    public float[] Params(float amount)
+    {
+        float k = (float)(Math.PI / 180);
+        return new float[] { Type, (float)U, (float)V, (float)A * k, (float)Rx, (float)Ry, (float)S * k, (float)(Type == 3 ? R : Reach), Edge / 100f, amount, Inv ? 1 : 0,
+                             Ex / 100f, Fo / 100f, Rd / 100f };
+    }
+    public float[] Flat()
+    {
+        var o = new List<float>();
+        var rings = Type == 6 ? Pts.Take(1) : Pts;
+        foreach (var st in rings) for (int i = 0; i + 1 < st.Count; i += 2) { o.Add((float)st[i]); o.Add((float)st[i + 1]); o.Add(i == 0 ? 1 : 0); }
+        if (o.Count == 0) o.AddRange(new float[] { 0, 0, 1 });
+        return o.ToArray();
+    }
+
+    /// The mask as bytes for a picture w × h (strength × AMOUNT, inverted if asked), by the phone's C (MaskCore.c).
+    public byte[] Picture(int w, int h, float amount = -1)
     {
         var o = new byte[w * h];
-        float k = 1f / h, amt = Math.Clamp(Amt / 100f, 0, 1) * 255;
-        if (Type == 3)
-        {
-            float Rp = (float)(R * h), e = Math.Max(0.02f, Edge / 100f);
-            foreach (var st in Pts)
-                for (int i = 0; i + 1 < st.Count; i += 2)
-                {
-                    float ax = (float)(st[i] * h), ay = (float)(st[i + 1] * h);
-                    float bx = i + 3 < st.Count ? (float)(st[i + 2] * h) : ax, by = i + 3 < st.Count ? (float)(st[i + 3] * h) : ay;
-                    int x0 = Math.Max(0, (int)(Math.Min(ax, bx) - Rp - 1)), x1 = Math.Min(w, (int)(Math.Max(ax, bx) + Rp + 2));
-                    int y0 = Math.Max(0, (int)(Math.Min(ay, by) - Rp - 1)), y1 = Math.Min(h, (int)(Math.Max(ay, by) + Rp + 2));
-                    float dx = bx - ax, dy = by - ay, l = dx * dx + dy * dy;
-                    for (int y = y0; y < y1; y++)
-                        for (int x = x0; x < x1; x++)
-                        {
-                            float px = x + 0.5f - ax, py = y + 0.5f - ay, t = l > 0 ? Math.Clamp((px * dx + py * dy) / l, 0, 1) : 0;
-                            float qx = px - dx * t, qy = py - dy * t, d = MathF.Sqrt(qx * qx + qy * qy);
-                            if (d >= Rp) continue;
-                            byte a = (byte)(Soft((1 - d / Rp) / e) * 255 + 0.5f);
-                            if (a > o[y * w + x]) o[y * w + x] = a;
-                        }
-                }
-            for (int i = 0; i < o.Length; i++) o[i] = (byte)((Inv ? 255 - o[i] : o[i]) * amt / 255 + 0.5f);
-            return o;
-        }
-        float ca = MathF.Cos((float)(A * Math.PI / 180)), sa = MathF.Sin((float)(A * Math.PI / 180));
-        System.Threading.Tasks.Parallel.For(0, h, y =>
-        {
-            for (int x = 0; x < w; x++)
-            {
-                float a = Shape((x + 0.5f) * k, (y + 0.5f) * k, ca, sa);
-                o[y * w + x] = (byte)((Inv ? 1 - a : a) * amt + 0.5f);
-            }
-        });
+        var p = Params(amount < 0 ? Math.Clamp(Amt / 100f, 0, 1) : amount); var pts = Flat(); int n = Type == 3 || Type == 6 ? pts.Length / 3 : 0;
+        var t = new float[] { 1f / h, 0, 0, 1f / h, 0, 0 };
+        int bands = Math.Max(1, Math.Min(h, 12));
+        try { System.Threading.Tasks.Parallel.For(0, bands, i => bc_mask(p, pts, n, t, w, h * i / bands, h * (i + 1) / bands, o)); } catch { }
         return o;
     }
 }
@@ -573,7 +586,31 @@ static class Engine
             Crisp(p, rad, sha * 1.7f, weight);
         }
 
-        if (crop) foreach (var mk in r.Masks) if (mk.Works) Masked(p, mk);
+        if (crop)
+            for (int i = 0; i < r.Masks.Count;)
+            {
+                // a mask and the ones joined to it (ADD / SUBTRACT / INTERSECT) make one shape, with the first one's sliders
+                int j = i + 1; while (j < r.Masks.Count && r.Masks[j].Op != 0) j++;
+                var mk = r.Masks[i];
+                if (mk.Works)
+                {
+                    var a = mk.Picture(p.W, p.H);
+                    mk.Range(p.D, p.W, p.H, a);
+                    for (int q = i + 1; q < j; q++)
+                    {
+                        var o = r.Masks[q]; if (!o.Shaped) continue;
+                        var b = o.Picture(p.W, p.H); int op = o.Op;
+                        o.Range(p.D, p.W, p.H, b);
+                        System.Threading.Tasks.Parallel.For(0, p.H, y =>
+                        {
+                            for (int x = y * p.W, e = x + p.W; x < e; x++)
+                                a[x] = op == 1 ? Math.Max(a[x], b[x]) : op == 2 ? (byte)(a[x] * (255 - b[x]) / 255) : Math.Min(a[x], b[x]);
+                        });
+                    }
+                    Masked(p, mk, a);
+                }
+                i = j;
+            }
 
         if (r.Mist > 0) { var q = p.Clone(); if (r.Mist >= 7) Chroma(q, new[] { 0.0028f, 0.0055f, 0.010f }[Math.Min(2, r.Mist - 7)]); else MistGlow(q, r.Mist); Mix(p, q, r["FILA"] / 100f); }
         if (r.Look >= 0 && r.Look < looks.Count) Table(p, TableB(looks[r.Look], r["LOOKA"] / 100f));
@@ -589,9 +626,8 @@ static class Engine
     }
 
     /// One mask: the picture with the mask's own sliders, laid over where the mask is.
-    static void Masked(Pix p, Mask m)
+    static void Masked(Pix p, Mask m, byte[] a)
     {
-        var a = m.Picture(p.W, p.H);
         var mr = new Recipe(); foreach (var kv in m.Set) if (kv.Key != "BLUR") mr.V[kv.Key] = kv.Value;
         var q = p.Clone();
         Table(q, TableA(mr));

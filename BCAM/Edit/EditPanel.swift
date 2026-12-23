@@ -217,6 +217,11 @@ struct EPanel {
             let a = abs(atan2(x, y + 1.05)), r = hypot(x, y + 1.05)
             return s((1 - a / 0.62) / 0.6) * s((1 - r / 2.15) / 0.35)
         case .brush: return abs(x) < 0.9 ? s((1 - abs(y - sin(x * 3.2) * 0.38) / 0.42) / 0.6) : 0
+        case .band: return s((1 - abs(y) / 0.42) / 0.55)
+        case .lasso:
+            // a star-like ring drawn freehand
+            let a = atan2(y, x), r = hypot(x / 0.95, y / 0.85), edge = 0.62 + 0.16 * sin(a * 3) + 0.06 * cos(a * 5)
+            return s((edge - r) / 0.12 + 0.5)
         case .person:
             let head = s((1 - hypot(x, (y + 0.42) * 0.95) / 0.36) / 0.25), chest = s((1 - hypot(x / 0.78, (y - 0.98) / 0.9)) / 0.2)
             return max(head, chest)
@@ -260,17 +265,36 @@ struct EPanel {
         guard let k = m.mask, !m.maskPick else { pickMask(); return }
         y += 2
         tabs(EditMask.tabs, m.maskTab) { m.maskTab = $0; m.runGlitch("tab\($0)"); Haptics.tick() }
-        let ps = EditMask.sliders(m.maskTab, k, m.maskSel)
+        // a joined mask (ADD / SUBTRACT / INTERSECT) has its own shape, but the light, colour and detail of the mask it joins
+        let head = m.maskTab == 0 ? m.maskSel : m.maskHead(m.maskSel)
+        let ps = EditMask.sliders(m.maskTab, k, head)
         nameW = (ps.map { EPix.w($0.name) }.max() ?? 0) + 7
+        if head != m.maskSel { body.text("SETTINGS OF MASK \(head + 1) (JOINED)", 0, y + 2, EPix.mid); y += 12 }
         for p in ps { slider(p, p.key) }
         guard m.maskTab == 0 else { return }
         y += 3
         let i = m.maskSel
-        flow([("INVERT", k.inv, { m.step("flip") { $0.masks?[i].inv.toggle() } }), ("COPY", false, { m.copyMask() }), ("DELETE", false, { m.deleteMask() })])
+        var keys: [(String, Bool, () -> Void)] = []
+        keys.append(("RANGE: " + EditMask.ranges[k.rangeMode], k.rangeMode != 0, { m.step("tab\((k.rangeMode + 1) % 3)") { r in
+            guard var n = r.masks?[i] else { return }
+            let o = (n.rangeMode + 1) % 3; n.rg = o == 0 ? nil : o; r.masks?[i] = n } }))
+        if k.kind == .lasso {
+            if m.lassoOpen { keys.append(("CLOSE", true, { m.closeLasso() })) }
+            keys.append(("SNAP", m.lassoSnap, { m.lassoSnap.toggle(); Haptics.tick(); Sounds.shared.safe(m.lassoSnap ? "unfold" : "fold") }))
+        }
+        keys += [("INVERT", k.inv, { m.step("flip") { $0.masks?[i].inv.toggle() } }),
+                 ("JOIN: " + EditMask.ops[k.join], k.join != 0, { m.cycleJoin() }),
+                 ("DOTS: " + EditModel.inkNames[max(0, min(3, m.maskInk))], false, { m.maskInk = (m.maskInk + 1) % 4; m.maskShow = true; Haptics.tick() }),
+                 ("COPY", false, { m.copyMask() }), ("DELETE", false, { m.deleteMask() })]
+        flow(keys)
+        if k.kind == .lasso {
+            y += 2
+            body.text(m.lassoOpen ? (m.lassoSnap ? "TAP POINTS • SNAPS TO EDGES • TAP THE FIRST TO CLOSE" : "TAP POINTS • TAP THE FIRST TO CLOSE") : "DRAG THE CORNERS OR THE MIDDLE", 0, y + 2, EPix.mid); y += 12
+        }
     }
 
     private mutating func pickMask() {
-        let m = self.m, kinds = EditMask.Kind.allCases, cols = land ? 3 : 5
+        let m = self.m, kinds = EditMask.Kind.shown, cols = land ? 4 : 4
         let cw = C / cols, w = cw - 5, h = land ? 42 : 44
         var shades: [UInt8] = []
         for s in 1...8 { let o: Double = 0.16 + Double(s) / 8 * 0.84; shades.append(body.ink(skin.on.opacity(o))) }
