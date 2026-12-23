@@ -333,6 +333,8 @@ enum WidgetRender {
             lip.addPath(CGPath(roundedRect: outer.offsetBy(dx: 0, dy: 1.5), cornerWidth: rr, cornerHeight: rr, transform: nil))
             lip.addPath(CGPath(roundedRect: outer, cornerWidth: rr, cornerHeight: rr, transform: nil))
             ctx.setFillColor(gray: 1, alpha: 0.7); ctx.addPath(lip); ctx.fillPath(using: .evenOdd)
+            ctx.setLineWidth(0.6); ctx.setStrokeColor(gray: 1, alpha: 0.3)
+            ctx.addPath(CGPath(roundedRect: outer.insetBy(dx: -0.3, dy: -0.3), cornerWidth: rr + 0.3, cornerHeight: rr + 0.3, transform: nil)); ctx.strokePath()
             let glass = outer, gr = glass.height / 2
             ctx.setFillColor(gray: 0.0, alpha: 1); ctx.addPath(CGPath(roundedRect: glass, cornerWidth: gr, cornerHeight: gr, transform: nil)); ctx.fillPath()
             ctx.saveGState()
@@ -410,11 +412,12 @@ enum WidgetRender {
                 L.ctx.setFillColor(gray: 0, alpha: 1); L.ctx.fillEllipse(in: CGRect(x: I.0 - 2, y: I.1 - 2, width: 4, height: 4))
                 L.stroke(T.c, 1, 1.1); L.ctx.strokeEllipse(in: CGRect(x: I.0 - 2.2, y: I.1 - 2.2, width: 4.4, height: 4.4))
                 // the city sits in the triangle's sharp end, away from the hands; its time is written on the diagonal
+                // kept clear of the slanted edge: below it on the left triangle, above it on the right one
                 if ti == 0 {
-                    if small { L.text3(T.name, X + a - g - 8 - DotLayer.w3(T.name), Y + a - 9, T.c) }
-                    else { L.textR(T.name, X + a - g - 9, Y + a - 12, T.c) }
+                    if small { L.text3(T.name, X + a - g - 12 - DotLayer.w3(T.name), Y + a - 9, T.c) }
+                    else { L.textR(T.name, X + a - g - 15, Y + a - 12, T.c) }
                 } else {
-                    if small { L.text3(T.name, X + g + 8, Y + 4, T.c) } else { L.text(T.name, X + g + 9, Y + 5, T.c) }
+                    if small { L.text3(T.name, X + g + 12, Y + 4, T.c) } else { L.text(T.name, X + g + 15, Y + 5, T.c) }
                 }
             } else {
                 let hs = String(format: "%02d", T.z.h), ms = String(format: "%02d", T.z.m)

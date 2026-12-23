@@ -13,7 +13,7 @@ enum Shell {
         let key = "\(W)x\(H)@\(s)|\(cfg.shell.rawValue)|\(cfg.pattern.rawValue)|\(cfg.shape.rawValue)|\(cfg.flip.rawValue)"
         if let c = cache[key] { return c }
         let file = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?
-            .appendingPathComponent("shell-v3-" + key.replacingOccurrences(of: "|", with: "_").replacingOccurrences(of: "@", with: "_") + ".png")
+            .appendingPathComponent("shell-v4-" + key.replacingOccurrences(of: "|", with: "_").replacingOccurrences(of: "@", with: "_") + ".png")
         if let f = file, let src = CGImageSourceCreateWithURL(f as CFURL, nil), let img = CGImageSourceCreateImageAtIndex(src, 0, nil) {
             cache[key] = img
         if let f = file, let dest = CGImageDestinationCreateWithURL(f as CFURL, "public.png" as CFString, 1, nil) {
@@ -127,6 +127,9 @@ enum Shell {
         lip.addPath(CGPath(roundedRect: glass.offsetBy(dx: 0, dy: 1.5), cornerWidth: sr, cornerHeight: sr, transform: nil))
         lip.addPath(CGPath(roundedRect: glass, cornerWidth: sr, cornerHeight: sr, transform: nil))
         ctx.setFillColor(gray: 1, alpha: 0.6); ctx.addPath(lip); ctx.fillPath(using: .evenOdd)
+        // a faint light line all the way round the glass (as on the app's panels), then the black border inside it
+        ctx.setLineWidth(0.6); ctx.setStrokeColor(gray: 1, alpha: 0.28)
+        ctx.addPath(CGPath(roundedRect: glass.insetBy(dx: -0.3, dy: -0.3), cornerWidth: sr + 0.3, cornerHeight: sr + 0.3, transform: nil)); ctx.strokePath()
         ctx.setLineWidth(1); ctx.setStrokeColor(gray: 0, alpha: 0.7)
         ctx.addPath(CGPath(roundedRect: glass.insetBy(dx: 0.5, dy: 0.5), cornerWidth: sr - 0.5, cornerHeight: sr - 0.5, transform: nil)); ctx.strokePath()
         // the outer rim, as on the app's panels: a thin line of light just inside the edge, brighter at the top
