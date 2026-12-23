@@ -2,10 +2,11 @@ import CoreImage
 
 /// Diffusion filters in front of the lens: bright light spreads out. Worked out in linear light and before the LUT, where a glass filter sits.
 enum Mist {
-    static let names = ["OFF", "BLACK 1/8", "BLACK 1/4", "BLACK 1/2", "WHITE 1/8", "WHITE 1/4", "WHITE 1/2"]
+    static let names = ["OFF", "BLACK 1/8", "BLACK 1/4", "BLACK 1/2", "WHITE 1/8", "WHITE 1/4", "WHITE 1/2", "CHROMIUM 1/8", "CHROMIUM 1/4", "CHROMIUM 1/2"]
 
     static func apply(_ img: CIImage, level: Int) -> CIImage {
         guard level > 0, level < names.count else { return img }
+        if level >= 7 { return FilmFX.chroma(img, [0.0028, 0.0055, 0.010][level - 7]) }
         let white = level > 3, i = (level - 1) % 3
         // light taken from the picture, light spread around, haze over everything
         let set: [(CGFloat, CGFloat, CGFloat)] = white ? [(0.06, 0.24, 0.002), (0.11, 0.44, 0.004), (0.18, 0.72, 0.008)]

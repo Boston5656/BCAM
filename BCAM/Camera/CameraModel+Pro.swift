@@ -5,7 +5,7 @@ import UIKit
 
 // Video, option sub-menus, LUT favourites, 8/16-bit FX, flash and smooth zoom.
 extension CameraModel {
-    static let fxNames = ["OFF", "8BIT", "16BIT", "VHS", "COMPACT"]
+    static let fxNames = ["OFF", "8BIT", "16BIT", "VHS", "COMPACT", "FILM"]
     static let flashNames = ["OFF", "AUTO", "ON"]
     static let vresNames = ["4K", "1080P"]
     static let fpsValues = [24, 30, 60]
@@ -64,6 +64,8 @@ extension CameraModel {
         case "WB": return Self.wbValues.map { $0 == 0 ? "AUTO" : "\($0)K" }
         case "LOOK": return lookOrder.map { (favLooks.contains(looks[$0].id) ? "★ " : "  ") + looks[$0].name }
         case "FX": return Self.fxNames
+        case "GRAIN": return FilmFX.sizeNames
+        case "GRAINAMT": return FilmFX.amountNames
         case "FLASH": return Self.flashNames
         case "RATIO": return Self.ratioNames
         case "FILE": return Self.files
@@ -109,6 +111,8 @@ extension CameraModel {
         case "WB": return wbIdx
         case "LOOK": return lookOrder.firstIndex(of: lookIdx) ?? 0
         case "FX": return fxIdx
+        case "GRAIN": return FilmFX.size
+        case "GRAINAMT": return FilmFX.amount
         case "FLASH": return flashIdx
         case "RATIO": return ratioIdx
         case "FILE": return fileIdx
@@ -161,6 +165,8 @@ extension CameraModel {
         case "WB": wbIdx = i; manualChanged(from: wasManual) { applyWB() }
         case "LOOK": lookIdx = lookOrder[i]; updatePreviewLook()
         case "FX": fxIdx = i; updatePreviewLook()
+        case "GRAIN": FilmFX.size = i; objectWillChange.send()
+        case "GRAINAMT": FilmFX.amount = i; objectWillChange.send()
         case "FLASH": flashIdx = i
         case "RATIO": ratioIdx = i
         case "FILE": fileIdx = i
@@ -223,6 +229,7 @@ extension CameraModel {
         guard level > 0 else { return img }
         if level == 3 { return TapeFX.vhs(img, angle: angle) }
         if level == 4 { return TapeFX.compact(img, angle: angle) }
+        if level == 5 { return FilmFX.film(img) }
         let e = img.extent
         let blocks: CGFloat = level == 1 ? 120 : 240
         let px = CIFilter(name: "CIPixellate")

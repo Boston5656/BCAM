@@ -70,7 +70,7 @@ sealed class Look
 
     static readonly Dictionary<string, string> names = new()
     {
-        ["GR_Positive"] = "OSMK•G POSI", ["GR_Negative"] = "OSMK•G NEX", ["GR_HighContrast_BW"] = "OSMK•G HC MONO", ["GR_Night"] = "OSMK•G NIGHT", ["PT_Red"] = "OSMK•PT RED", ["PT_Green"] = "OSMK•PT GREEN", ["PT_Blue"] = "OSMK•PT BLUE", ["PT_Yellow"] = "OSMK•PT YELLOW", ["PT_Orange"] = "OSMK•PT ORANGE",
+        ["GR_Positive"] = "OSMK•G POSI", ["GR_Negative"] = "OSMK•G NEX", ["GR_HighContrast_BW"] = "OSMK•G HC MONO", ["GR_Night"] = "OSMK•G NIGHT", ["PT_Red"] = "OSMK•PT RED", ["PT_Green"] = "OSMK•PT GREEN", ["PT_Blue"] = "OSMK•PT BLUE", ["PT_Yellow"] = "OSMK•PT YELLOW",
         ["HS_Natural"] = "OSMK•H NATURAL", ["HS_Portrait"] = "OSMK•H PORTRAIT", ["HS_Deep"] = "OSMK•H DEEP", ["HS_Mono"] = "OSMK•H MONO",
         ["DK_Film"] = "OSMK•DK FILM", ["JP_Clear"] = "OSMK•JP CLEAR", ["8BIT_GameBoy"] = "TOYBOY", ["8BIT_Color"] = "TOY 8BIT", ["16BIT_Color"] = "TOY 16BIT",
     };
@@ -290,8 +290,8 @@ static class Engine
     public const int N = 33;
     public static readonly string[] Points = { "BLACK", "SHADOW", "MID", "LIGHT", "WHITE" };
     public static readonly string[] Hues = { "RED", "ORANGE", "YELLOW", "GREEN", "AQUA", "BLUE", "PURPLE", "MAGENTA" };
-    public static readonly string[] MistNames = { "OFF", "BLACK 1/8", "BLACK 1/4", "BLACK 1/2", "WHITE 1/8", "WHITE 1/4", "WHITE 1/2" };
-    public static readonly string[] FxNames = { "OFF", "8BIT", "16BIT", "VHS", "COMPACT" };
+    public static readonly string[] MistNames = { "OFF", "BLACK 1/8", "BLACK 1/4", "BLACK 1/2", "WHITE 1/8", "WHITE 1/4", "WHITE 1/2", "CHROMIUM 1/8", "CHROMIUM 1/4", "CHROMIUM 1/2" };
+    public static readonly string[] FxNames = { "OFF", "8BIT", "16BIT", "VHS", "COMPACT", "FILM" };
     public static readonly string[] MarkNames = { "OFF", "BLACK", "BLK FRAME", "STEEL", "STL FRAME" };
     public static readonly (string, double)[] Ratios = { ("ORIGINAL", 0), ("1:1", 1), ("5:4", 1.25), ("4:3", 4 / 3.0), ("3:2", 1.5), ("16:10", 1.6), ("16:9", 16 / 9.0),
         ("1.85:1", 1.85), ("21:9", 21 / 9.0), ("2.39:1", 2.39), ("4:5", 0.8), ("3:4", 0.75), ("2:3", 2 / 3.0), ("9:16", 9 / 16.0), ("CIRCLE", 1) };
@@ -515,9 +515,9 @@ static class Engine
 
         if (crop) foreach (var mk in r.Masks) if (mk.Works) Masked(p, mk);
 
-        if (r.Mist > 0) { var q = p.Clone(); MistGlow(q, r.Mist); Mix(p, q, r["FILA"] / 100f); }
+        if (r.Mist > 0) { var q = p.Clone(); if (r.Mist >= 7) Chroma(q, new[] { 0.0028f, 0.0055f, 0.010f }[Math.Min(2, r.Mist - 7)]); else MistGlow(q, r.Mist); Mix(p, q, r["FILA"] / 100f); }
         if (r.Look >= 0 && r.Look < looks.Count) Table(p, TableB(looks[r.Look], r["LOOKA"] / 100f));
-        if (r.Fx > 0) { var q = p.Clone(); if (r.Fx <= 2) Pixel(q, r.Fx); else Tape.Run(q, r.Fx == 3); Mix(p, q, r["FXA"] / 100f); }
+        if (r.Fx > 0) { var q = p.Clone(); if (r.Fx <= 2) Pixel(q, r.Fx); else if (r.Fx == 5) Grain(q, 0.5f, 0.38f); else Tape.Run(q, r.Fx == 3); Mix(p, q, r["FXA"] / 100f); }
 
         float vig = r["VIGNETTE"] / 100f;
         if (vig != 0) Vignette(p, vig, r["VIGS"] / 100f, r["VIGF"] / 100f, r["VIGR"] / 100f);
@@ -560,6 +560,28 @@ static class Engine
         float k = longest / (float)Math.Max(s.W, s.H);
         using var t = new Bitmap(b, Math.Max(1, (int)(s.W * k)), Math.Max(1, (int)(s.H * k)));
         return FromBitmap(t);
+    }
+
+    /// CHROMIUM: red spreads out and blue pulls in from the centre, so edges get a rainbow (as on the phone).
+    static void Chroma(Pix p, float k)
+    {
+        var s = p.Clone(); float cx = (p.W - 1) / 2f, cy = (p.H - 1) / 2f;
+        float Sample(int c, float x, float y)
+        {
+            x = Math.Clamp(x, 0, p.W - 1.001f); y = Math.Clamp(y, 0, p.H - 1.001f);
+            int x0 = (int)x, y0 = (int)y; float fx = x - x0, fy = y - y0;
+            int i00 = (y0 * p.W + x0) * 4 + c, i10 = i00 + 4, i01 = i00 + p.W * 4, i11 = i01 + 4;
+            return (s.D[i00] * (1 - fx) + s.D[i10] * fx) * (1 - fy) + (s.D[i01] * (1 - fx) + s.D[i11] * fx) * fy;
+        }
+        Parallel.For(0, p.H, y =>
+        {
+            for (int x = 0; x < p.W; x++)
+            {
+                int i = (y * p.W + x) * 4; float dx = x - cx, dy = y - cy;
+                p.D[i + 2] = B8(Sample(2, cx + dx / (1 + k), cy + dy / (1 + k)) / 255f);   // red: drawn larger
+                p.D[i + 0] = B8(Sample(0, cx + dx / (1 - k), cy + dy / (1 - k)) / 255f);   // blue: drawn smaller
+            }
+        });
     }
 
     /// Black / white mist: light taken from the picture and spread around it.

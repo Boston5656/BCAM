@@ -41,7 +41,7 @@ final class CameraModel: NSObject, ObservableObject {
     /// Setting: eight groups and ABOUT, never more than nine tiles in one.
     static let settingsGroups: [(name: String, hint: String, tiles: [String])] = [
         ("SHOOT", "EXPOSURE · LENS", ["MODE", "EV", "SHUTTER", "ISO", "WB", "ZOOM", "LENS", "FLASH", "TIMER"]),
-        ("LOOK", "LUT · EFFECT · FILTER", ["LOOK", "FX", "MIST", "FAVONLY", "LUT+"]),
+        ("LOOK", "LUT · EFFECT · FILTER", ["LOOK", "FX", "MIST", "GRAIN", "GRAINAMT", "FAVONLY", "LUT+"]),
         ("FRAME", "SHAPE · GRID", ["RATIO", "CIRCLEBG", "GRID", "FLIP"]),
         ("FILE", "SIZE · MARK · GPS", ["FILE", "MP", "WMARK", "KEEP", "GPS", "GALLERY", "BACKUP", "HINATA"]),
         ("VIDEO", "SIZE · SPEED", ["VRES", "FPS"]),
@@ -51,9 +51,9 @@ final class CameraModel: NSObject, ObservableObject {
         ("ABOUT", "ACCESS · RESET · WIDGET", ["ABOUT", "PERMS", "RESET", "WIDGET"])]
     static var version: String { (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "" }
     static let tileTitles = ["HINATA": "HINATA", "EV": "EXPOSURE", "WB": "WHITE BAL", "LOOK": "LOOK / LUT", "WMARK": "WATERMARK", "KEEP": "KEEP ORIGINAL",
-                             "LUT+": "IMPORT LUT", "GRIP": "GRIP", "GALLERY": "GALLERY", "FAVONLY": "LUT LIST", "VRES": "VIDEO RES", "FPS": "VIDEO FPS", "FX": "EFFECT", "MODE": "MODE", "NAME": "LED NAME", "PILL": "— KEY", "BODY": "BODY", "DOTS": "DOT COLOUR", "SLIDER": "SCROLL STRIP", "UI": "UI MODE", "SHUTFX": "SHUTTER FX", "TIMER": "SELF-TIMER", "QUICK": "QUICK MENU", "MIST": "FILTER", "3DVIEWS": "3DCAM VIEWS", "3DDEPTH": "3D TILT", "3DSPEED": "3DCAM SPEED", "3DOUT": "3DCAM FILE", "3DIMPORT": "IMPORT 3D", "3DSWAP": "3D EYES", "CIRCLEBG": "CIRCLE EDGE", "LEARN": "ANOTHER GRIP", "LENSTEST": "LENS TEST", "BACKUP": "OSMK BACKUP", "ABOUT": "VERSION", "PERMS": "PERMISSIONS", "WIDGET": "WIDGET", "GPS": "GPS IN PHOTOS"]
+                             "LUT+": "IMPORT LUT", "GRIP": "GRIP", "GALLERY": "GALLERY", "FAVONLY": "LUT LIST", "VRES": "VIDEO RES", "FPS": "VIDEO FPS", "FX": "EFFECT", "MODE": "MODE", "NAME": "LED NAME", "PILL": "— KEY", "BODY": "BODY", "DOTS": "DOT COLOUR", "SLIDER": "SCROLL STRIP", "UI": "UI MODE", "SHUTFX": "SHUTTER FX", "TIMER": "SELF-TIMER", "QUICK": "QUICK MENU", "MIST": "FILTER", "GRAIN": "FILM GRAIN", "GRAINAMT": "GRAIN AMOUNT", "3DVIEWS": "3DCAM VIEWS", "3DDEPTH": "3D TILT", "3DSPEED": "3DCAM SPEED", "3DOUT": "3DCAM FILE", "3DIMPORT": "IMPORT 3D", "3DSWAP": "3D EYES", "CIRCLEBG": "CIRCLE EDGE", "LEARN": "ANOTHER GRIP", "LENSTEST": "LENS TEST", "BACKUP": "OSMK BACKUP", "ABOUT": "VERSION", "PERMS": "PERMISSIONS", "WIDGET": "WIDGET", "GPS": "GPS IN PHOTOS"]
     static let tileHints = ["HINATA": "SUN · MAP · AR ›", "EV": "RING", "SHUTTER": "LEFT KNOB", "ISO": "RIGHT KNOB", "LOOK": "ALL LUTS", "GRIP": "WHAT EACH KNOB DOES ›", "LEARN": "CHOOSE · TEACH ›", "LENSTEST": "WHAT THIS PHONE CAN DO ›", "BACKUP": "WI-FI → SAFELIGHT PC ›",
-                            "LUT+": ".CUBE · .PNG", "GALLERY": "PHOTOS ›", "WMARK": "WATERMARK", "KEEP": "SAVE CLEAN COPY", "FAVONLY": "★ ONLY", "FLASH": "LED / SCREEN", "RESET": "EXPOSURE · LOOK · FRAME", "MODE": "PHOTO · VIDEO · 3D · TRIO", "NAME": "BOTTOM BAR", "PILL": "KEY FACE", "BODY": "METAL · CAMERA · LEATHER", "DOTS": "ALL DISPLAYS", "SLIDER": "STRIP CONTROLS", "ABOUT": "LENS · SENSOR", "UI": "CAMERA / PHONE", "SHUTFX": "PHONE KEY", "TIMER": "OFF · 3S · 10S", "FX": "VHS · COMPACT · 8BIT", "QUICK": "CHOOSE ITEMS", "3DDEPTH": "HOW FAR IT MOVES", "3DSPEED": "LOOP", "3DVIEWS": "2 = REAL PHOTOS ONLY", "MIST": "BLACK MIST · WHITE MIST", "3DOUT": "VIDEO / GIF", "3DIMPORT": "IPHONE SPATIAL PHOTO", "3DSWAP": "IF DEPTH LOOKS INSIDE OUT", "CIRCLEBG": "RATIO › CIRCLE", "PERMS": "WHAT IOS ALLOWS ›", "WIDGET": "PHOTO · GALLERY · SAFELIGHT ›", "GPS": "PHOTOS MAP", "RATIO": "SHAPE"]
+                            "LUT+": ".CUBE · .PNG", "GALLERY": "PHOTOS ›", "WMARK": "WATERMARK", "KEEP": "SAVE CLEAN COPY", "FAVONLY": "★ ONLY", "FLASH": "LED / SCREEN", "RESET": "EXPOSURE · LOOK · FRAME", "MODE": "PHOTO · VIDEO · 3D · TRIO", "NAME": "BOTTOM BAR", "PILL": "KEY FACE", "BODY": "METAL · CAMERA · LEATHER", "DOTS": "ALL DISPLAYS", "SLIDER": "STRIP CONTROLS", "ABOUT": "LENS · SENSOR", "UI": "CAMERA / PHONE", "SHUTFX": "PHONE KEY", "TIMER": "OFF · 3S · 10S", "FX": "VHS · COMPACT · 8BIT · FILM", "GRAIN": "SIZE FOR FX FILM", "GRAINAMT": "HOW MUCH FOR FX FILM", "QUICK": "CHOOSE ITEMS", "3DDEPTH": "HOW FAR IT MOVES", "3DSPEED": "LOOP", "3DVIEWS": "2 = REAL PHOTOS ONLY", "MIST": "MIST · CHROMIUM", "3DOUT": "VIDEO / GIF", "3DIMPORT": "IPHONE SPATIAL PHOTO", "3DSWAP": "IF DEPTH LOOKS INSIDE OUT", "CIRCLEBG": "RATIO › CIRCLE", "PERMS": "WHAT IOS ALLOWS ›", "WIDGET": "PHOTO · GALLERY · SAFELIGHT ›", "GPS": "PHOTOS MAP", "RATIO": "SHAPE"]
     static let evValues: [Float] = (-9...9).map { Float((Double($0) / 3.0 * 10).rounded() / 10) }
     static let wbValues = [0] + Array(stride(from: 2300, through: 10000, by: 100))
     static let ratios: [(Int, Int)] = [(16, 9), (4, 3), (3, 2), (1, 1), (21, 9), (5, 4), (16, 10), (185, 100), (239, 100), (143, 100), (3, 4), (9, 16), (1, 1)]
@@ -1013,6 +1013,8 @@ final class CameraModel: NSObject, ObservableObject {
         case "3DSWAP": return stereoSwap ? "R • L" : "L • R"
         case "CIRCLEBG": return Self.circleNames[max(0, min(2, circleBG))]
         case "FX": return "FX " + Self.fxNames[max(0, min(Self.fxNames.count - 1, fxIdx))]
+        case "GRAIN": return FilmFX.sizeNames[max(0, min(3, FilmFX.size))]
+        case "GRAINAMT": return FilmFX.amountNames[max(0, min(2, FilmFX.amount))]
         case "FLASH": return "FLASH " + Self.flashNames[max(0, min(2, flashIdx))]
         case "VRES": return Self.vresNames[max(0, min(1, vresIdx))]
         case "FPS": return "\(Self.fpsValues[max(0, min(2, fpsIdx))]) FPS"

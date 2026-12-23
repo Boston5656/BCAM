@@ -27,7 +27,7 @@ struct Look: Identifiable {
 }
 
 enum LUTLoader {
-    static let order = ["GR_Positive", "GR_Negative", "GR_HighContrast_BW", "GR_Night", "PT_Red", "PT_Green", "PT_Blue", "PT_Yellow", "PT_Orange",
+    static let order = ["GR_Positive", "GR_Negative", "GR_HighContrast_BW", "GR_Night", "PT_Red", "PT_Green", "PT_Blue", "PT_Yellow",
                         "HS_Natural", "HS_Portrait", "HS_Deep", "HS_Mono", "DK_Film", "JP_Clear",
                         "TOY_Lomo", "TOY_Holga", "8BIT_GameBoy", "8BIT_Color", "16BIT_Color"]
 
@@ -56,7 +56,7 @@ enum LUTLoader {
 
     /// OSMK COLOR names for the built-in looks. The files keep their names, so stars and edits keep pointing at them;
     /// only the name shown changes. Families: OSMK•G, OSMK•H, OSMK•DK, TOY.
-    static let own = ["GR_Positive": "OSMK•G POSI", "GR_Negative": "OSMK•G NEX", "GR_HighContrast_BW": "OSMK•G HC MONO", "GR_Night": "OSMK•G NIGHT", "PT_Red": "OSMK•PT RED", "PT_Green": "OSMK•PT GREEN", "PT_Blue": "OSMK•PT BLUE", "PT_Yellow": "OSMK•PT YELLOW", "PT_Orange": "OSMK•PT ORANGE",
+    static let own = ["GR_Positive": "OSMK•G POSI", "GR_Negative": "OSMK•G NEX", "GR_HighContrast_BW": "OSMK•G HC MONO", "GR_Night": "OSMK•G NIGHT", "PT_Red": "OSMK•PT RED", "PT_Green": "OSMK•PT GREEN", "PT_Blue": "OSMK•PT BLUE", "PT_Yellow": "OSMK•PT YELLOW",
                       "HS_Natural": "OSMK•H NATURAL", "HS_Portrait": "OSMK•H PORTRAIT", "HS_Deep": "OSMK•H DEEP", "HS_Mono": "OSMK•H MONO",
                       "DK_Film": "OSMK•DK FILM", "JP_Clear": "OSMK•JP CLEAR",
                       "8BIT_GameBoy": "TOYBOY", "8BIT_Color": "TOY 8BIT", "16BIT_Color": "TOY 16BIT"]
