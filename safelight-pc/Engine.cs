@@ -17,7 +17,7 @@ namespace Safelight;
 /// The same colour maths as the iPhone EDIT page (EditCore.c, built into osmk_core.dll).
 static class Core
 {
-    public const int Count = 193;
+    public const int Count = 215;
 
     [DllImport("osmk_core.dll", CallingConvention = CallingConvention.Cdecl)]
     static extern void bc_edit_cube(float[] v, int n, float[] output);
@@ -364,6 +364,8 @@ static class Engine
         o.Add(r["BLEND"]); o.Add(r["BALANCE"]);
         for (int m = 0; m < 4; m++) o.AddRange(r.FreeInput(m));
         o.Add(r["LIGHTS"]); o.Add(r["DARKS"]);
+        o.Add(r["GPRO"]);
+        for (int z = 3; z <= 9; z++) { o.Add(r[z + "GH"]); o.Add(r[z + "GS"]); o.Add(r[z + "GL"]); }       // PRO wheels live at 3…9
         return o.ToArray();
     }
 

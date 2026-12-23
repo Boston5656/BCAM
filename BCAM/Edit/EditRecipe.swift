@@ -112,6 +112,8 @@ struct EditRecipe: Codable, Equatable {
         o.append(Float(self["BLEND", 50])); o.append(f("BALANCE"))
         for m in 0..<4 { o.append(contentsOf: freeInput(m)) }
         o.append(f("LIGHTS")); o.append(f("DARKS"))
+        o.append(f("GPRO"))
+        for z in 3...9 { o.append(f("\(z)GH")); o.append(f("\(z)GS")); o.append(f("\(z)GL")) }       // PRO wheels live at 3…9
         return o
     }
 

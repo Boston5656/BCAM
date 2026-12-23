@@ -107,6 +107,19 @@ void bc_edit_cube(const float *v, int n, float *out) {
         if (g[1] != 0 || g[2] != 0) grade = 1;
     }
     float pw = 3.0f - 2.0f * v[EC_BLEND] / 100, bal = v[EC_BALANCE] / 100;
+    // PRO: one wheel for the whole picture, then six zones from black to the brightest glints
+    int pro = v[EC_PRO] > 0.5f;
+    float ptint[7][3], pamt[7], pgl[7];
+    if (pro) {
+        grade = 0;
+        for (int z = 0; z < 7; z++) {
+            const float *g = v + EC_PGRADE + z * 3;
+            hueColour(g[0], ptint[z]); pamt[z] = g[1] / 100; pgl[z] = g[2] / 100;
+            if (g[1] != 0 || g[2] != 0) grade = 1;
+        }
+    }
+    static const float zc[6] = {0.03f, 0.16f, 0.33f, 0.55f, 0.78f, 0.96f};
+    float zs = 0.06f + 0.10f * v[EC_BLEND] / 100, zk = 1 / (2 * zs * zs);         // BLEND: how far each zone reaches into the next
     int colour = vib != 0 || sat != 0 || hz != 0;
 
     for (int b = 0; b < n; b++) for (int g = 0; g < n; g++) for (int r = 0; r < n; r++) {
@@ -145,7 +158,16 @@ void bc_edit_cube(const float *v, int n, float *out) {
             float s = (1 + sat) * (1 + vib * (vib > 0 ? (1 - s0) * 0.9f : 0.7f * (0.4f + 0.6f * s0))) * (1 + hz * 0.18f);
             for (int i = 0; i < 3; i++) c[i] = cl(y0 + (c[i] - y0) * s);
         }
-        if (grade) {
+        if (grade && pro) {
+            float q = cl(luma(c)); q = powf(q, powf(2, -bal));
+            float w[6], sum = 0;
+            for (int z = 0; z < 6; z++) { float d = q - zc[z]; w[z] = expf(-d * d * zk); sum += w[z]; }
+            for (int i = 0; i < 3; i++) {
+                float add = ptint[0][i] * pamt[0] * 0.34f + pgl[0] * 0.2f;
+                for (int z = 0; z < 6; z++) add += w[z] / sum * (ptint[z + 1][i] * pamt[z + 1] * 0.34f + pgl[z + 1] * 0.2f);
+                c[i] = cl(c[i] + add);
+            }
+        } else if (grade) {
             float q = cl(luma(c)); q = powf(q, powf(2, -bal));
             float w[3] = {powf(1 - q, pw), 0, powf(q, pw)}; w[1] = fmaxf(0, 4 * q * (1 - q)) * (0.55f + 0.15f * pw);
             for (int z = 0; z < 3; z++) for (int i = 0; i < 3; i++) c[i] += w[z] * (tint[z][i] * amt[z] * 0.34f + gl[z] * 0.2f);

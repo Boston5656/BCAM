@@ -627,7 +627,7 @@ sealed class MainForm : Form
             {
                 case "CURVE": for (int m = 0; m < 4; m++) { int mm = m; Clear(Engine.Points.Select(p => mm + "C" + p)); recipe.SetFree(m, Array.Empty<PointF>()); } break;
                 case "COLOR": Clear(new[] { "TEMP", "TINT", "VIBRANCE", "SATURATION" }); for (int m = 0; m < 3; m++) { int mm = m; Clear(Engine.Hues.Select(h => mm + "X" + h)); } break;
-                case "GRADING": for (int z = 0; z < 3; z++) Clear(new[] { z + "GH", z + "GS", z + "GL" }); Clear(new[] { "BLEND", "BALANCE" }); break;
+                case "GRADING": for (int z = 0; z < 10; z++) Clear(new[] { z + "GH", z + "GS", z + "GL" }); Clear(new[] { "BLEND", "BALANCE" }); break;
                 case "MASK": recipe.Masks.Clear(); maskSel = 0; maskPick = true; break;
                 case "TONE FX": recipe.Look = -1; recipe.Mist = 0; Clear(new[] { "LOOKA", "FILA" }); break;
                 case "STYLE": recipe.Fx = 0; Clear(new[] { "FXA" }); break;
@@ -2025,6 +2025,7 @@ sealed class MainForm : Form
         Add(group == "SAVE" ? "RESET ALL" : "RESET", false, ResetGroup);
         switch (group)
         {
+            case "GRADING": Add("PRO", GradePro, TogglePro); break;
             case "LIGHTING":
                 Add("AUTO", true, Auto);
                 Add("CLIP", clipView, () => { clipView = !clipView; Sound.Play(clipView ? "unfold" : "fold"); Render(); Dirty(L.Panel); });
@@ -2378,8 +2379,44 @@ sealed class MainForm : Form
     // MARK: grading
 
     /// The three colour wheels one under the other (easier to aim than three small ones side by side).
+    bool GradePro => recipe["GPRO"] == 1;
+    /// GRADING PRO: 7 wheels (GLOBAL + 6 zones, kept at 3…9) instead of SHADOW / MID / HIGH (0…2), as on the phone.
+    void TogglePro()
+    {
+        bool on = !GradePro;
+        Step(on ? "unfold" : "fold", () => recipe["GPRO"] = on ? 1 : 0);
+        mode["GRADING"] = on ? 3 : 0; Glitch("tab0");
+    }
+
+    void GradePro7(PanelBuild b)
+    {
+        if (Mode < 3) mode["GRADING"] = 3;
+        int cur = Mode; float W = b.C * Q, gap = S(12f), d = MathF.Floor(Math.Min(S(132f), (W - gap * 2) / 3)), gapY = S(30f);
+        var names = new[] { "GLOBAL", "BLACK", "DARK", "SHADOW", "LIGHT", "HIGHLIGHT", "SPECULAR" };
+        float top0 = b.Y * Q + S(4f), side = (W - d * 3 - gap * 2) / 2;
+        for (int k = 0; k < 7; k++)
+        {
+            int z = k + 3, col = k == 0 ? 1 : (k - 1) % 3, row = k == 0 ? 0 : 1 + (k - 1) / 3;
+            var r = new RectangleF(side + col * (d + gap), top0 + row * (d + gapY), d, d);
+            b.Discs.Add((z, r));
+            b.Hits.Add(new Hit { R = RectangleF.Inflate(r, S(4f), S(2f)), Kind = Kind.Wheel, Zone = z, Len = d / Wheel.N * ((Wheel.N - 1) / 2f - 5) });
+            int w = EPix.W(names[k]), tx = Math.Clamp((int)Math.Round((r.X + d / 2) / Q) - w / 2, 0, b.C - w), ty = (int)Math.Ceiling((r.Bottom + S(6f)) / Q);
+            b.Body.Text(names[k], tx, ty, z == cur ? EPix.On : EPix.Mid);
+        }
+        b.Y = (int)Math.Ceiling((top0 + 3 * d + 3 * gapY) / Q) + 4;
+        int ci = cur - 3;
+        string info = $"{names[ci]}   HUE {recipe[cur + "GH"]}   SAT {recipe[cur + "GS"]}   LUM {recipe[cur + "GL"]}";
+        b.Body.Text(info, 0, b.Y, EPix.On); b.Y += 14;
+        nameW = Math.Max(EPix.W("BALANCE"), EPix.W(names[ci] + " LUM")) + 7;
+        Slider(b, new Param(names[ci] + " LUM", cur + "GL"));
+        Slider(b, new Param("BLEND", "BLEND", 0, 100));
+        Slider(b, new Param("BALANCE"));
+    }
+
     void Grade(PanelBuild b)
     {
+        if (GradePro) { GradePro7(b); return; }
+        if (Mode > 2) mode["GRADING"] = 0;
         int cur = Mode; float W = b.C * Q, d = MathF.Floor(Math.Min(S(170f), W * 0.46f)), gapY = S(14f);
         var names = new[] { "SHADOW", "MID", "HIGH" };
         float top0 = b.Y * Q + S(4f);
@@ -2535,7 +2572,7 @@ sealed class MainForm : Form
         {
             "CURVE" => Enumerable.Range(0, 4).Any(m => recipe.IsFree(m) || Any(Engine.Points.Select(p => m + "C" + p))),
             "COLOR" => Any(new[] { "TEMP", "TINT", "VIBRANCE", "SATURATION" }) || Enumerable.Range(0, 3).Any(m => Any(Engine.Hues.Select(h => m + "X" + h))),
-            "GRADING" => Any(new[] { "0GS", "1GS", "2GS", "0GL", "1GL", "2GL", "BLEND", "BALANCE" }),
+            "GRADING" => Any(Enumerable.Range(0, 10).SelectMany(z => new[] { z + "GS", z + "GL" }).Concat(new[] { "BLEND", "BALANCE" })),
             "MASK" => recipe.Masks.Count > 0,
             "TONE FX" => recipe.Look >= 0 || recipe.Mist > 0,
             "STYLE" => recipe.Fx > 0,
@@ -2687,7 +2724,7 @@ sealed class MainForm : Form
                 break;
             }
             case Kind.Wheel:
-                if (Mode != h.Zone) { mode["GRADING"] = h.Zone; Sound.Play("ball" + h.Zone); Dirty(L.Panel); }
+                if (Mode != h.Zone) { mode["GRADING"] = h.Zone; Sound.Play("ball" + h.Zone % 3); Dirty(L.Panel); }
                 v0 = recipe[h.Zone + "GS"]; a0 = recipe[h.Zone + "GH"];
                 break;
             case Kind.Crop: CropGrab(e.Location); break;

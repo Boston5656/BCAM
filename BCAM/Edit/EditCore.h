@@ -15,7 +15,9 @@ enum {
     EC_FREE = 63,            // 4 × 16 × (x, y), 0…1: a free curve per channel (RGB, R, G, B); x < 0 = no point.
                              // A channel with 2 or more points uses them instead of its five points.
     EC_LIGHTS = 191, EC_DARKS = 192,   // the upper and lower middle tones, −100…100
-    EC_COUNT = 193
+    EC_PRO = 193,            // 1: GRADING PRO — the seven wheels below are used instead of the three above
+    EC_PGRADE = 194,         // 7 × 3: global, black, dark, shadow, light, highlight, specular — hue, amount, brightness
+    EC_COUNT = 215
 };
 
 /// n³ RGBA floats, red fastest, in ordinary (sRGB) values.

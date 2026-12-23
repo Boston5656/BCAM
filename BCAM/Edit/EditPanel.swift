@@ -87,6 +87,8 @@ struct EPanel {
         case .light:
             add(&self, "AUTO", true) { m.auto() }
             add(&self, "CLIP", m.clipView) { m.toggleClip() }
+        case .grade:
+            add(&self, "PRO", m.gradePro) { m.togglePro() }
         case .curve:
             add(&self, "DONE", true) { m.group = .light; m.runGlitch("menu0"); Haptics.tick(); m.refresh() }
             let md = m.mode[.curve] ?? 0
@@ -383,17 +385,22 @@ struct EPanel {
     // MARK: grading
 
     private mutating func grade() {
-        let m = self.m, cur = m.mode[.grade] ?? 0
+        let m = self.m, cur = m.gradeZone, pro = m.gradePro
         let d: CGFloat = land ? 82 : 98, gap = (W - d * 3) / 2
-        let names = land ? ["SHADOW", "MID", "HIGH"] : ["SHADOW", "MIDTONE", "HIGHLIGHT"]
-        for z in 0..<3 {
-            let r = CGRect(x: CGFloat(z) * (d + gap), y: 4.5, width: d, height: d)
+        // normal: SHADOW / MID / HIGH in one row; PRO: GLOBAL on top, then the six zones dark → bright
+        let names: [String] = pro ? (land ? ["GLOBAL", "BLACK", "DARK", "SHADOW", "LIGHT", "HIGH", "SPEC"] : ["GLOBAL", "BLACK", "DARK", "SHADOW", "LIGHT", "HIGHLIGHT", "SPECULAR"])
+                                  : (land ? ["SHADOW", "MID", "HIGH"] : ["SHADOW", "MIDTONE", "HIGHLIGHT"])
+        let zones: [Int] = pro ? Array(3...9) : [0, 1, 2]
+        let rowRows = Int((d / Q).rounded(.up)) + 16
+        for (k, z) in zones.enumerated() {
+            let col = pro ? (k == 0 ? 1 : (k - 1) % 3) : k, row = pro ? (k == 0 ? 0 : 1 + (k - 1) / 3) : 0
+            let r = CGRect(x: CGFloat(col) * (d + gap), y: CGFloat(row * rowRows) * Q + 4.5, width: d, height: d)
             discs.append((z, r))
             hits.append(EHit(rect: r.insetBy(dx: -4, dy: 0), kind: .wheel(z, d / CGFloat(EWheel.n) * (CGFloat(EWheel.n - 1) / 2 - 5))))
-            let w = EPix.w(names[z]), x = max(0, min(C - w, Int((r.midX / Q).rounded()) - w / 2))
-            body.text(names[z], x, Int((d / Q).rounded(.up)) + 6, z == cur ? EPix.on : EPix.mid)
+            let w = EPix.w(names[k]), x = max(0, min(C - w, Int((r.midX / Q).rounded()) - w / 2))
+            body.text(names[k], x, row * rowRows + Int((d / Q).rounded(.up)) + 6, z == cur ? EPix.on : EPix.mid)
         }
-        y = Int((d / Q).rounded(.up)) + 16
+        y = (pro ? 3 : 1) * rowRows
         for p in EditGroup.grade.params { slider(p, m.key(p)) }
     }
 
@@ -417,7 +424,7 @@ struct EPanel {
             let k = q * 0.5
             c.fill(Path(ellipseIn: CGRect(x: r.minX + (CGFloat(x) + 0.5) * q - k, y: r.minY + (CGFloat(y) + 0.5) * q - k, width: k * 2, height: k * 2)), with: .color(col))
         }
-        if (m.mode[.grade] ?? 0) == z {                                // ring round the chosen wheel
+        if m.gradeZone == z {                                          // ring round the chosen wheel
             var p = Path()
             for y in 0..<EWheel.n { for x in 0..<EWheel.n {
                 let d = hypot(Double(x) - R, Double(y) - R)
@@ -523,7 +530,7 @@ struct EditPanelView: View {
                     f.v0 = m.recipe[m.key(EditGroup.curve.params[i])]
                 }
             case .wheel(let z, _):
-                if m.mode[.grade] ?? 0 != z { m.mode[.grade] = z; Haptics.tick(); Sounds.shared.safe("ball\(z)") }
+                if m.gradeZone != z { m.mode[.grade] = z; Haptics.tick(); Sounds.shared.safe("ball\(z % 3)") }
                 f.v0 = m.recipe["\(z)GS"]; f.a0 = m.recipe["\(z)GH"]
             default: break
             }

@@ -62,6 +62,16 @@ final class EditModel: ObservableObject {
     @Published var mode: [EditGroup: Int] = [:]
     @Published var point = 0                            // chosen point of the curve
     @Published var freeSel = 0                          // chosen point of a FREE curve
+    /// GRADING PRO: 7 wheels (GLOBAL + 6 zones, kept at 3…9) instead of SHADOW / MID / HIGH (0…2).
+    var gradePro: Bool { recipe["GPRO"] == 1 }
+    /// The chosen wheel, always one that is on show.
+    var gradeZone: Int { let z = mode[.grade] ?? 0; return gradePro ? (z < 3 ? 3 : z) : (z > 2 ? 0 : z) }
+    func togglePro() {
+        let on = !gradePro
+        step("tap") { $0["GPRO"] = on ? 1 : 0 }
+        mode[.grade] = on ? 3 : 0
+        runGlitch(on ? "unfold" : "fold")
+    }
     @Published var clipView = false                     // CLIP: blown whites lit red-orange, crushed blacks lit blue (screen only)
     func toggleClip() { clipView.toggle(); Haptics.tick(); Sounds.shared.safe(clipView ? "unfold" : "fold"); refresh() }
 
@@ -337,7 +347,7 @@ final class EditModel: ObservableObject {
     func key(_ p: EditParam) -> String {
         switch group {
         case .curve, .mix: return "\(mode[group] ?? 0)" + p.key
-        case .grade where p.key == "GL": return "\(mode[.grade] ?? 0)GL"
+        case .grade where p.key == "GL": return "\(gradeZone)GL"
         default: return p.key
         }
     }
@@ -374,7 +384,7 @@ final class EditModel: ObservableObject {
             switch self.group {
             case .curve: for m in 0..<4 { for p in EditParam.points { r.v["\(m)C\(p)"] = nil }; r.setFree(m, []) }
             case .mix: for m in 0..<3 { for p in EditParam.hueNames { r.v["\(m)X\(p)"] = nil } }
-            case .grade: for z in 0..<3 { for k in ["GH", "GS", "GL"] { r.v["\(z)\(k)"] = nil } }; r.v["BLEND"] = nil; r.v["BALANCE"] = nil
+            case .grade: for z in 0..<10 { for k in ["GH", "GS", "GL"] { r.v["\(z)\(k)"] = nil } }; r.v["BLEND"] = nil; r.v["BALANCE"] = nil
             case .look: r.look = nil; r.v["LOOKA"] = nil
             case .filter: r.mist = 0; r.v["FILA"] = nil
             case .fx: r.fx = 0; r.v["FXA"] = nil
