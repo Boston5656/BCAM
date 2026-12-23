@@ -106,7 +106,7 @@ final class Probe {
         self.tag = tag
         dir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
         let ver = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "0"
-        let badURL = dir?.appendingPathComponent("probe-\(tag)-\(ver).bad"), stepURL = dir?.appendingPathComponent("probe-\(tag).step")
+        let badURL = dir?.appendingPathComponent("probe2-\(tag)-\(ver).bad"), stepURL = dir?.appendingPathComponent("probe2-\(tag).step")
         var bad = Set((badURL.flatMap { try? String(contentsOf: $0, encoding: .utf8) } ?? "").split(separator: ",").map(String.init))
         if let last = stepURL.flatMap({ try? String(contentsOf: $0, encoding: .utf8) }), last != "done", !last.isEmpty {
             bad.insert(last); if let u = badURL { try? bad.sorted().joined(separator: ",").write(to: u, atomically: true, encoding: .utf8) }
@@ -118,7 +118,7 @@ final class Probe {
     func at(_ step: String) {
         trail.append(step.prefix(5).uppercased() + String(Int(Date().timeIntervalSince(t0) * 1000)))
         OSMKShare.log(tag, trail.joined(separator: " "))
-        if let u = dir?.appendingPathComponent("probe-\(tag).step") { try? step.write(to: u, atomically: false, encoding: .utf8) }
+        if let u = dir?.appendingPathComponent("probe2-\(tag).step") { try? step.write(to: u, atomically: false, encoding: .utf8) }
     }
     func off(_ step: String) -> Bool { skip.contains(step) }
 }
@@ -146,7 +146,7 @@ enum WidgetRender {
             screen(ctx, Double(scr.width), Double(scr.height), clockOnly ? 1.35 : 1.45, P) { a in
                 content(a, family, P)
                 if let n = probe.note { a.layer.text3(n, 3, Double(a.rows) - 7, P.red) }
-                probe.at("dots")
+                probe.at("light")
             }
         }
         ctx.restoreGState()
@@ -177,12 +177,14 @@ enum WidgetRender {
         guard let limg = L.ctx.makeImage(), let data = L.ctx.data else { return }
         let px = data.bindMemory(to: UInt8.self, capacity: cols * rows * 4)
         ctx.setFillColor(gray: 0, alpha: 1); ctx.fill(CGRect(x: 0, y: 0, width: w, height: h))
-        // unlit glass dots
-        let un = CGMutablePath()
-        for j in 0..<rows { for i in 0..<cols where px[(j * cols + i) * 4 + 3] <= 8 {
-            let r = p * 0.17; un.addEllipse(in: CGRect(x: ox + (Double(i) + 0.5) * p - r, y: oy + (Double(j) + 0.5) * p - r, width: r * 2, height: r * 2))
-        } }
-        ctx.setFillColor(red: 0.086, green: 0.086, blue: 0.086, alpha: 1); ctx.addPath(un); ctx.fillPath()
+        // unlit glass dots: one row is drawn as a path, then stamped down the screen (one path for every dot of a 4x4
+        // widget held tens of megabytes, more than iOS lets a widget have, and it was stopped there)
+        let rowPath = CGMutablePath(), r0 = p * 0.17
+        for i in 0..<cols { rowPath.addEllipse(in: CGRect(x: ox + (Double(i) + 0.5) * p - r0, y: (0.5) * p - r0, width: r0 * 2, height: r0 * 2)) }
+        ctx.setFillColor(red: 0.086, green: 0.086, blue: 0.086, alpha: 1)
+        for j in 0..<rows {
+            ctx.saveGState(); ctx.translateBy(x: 0, y: oy + Double(j) * p); ctx.addPath(rowPath); ctx.fillPath(); ctx.restoreGState()
+        }
         // glow: the layer blurred a little, under everything
         _ = limg
         if let blur = softGlow(px, cols, rows) {
@@ -190,9 +192,10 @@ enum WidgetRender {
             drawUp(ctx, blur, CGRect(x: ox, y: oy, width: Double(cols) * p, height: Double(rows) * p)); ctx.restoreGState()
         }
         for f in P.under { f(ctx, ox, oy, p) }
-        // lit dots, grouped by colour and brightness
+        // lit dots, grouped by colour and brightness, a row at a time so the paths stay small
+        for j in 0..<rows {
         var groups: [Int: (CGMutablePath, Double, Double, Double, Double)] = [:]
-        for j in 0..<rows { for i in 0..<cols {
+        for i in 0..<cols {
             let k = (j * cols + i) * 4, a = Double(px[k + 3]) / 255
             guard a > 0.04 else { continue }
             let r = Double(px[k]), g = Double(px[k + 1]), b = Double(px[k + 2]), m = max(r, g, b, 1)
@@ -205,9 +208,10 @@ enum WidgetRender {
             let e = groups[key] ?? (CGMutablePath(), nr, ng, nb, Double(lv) / 4)
             e.0.addEllipse(in: CGRect(x: ox + (Double(i) + 0.5) * p - rad, y: oy + (Double(j) + 0.5) * p - rad, width: rad * 2, height: rad * 2))
             groups[key] = e
-        } }
+        }
         for (_, e) in groups {
             ctx.setFillColor(red: e.1, green: e.2, blue: e.3, alpha: 0.35 + 0.65 * e.4); ctx.addPath(e.0); ctx.fillPath()
+        }
         }
         for f in P.over { f(ctx, ox, oy, p) }
         // the glass: a shadow under the upper lip and a faint reflection

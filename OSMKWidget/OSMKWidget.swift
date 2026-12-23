@@ -32,8 +32,8 @@ struct OSMKWidgetView: View {
     @Environment(\.widgetFamily) private var family
     var body: some View {
         GeometryReader { g in
-            if let img = WidgetRender.picture(size: g.size, family: family, cfg: entry.cfg, date: entry.date, scale: family == .systemLarge ? 1.5 : 2) {
-                Image(decorative: img, scale: family == .systemLarge ? 1.5 : 2).resizable().frame(width: g.size.width, height: g.size.height)
+            if let img = WidgetRender.picture(size: g.size, family: family, cfg: entry.cfg, date: entry.date, scale: 2) {
+                Image(decorative: img, scale: 2).resizable().frame(width: g.size.width, height: g.size.height)
             } else {
                 Text("OSUMIKA").font(.system(size: 12, weight: .bold, design: .monospaced)).foregroundStyle(.orange)
                     .frame(maxWidth: .infinity, maxHeight: .infinity).background(Color.black)
