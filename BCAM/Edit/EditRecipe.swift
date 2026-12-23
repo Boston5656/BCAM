@@ -186,7 +186,9 @@ enum EditEngine {
         var p = img
 
         // noise first, before anything makes it stronger
-        let nr = r["NOISE"], cn = r["COLOR NR"]
+        // the sliders are fine at the start and strong only near the end (as Safelight PC): value^1.6
+        func ease(_ v: Double) -> Double { v == 0 ? 0 : (v < 0 ? -1 : 1) * pow(abs(v), 1.6) }
+        let nr = Int((ease(Double(r["NOISE"]) / 100) * 100).rounded()), cn = Int((ease(Double(r["COLOR NR"]) / 100) * 100).rounded())
         if nr > 0 || cn > 0 {
             var q = gamma(p)
             if nr > 0 {
@@ -226,7 +228,7 @@ enum EditEngine {
         }
 
         // detail
-        let tex = Double(r["TEXTURE"]) / 100, cla = Double(r["CLARITY"]) / 100, sha = Double(r["SHARPEN"]) / 100, haze = Double(max(0, r["DEHAZE"])) / 100
+        let tex = ease(Double(r["TEXTURE"]) / 100), cla = ease(Double(r["CLARITY"]) / 100), sha = ease(Double(r["SHARPEN"]) / 100), haze = ease(Double(max(0, r["DEHAZE"])) / 100)
         if tex != 0 || cla != 0 || sha > 0 || haze > 0 {
             var q = gamma(p)
             let big = cla * 0.6 + haze * 0.25
@@ -256,7 +258,7 @@ enum EditEngine {
         if let id = r.look, let l = looks.first(where: { $0.id == id }), l.data != nil { p = mix(p, l.apply(p), Double(r["LOOKA", 100]) / 100, e) }
         if r.fx > 0 { p = mix(p, CameraModel.applyFX(p.cropped(to: e), level: r.fx), Double(r["FXA", 100]) / 100, e) }
 
-        let vig = CGFloat(r["VIGNETTE"]) / 100
+        let vig = CGFloat(ease(Double(r["VIGNETTE"]) / 100))
         if vig != 0 { p = vignette(p, vig, CGFloat(r["VIGS"]) / 100, CGFloat(r["VIGF"]) / 100, CGFloat(r["VIGR"]) / 100, e) }
         let gr = CGFloat(r["GRAIN"]) / 100
         if gr > 0 { p = grain(p, gr, CGFloat(r["GRAIN SIZE", 30]) / 100, e) }

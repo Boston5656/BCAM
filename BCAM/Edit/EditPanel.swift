@@ -409,10 +409,12 @@ final class EFinger {
     var axis = 0                // 0 not decided · 1 changes the value · 2 scrolls
     var v0 = 0, a0 = 0
     var scroll0: CGFloat = 0
+    var acc = 0.0, lastW: CGFloat = 0     // FINE: the value moved so far, and where the finger was (sideways)
+    var fine = 1                          // 1, 2, 4 or 10: how much finer than normal right now
     var kept = false            // undo step stored for this movement
     private var tapKey = "", tapAt = Date.distantPast
 
-    func reset() { if axis == 1 { Feel.shared.release() }; hit = nil; down = false; axis = 0; kept = false }
+    func reset() { if axis == 1 { Feel.shared.release() }; hit = nil; down = false; axis = 0; kept = false; acc = 0; lastW = 0; fine = 1 }
     func isDouble(_ k: String) -> Bool {
         let d = k == tapKey && Date().timeIntervalSince(tapAt) < 0.4
         tapKey = d ? "" : k; tapAt = Date()
@@ -440,7 +442,12 @@ struct EditPanelView: View {
                 .gesture(DragGesture(minimumDistance: 0)
                     .updating($touching) { _, st, _ in st = true }
                     .onChanged { v in move(v, p, s, maxScroll) }
-                    .onEnded { v in lift(v); f.reset(); if m.maskHold { m.maskHold = false } })
+                    .onEnded { v in lift(v); f.reset(); m.fineNote = nil; if m.maskHold { m.maskHold = false } })
+            if let t = m.fineNote {
+                Text(t).font(Theme.dot(10)).foregroundStyle(Theme.accent)
+                    .padding(.horizontal, 9).padding(.vertical, 4).background(Capsule().fill(Color.black.opacity(0.85)))
+                    .frame(width: size.width, alignment: .trailing).offset(y: -2).allowsHitTesting(false)
+            }
             if let t = p.thumbsTop, m.group == .gallery { GalleryStrip(m: m, land: land).frame(width: size.width + 8, height: max(0, room - t)).offset(x: -4, y: EPanel.headH + t) }
             else if let t = p.thumbsTop { ThumbStrip(m: m, land: land).frame(width: size.width + 8, height: max(0, room - t)).offset(x: -4, y: EPanel.headH + t) }
         }
@@ -486,7 +493,13 @@ struct EditPanelView: View {
         if f.axis == 2 { if maxScroll > 0 { scroll = max(0, min(maxScroll, f.scroll0 - d.height)) }; return }
         switch f.hit?.kind {
         case .slider(let pr, let k, let len):
-            let n = max(pr.lo, min(pr.hi, f.v0 + Int((d.width / max(1, len) * CGFloat(pr.hi - pr.lo)).rounded())))
+            // FINE: the further the finger moves off the bar (up or down), the finer it goes: 1/2, 1/4, 1/10
+            let off = abs(d.height)
+            let fine = off < 40 ? 1 : off < 90 ? 2 : off < 150 ? 4 : 10
+            if fine != f.fine { f.fine = fine; Haptics.tick(); m.fineNote = fine > 1 ? "FINE 1/\(fine)" : nil }
+            f.acc += Double((d.width - f.lastW) / max(1, len) * CGFloat(pr.hi - pr.lo)) / Double(fine)
+            f.lastW = d.width
+            let n = max(pr.lo, min(pr.hi, f.v0 + Int(f.acc.rounded())))
             let old = m.recipe[k, pr.def]
             guard n != old else { return }
             keep()

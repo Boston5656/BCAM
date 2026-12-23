@@ -150,6 +150,7 @@ sealed class MainForm : Form
     bool GroundMoving => frameClock.Elapsed.TotalMilliseconds - groundAt < GroundMs + 20;
     bool split, comparing, showIP;
     float zoom = 1; PointF pan;
+    float fineAcc, fineLast; int fineNow = 1;                  // FINE slider moves
     int glitch; DateTime glitchAt;
     string note = ""; DateTime noteAt = DateTime.MinValue;
     int renderTicket;
@@ -2627,7 +2628,7 @@ sealed class MainForm : Form
         if (e.Button == MouseButtons.Right) return;
         switch (h.Kind)
         {
-            case Kind.Slider: v0 = recipe[h.P.Key]; break;
+            case Kind.Slider: v0 = recipe[h.P.Key]; fineAcc = 0; fineLast = 0; fineNow = 1; break;
             case Kind.Curve:
             {
                 float side = h.Zone, wdt = h.R.Width;
@@ -2816,7 +2817,12 @@ sealed class MainForm : Form
             case Kind.Slider:
             {
                 var p = down.P; int def = down.Zone;
-                int n = Math.Clamp(v0 + (int)Math.Round(dx / Math.Max(1, down.Len) * (p.Hi - p.Lo)), p.Lo, p.Hi), old2 = recipe[p.Key];
+                // FINE: the further the pointer goes off the bar (up or down), the finer it moves: 1/2, 1/4, 1/10
+                float off = Math.Abs(dy) / S(1f);
+                int fine = off < 40 ? 1 : off < 90 ? 2 : off < 150 ? 4 : 10;
+                if (fine != fineNow) { fineNow = fine; note = fine > 1 ? "FINE 1/" + fine : ""; noteAt = DateTime.Now; Sound.Play("tab1"); Dirty(L.Photo); }
+                fineAcc += (dx - fineLast) / Math.Max(1, down.Len) * (p.Hi - p.Lo) / fine; fineLast = dx;
+                int n = Math.Clamp(v0 + (int)Math.Round(fineAcc), p.Lo, p.Hi), old2 = recipe[p.Key];
                 if (n == old2) return;
                 Keep();
                 int part = Math.Max(1, (p.Hi - p.Lo) / 50);
@@ -2871,6 +2877,7 @@ sealed class MainForm : Form
     protected override void OnMouseUp(MouseEventArgs e)
     {
         var h = down; down = null;
+        if (fineNow > 1) { fineNow = 1; note = ""; Dirty(L.Photo); }
         if (axis == 3 && h?.Key != null && h.Key.StartsWith("maskkind:"))
         {
             Cursor = Cursors.Default; axis = 0;

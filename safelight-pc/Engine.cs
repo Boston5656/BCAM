@@ -461,14 +461,16 @@ static class Engine
         });
     }
 
+    static float Ease(float v) => v == 0 ? 0 : MathF.Sign(v) * MathF.Pow(MathF.Abs(v), 1.6f);
+
     /// The whole edit, from an upright picture to the finished one.
     public static Pix Run(Pix src, Recipe r, IList<Look> looks, bool crop = true, Mark.Info mark = null)
     {
         var p = Geometry(src, r, crop);
         int L = Math.Max(p.W, p.H), w = p.W;
 
-        // noise first
-        int nr = r["NOISE"], cn = r["COLOR NR"];
+        // the sliders are fine at the start and strong only near the end (as on the phone): value^1.6
+        int nr = (int)MathF.Round(Ease(r["NOISE"] / 100f) * 100), cn = (int)MathF.Round(Ease(r["COLOR NR"] / 100f) * 100);
         if (nr > 0) Mix(p, Blur(p, Math.Max(1, (int)(L * 0.0009))), nr / 100f * 0.75f);
         if (cn > 0)
         {
@@ -487,7 +489,7 @@ static class Engine
         Table(p, TableA(r));
 
         // detail
-        float tex = r["TEXTURE"] / 100f, cla = r["CLARITY"] / 100f, sha = r["SHARPEN"] / 100f, haze = Math.Max(0, r["DEHAZE"]) / 100f;
+        float tex = Ease(r["TEXTURE"] / 100f), cla = Ease(r["CLARITY"] / 100f), sha = Ease(r["SHARPEN"] / 100f), haze = Ease(Math.Max(0, r["DEHAZE"]) / 100f);
         float big = cla * 0.6f + haze * 0.25f;
         if (big != 0) Crisp(p, Math.Max(2, (int)(L * 0.018)), big);
         if (tex != 0) Crisp(p, Math.Max(1, (int)(L * 0.0017)), tex * 1.2f);
@@ -519,7 +521,7 @@ static class Engine
         if (r.Look >= 0 && r.Look < looks.Count) Table(p, TableB(looks[r.Look], r["LOOKA"] / 100f));
         if (r.Fx > 0) { var q = p.Clone(); if (r.Fx <= 2) Pixel(q, r.Fx); else if (r.Fx == 5) Grain(q, 0.5f, 0.38f); else Tape.Run(q, r.Fx == 3); Mix(p, q, r["FXA"] / 100f); }
 
-        float vig = r["VIGNETTE"] / 100f;
+        float vig = Ease(r["VIGNETTE"] / 100f);
         if (vig != 0) Vignette(p, vig, r["VIGS"] / 100f, r["VIGF"] / 100f, r["VIGR"] / 100f);
         float gr = r["GRAIN"] / 100f;
         if (gr > 0) Grain(p, gr, r["GRAIN SIZE"] / 100f);
@@ -536,7 +538,7 @@ static class Engine
         var q = p.Clone();
         Table(q, TableA(mr));
         int L = Math.Max(p.W, p.H);
-        float cla = m.Set.GetValueOrDefault("CLARITY") / 100f, sha = m.Set.GetValueOrDefault("SHARPEN") / 100f, bl = m.Set.GetValueOrDefault("BLUR") / 100f;
+        float cla = Ease(m.Set.GetValueOrDefault("CLARITY") / 100f), sha = Ease(m.Set.GetValueOrDefault("SHARPEN") / 100f), bl = m.Set.GetValueOrDefault("BLUR") / 100f;
         if (cla != 0) Crisp(q, Math.Max(2, (int)(L * 0.018)), cla * 0.6f);
         if (sha > 0) Crisp(q, Math.Max(1, L / 2000), sha * 1.7f);
         if (bl > 0) q = Blur(q, Math.Max(1, (int)(L * 0.014 * bl * (0.4 + 0.6 * bl) / 1.7)));

@@ -65,6 +65,7 @@ final class EditModel: ObservableObject {
     @Published var ground = EditGround(rawValue: UserDefaults.standard.integer(forKey: "bcam.editGround")) ?? .black {
         didSet { UserDefaults.standard.set(ground.rawValue, forKey: "bcam.editGround") } }
     @Published var hidden = false                       // tools folded away, picture large
+    @Published var fineNote: String?                    // "FINE 1/4" while a slider is moved finely
     @Published private(set) var before: CGImage?        // the photo without the edit, always ready
     @Published var comparing = false                    // BEFORE instead of the result
     @Published var split = false                        // both at once
