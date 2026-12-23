@@ -3,7 +3,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 enum EditGroup: String, CaseIterable {
-    case light = "LIGHTING", color = "COLOR", curve = "CURVE", mix = "COLOR MIX", grade = "GRADING", mask = "MASK", detail = "DETAIL", effect = "EFFECTS",
+    case gallery = "GALLERY", light = "LIGHTING", color = "COLOR", curve = "CURVE", mix = "COLOR MIX", grade = "GRADING", mask = "MASK", detail = "DETAIL", effect = "EFFECTS",
          look = "LUT", filter = "FILTER", fx = "FX", crop = "CROP", mark = "WATERMARK", preset = "PRESETS"
 
     var params: [EditParam] {
@@ -20,18 +20,20 @@ enum EditGroup: String, CaseIterable {
         case .fx: return [EditParam("AMOUNT", "FXA", lo: 0, def: 100)]
         case .crop: return [EditParam("ANGLE", "ANG", lo: -450, hi: 450, div: 10)]
         case .mark: return [EditParam("SIZE", "MKS", lo: 0, def: 50)]
-        case .preset, .mask: return []
+        case .preset, .mask, .gallery: return []
         }
     }
     /// Every tool keeps its own sound.
     var sound: String {
         if self == .mask { return "menu13" }
-        return "menu\(Self.allCases.filter { $0 != .mask }.firstIndex(of: self) ?? 0)"
+        if self == .gallery { return "menu12" }
+        return "menu\(Self.allCases.filter { $0 != .mask && $0 != .gallery }.firstIndex(of: self) ?? 0)"
     }
     var modes: [String] {
         switch self {
         case .curve: return ["RGB", "RED", "GREEN", "BLUE"]
         case .mix: return ["HUE", "SAT", "LUM"]
+        case .gallery: return ["ALL", "CAMERA", "SAFELIGHT"]
         default: return []
         }
     }
@@ -86,6 +88,7 @@ final class EditModel: ObservableObject {
     @Published var presetSel: Int?
     static var clipboard: EditRecipe?
     private var wantsPick = false                       // another photo was asked for while this one has unsaved changes
+    private(set) var wantsShot: ShotRecord?             // a photo from GALLERY, waiting for SAVE / DISCARD of this one
     static var storedPresets: [EditRecipe] {
         UserDefaults.standard.data(forKey: "bcam.presets").flatMap { try? JSONDecoder().decode([EditRecipe].self, from: $0) } ?? []
     }
@@ -445,7 +448,13 @@ final class EditModel: ObservableObject {
     func choose() {
         if dirty { wantsPick = true; page = .leave; hidden = false; runGlitch("warn"); refresh() } else { cam?.pickPhotos(forEdit: true) }
     }
-    func stay() { wantsPick = false; page = .tools; Sounds.shared.safe("unfold") }
+    func stay() { wantsPick = false; wantsShot = nil; page = .tools; Sounds.shared.safe("unfold") }
+    /// GALLERY: go on with another photo of the OSUMIKA gallery, without leaving SAFELIGHT.
+    func goTo(_ r: ShotRecord) {
+        guard r.id != shot.id else { return }
+        guard cam?.canEdit(r) == true else { tell("PHOTOS ONLY", "no"); return }
+        if dirty { wantsShot = r; page = .leave; hidden = false; runGlitch("warn"); refresh() } else { cam?.switchEdit(to: r) }
+    }
 
     /// EXPORT: the picture as it is now, without saving it to Photos first.
     func export() {
@@ -488,6 +497,7 @@ final class EditModel: ObservableObject {
 
     func discard() {
         if wantsPick { wantsPick = false; page = .tools; cam?.pickPhotos(forEdit: true); return }
+        if let w = wantsShot { wantsShot = nil; cam?.switchEdit(to: w); return }
         Sounds.shared.safe("close"); cam?.closeEdit() }
     func stop() { closed = true }
 
@@ -511,7 +521,7 @@ final class EditModel: ObservableObject {
                     if newID != nil { cam.shots += 1; cam.save() } else { GalleryStore.shared.setLook(id, name) }
                     self.saved = r
                     Sounds.shared.safe("save")
-                    cam.closeEdit()
+                    if let w = self.wantsShot { self.wantsShot = nil; cam.switchEdit(to: w) } else { cam.closeEdit() }
                     cam.say(newID != nil ? "COPY SAVED" : "SAVED • ORIGINAL KEPT")
                 }
             }
@@ -559,6 +569,16 @@ extension CameraModel {
         if !UIAccessibility.isReduceMotionEnabled { e.hack = HackShot.take() }
         edit = e
         if e.hack == nil { letEditTurn() }
+    }
+
+    /// Another photo in the open SAFELIGHT (from its GALLERY): no intro, the same ground, still on GALLERY.
+    func switchEdit(to r: ShotRecord) {
+        guard let old = edit, canEdit(r) else { return }
+        old.stop()
+        let e = EditModel(shot: r, cam: self)
+        e.intro = false; e.ground = old.ground; e.group = .gallery; e.mode[.gallery] = old.mode[.gallery] ?? 0
+        edit = e
+        e.runGlitch("unfold")
     }
 
     /// EDIT works both ways, also from CAMERA mode (only after the torn page is gone, it must not turn half way).

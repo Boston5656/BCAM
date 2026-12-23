@@ -80,6 +80,8 @@ struct EPanel {
         let m = self.m
         if m.group == .preset {
             add(&self, "RESET ALL", false) { m.resetGroup() }
+        } else if m.group == .gallery {
+            add(&self, "+ PHOTOS", false) { m.choose() }                    // a photo that is not in the gallery yet
         } else { add(&self, "RESET", false) { m.resetGroup() } }
         switch m.group {
         case .light: add(&self, "AUTO", true) { m.auto() }
@@ -155,6 +157,9 @@ struct EPanel {
             for p in ps { slider(p, m.key(p)) }
         case .look:
             slider(ps[0], ps[0].key)
+            thumbsTop = CGFloat(y) * Q + 3
+        case .gallery:
+            tabs(g.modes, m.mode[g] ?? 0) { m.mode[g] = $0; m.runGlitch("tab\($0)"); Haptics.tick() }
             thumbsTop = CGFloat(y) * Q + 3
         case .filter:
             slider(ps[0], ps[0].key); y += 2
@@ -436,7 +441,8 @@ struct EditPanelView: View {
                     .updating($touching) { _, st, _ in st = true }
                     .onChanged { v in move(v, p, s, maxScroll) }
                     .onEnded { v in lift(v); f.reset(); if m.maskHold { m.maskHold = false } })
-            if let t = p.thumbsTop { ThumbStrip(m: m, land: land).frame(width: size.width + 8, height: max(0, room - t)).offset(x: -4, y: EPanel.headH + t) }
+            if let t = p.thumbsTop, m.group == .gallery { GalleryStrip(m: m, land: land).frame(width: size.width + 8, height: max(0, room - t)).offset(x: -4, y: EPanel.headH + t) }
+            else if let t = p.thumbsTop { ThumbStrip(m: m, land: land).frame(width: size.width + 8, height: max(0, room - t)).offset(x: -4, y: EPanel.headH + t) }
         }
         .frame(width: size.width, height: size.height, alignment: .topLeading)
         .onChange(of: m.group) { scroll = 0 }
@@ -520,6 +526,63 @@ struct EditPanelView: View {
         case .curve: let k = m.key(EditGroup.curve.params[m.point]); if f.isDouble(k), m.recipe[k] != 0 { m.step("zero") { $0[k] = 0 } }
         case .wheel(let z, _): if f.isDouble("w\(z)") { m.step("zero") { $0["\(z)GS"] = 0; $0["\(z)GH"] = 0 } }
         }
+    }
+}
+
+/// GALLERY: the OSUMIKA gallery inside SAFELIGHT; a tap goes on with that photo.
+private struct GalleryStrip: View {
+    @ObservedObject var m: EditModel
+    @ObservedObject private var store = GalleryStore.shared
+    let land: Bool
+
+    private var shots: [ShotRecord] {
+        let f = m.mode[.gallery] ?? 0
+        return store.items.filter { r in
+            r.cam != true && r.stereo == nil && (f == 0 || (f == 1 ? r.edit != true && r.lib != true : r.edit == true))
+        }
+    }
+
+    var body: some View {
+        let skin = ESkin(m.ground), list = shots
+        if list.isEmpty {
+            Canvas { ctx, size in
+                var px = EPix(Int(size.width / EPix.q), 9, skin)
+                let t = (m.mode[.gallery] ?? 0) == 2 ? "NO SAFELIGHT EDITS YET" : "NO PHOTOS YET"
+                px.text(t, (px.cols - EPix.w(t)) / 2, 1, EPix.mid); px.draw(ctx)
+            }.frame(height: 20).padding(.top, 10)
+        } else if land {
+            GeometryReader { g in
+                let w = (g.size.width - 8 - 16) / 3
+                ScrollViewReader { pr in
+                    ScrollView(.vertical, showsIndicators: false) {
+                        LazyVGrid(columns: [GridItem](repeating: GridItem(.fixed(w), spacing: 8), count: 3), spacing: 8) {
+                            ForEach(list) { r in cell(r, w, w, skin).id(r.id) }
+                        }
+                        .padding(4)
+                    }
+                    .onAppear { pr.scrollTo(m.shot.id, anchor: .center) }
+                }
+            }
+        } else {
+            ScrollViewReader { pr in
+                ScrollView(.horizontal, showsIndicators: false) {
+                    LazyHStack(spacing: 8) { ForEach(list) { r in cell(r, 96, 96, skin).id(r.id) } }.padding(4)
+                }
+                .onAppear { pr.scrollTo(m.shot.id, anchor: .center) }
+            }
+        }
+    }
+
+    private func cell(_ r: ShotRecord, _ w: CGFloat, _ h: CGFloat, _ skin: ESkin) -> some View {
+        let sel = r.id == m.shot.id
+        return AssetThumb(id: r.id, size: 240)
+            .frame(width: w, height: h).clipShape(RoundedRectangle(cornerRadius: 6))
+            .overlay { if sel { RoundedRectangle(cornerRadius: 8).strokeBorder(skin.on, lineWidth: 2).padding(-3) } }
+            .overlay(alignment: .topTrailing) { if r.edit == true { Circle().fill(skin.on).frame(width: 6, height: 6).padding(5) } }
+            .padding(3)
+            .contentShape(Rectangle())
+            .onTapGesture { Haptics.tap(); m.goTo(r) }
+            .accessibilityLabel("Photo \(r.number)")
     }
 }
 
