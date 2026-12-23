@@ -11,6 +11,8 @@ struct OSMKProvider: AppIntentTimelineProvider {
     func placeholder(in context: Context) -> OSMKEntry { OSMKEntry(date: Date(), cfg: OSMKConfig()) }
     func snapshot(for configuration: OSMKConfig, in context: Context) async -> OSMKEntry { OSMKEntry(date: Date(), cfg: configuration) }
     func timeline(for configuration: OSMKConfig, in context: Context) async -> Timeline<OSMKEntry> {
+        let tg = context.family == .systemLarge ? "L" : context.family == .systemMedium ? "M" : "S"
+        OSMKShare.log(tg, "TIMELINE \(Int(context.displaySize.width)) \(Int(context.displaySize.height))")
         // one still picture per minute for the next hour; iOS asks again after that
         let now = Date(), start = Date(timeIntervalSinceReferenceDate: (now.timeIntervalSinceReferenceDate / 60).rounded(.down) * 60)
         // Only what moves with the minute gets a picture per minute, and never more than 30 at once: each picture is drawn

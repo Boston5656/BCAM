@@ -114,7 +114,10 @@ final class Probe {
         skip = bad
         if !bad.isEmpty { note = "SKIP " + bad.sorted().joined(separator: " ").uppercased() }
     }
+    private let t0 = Date(); private var trail: [String] = []
     func at(_ step: String) {
+        trail.append(step.prefix(5).uppercased() + String(Int(Date().timeIntervalSince(t0) * 1000)))
+        OSMKShare.log(tag, trail.joined(separator: " "))
         if let u = dir?.appendingPathComponent("probe-\(tag).step") { try? step.write(to: u, atomically: false, encoding: .utf8) }
     }
     func off(_ step: String) -> Bool { skip.contains(step) }

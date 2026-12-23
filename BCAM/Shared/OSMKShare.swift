@@ -50,4 +50,15 @@ enum OSMKShare {
             .flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: String] } ?? [:]
         return (img, info)
     }
+
+    /// A short line per widget size saying how far its last picture got (shown under VERSION in the app).
+    static func log(_ tag: String, _ line: String) {
+        guard let dir = folder else { return }
+        try? line.write(to: dir.appendingPathComponent("widget_\(tag).txt"), atomically: false, encoding: .utf8)
+    }
+    static func logs() -> String {
+        guard let dir = folder else { return "NO GROUP" }
+        return ["S", "M", "L"].map { t in t + " " + ((try? String(contentsOf: dir.appendingPathComponent("widget_\(t).txt"), encoding: .utf8)) ?? "-") }
+            .joined(separator: " - ")
+    }
 }

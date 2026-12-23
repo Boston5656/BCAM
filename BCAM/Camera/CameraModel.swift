@@ -681,8 +681,8 @@ final class CameraModel: NSObject, ObservableObject {
         case "NAME": askText("NAME")
         case "ABOUT":
             let route = device?.isVirtualDevice == true ? "MULTI" : "LOCKED"
-            toast = "V\(Self.version) • \(route) • \(Self.mpOf(photoOut.maxPhotoDimensions))MP"
-            DispatchQueue.main.asyncAfter(deadline: .now() + 5) { self.toast = "" }
+            toast = "V\(Self.version) • \(route) • \(Self.mpOf(photoOut.maxPhotoDimensions))MP • WIDGET " + OSMKShare.logs()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 15) { self.toast = "" }
         default: openOptions(t)
         }
         Haptics.tap()
