@@ -1213,74 +1213,187 @@ sealed class MainForm : Form
         g.Restore(st);
     }
 
+    // MARK: BACKUP, tablet layout: FROM / SAVE TO / DISK on top, NOW and the count in the middle, arrivals and history below
+
+    /// A dark glass card, as the phone's displays: black border and the hard white lip under it.
+    void Card(Graphics g, RectangleF r, float rad)
+    {
+        using (var lip = Round(new RectangleF(r.X, r.Y + S(1.5f), r.Width, r.Height), rad)) using (var b = new SolidBrush(Color.FromArgb(150, 255, 255, 255))) g.FillPath(b, lip);
+        using (var path = Round(r, rad))
+        {
+            using (var b = new SolidBrush(Color.FromArgb(4, 4, 4))) g.FillPath(b, path);
+            using var pen = new Pen(Color.FromArgb(180, 0, 0, 0), S(1f)); g.DrawPath(pen, path);
+        }
+    }
+
+    void LedDots(Graphics g, float x, float y, float w, float frac, Color c, float r)
+    {
+        float step = r * 3.2f; int n = Math.Max(4, (int)(w / step)), lit = (int)Math.Round(Math.Clamp(frac, 0, 1) * n);
+        using var on = new SolidBrush(c); using var off = new SolidBrush(Color.FromArgb(38, 38, 38));
+        for (int i = 0; i < n; i++) g.FillEllipse(i < lit ? on : off, x + i * step + step / 2 - r, y - r, r * 2, r * 2);
+    }
+
+    RectangleF BigPill(Graphics g, RectangleF r, string t, bool on, Action a)
+    {
+        using (var lip = Round(new RectangleF(r.X, r.Y + S(1.5f), r.Width, r.Height), r.Height / 2)) using (var b = new SolidBrush(Color.FromArgb(150, 255, 255, 255))) g.FillPath(b, lip);
+        using (var path = Round(r, r.Height / 2))
+        {
+            using (var b = new SolidBrush(on ? Led : Color.FromArgb(6, 6, 6))) g.FillPath(b, path);
+            using var pen = new Pen(Color.FromArgb(180, 0, 0, 0), S(1f)); g.DrawPath(pen, path);
+        }
+        Dots.Center(g, t, r, P(r.Height > S(40f) ? 1.8f : 1.3f), on ? Color.FromArgb(20, 12, 4) : Led);
+        hits.Add(new Hit { R = r, Click = () => { Sound.Play("tab1"); a(); Invalidate(); } });
+        return r;
+    }
+
     void DrawBackup(Graphics g, RectangleF s)
     {
-        float pad = S(30f), hp = P(1.8f), y = s.Y + S(26f), x = s.X + pad, w = s.Width - pad * 2;
-        Dots.Draw(g, "BACKUP", x, y, hp, InkOn);
-        SmallPill(g, s.Right - pad - Dots.Width("EDIT", P(1.25f)) - S(22f), y + Dots.Height(hp) / 2, "EDIT", false, () => ShowScreen("edit"));
-        y += Dots.Height(hp) + S(26f);
-
-        // state
+        float pad = S(20f), gap = S(16f), x0 = s.X + pad, w = s.Width - pad * 2, y = s.Y + S(18f);
+        float lp = P(1.25f), lh = Dots.Height(lp), sp = P(1.05f);
         bool lk = link.Link != null, lost = !lk && link.LostPhone.Length > 0;
-        string state = link.Busy ? "● RECEIVING FROM " + link.Phone.ToUpperInvariant() : lk ? "● " + link.Link.Device.ToUpperInvariant() + " • LINKED" : lost ? "○ " + link.LostPhone.ToUpperInvariant() + " • LINK LOST • WAITING FOR IT" : "○ WAITING FOR THE IPHONE";
-        Dots.Draw(g, state, x, y, P(1.6f), link.Busy ? Green : lk ? Green : lost ? Led : InkDim);
-        y += Dots.Height(P(1.6f)) + S(18f);
 
-        // progress: a row of LED dots
-        float frac = link.Total > 0 ? Math.Clamp(link.Index / (float)link.Total, 0, 1) : 0;
-        int n = Math.Max(20, (int)(w / S(9f))); float step = w / n, rr = S(2.6f);
-        int lit = (int)Math.Round(frac * n);
-        using (var on = new SolidBrush(link.Busy || frac >= 1 ? Green : InkOn)) using (var off = new SolidBrush(Color.FromArgb(34, 34, 34)))
-            for (int i = 0; i < n; i++) g.FillEllipse(i < lit ? on : off, x + i * step + step / 2 - rr, y - rr, rr * 2, rr * 2);
-        y += S(20f);
-        string nums = link.Total > 0 ? $"{link.Index:N0} / {link.Total:N0} CHECKED • {link.NewFiles:N0} NEW • {link.Bytes / 1048576.0:0.0} MB" : link.NewFiles > 0 ? $"{link.NewFiles:N0} NEW • {link.Bytes / 1048576.0:0.0} MB" : "NOTHING RECEIVED YET";
-        if (link.Busy && link.Speed > 0) nums += $" • {link.Speed:0.0} MB/S";
-        Dots.Draw(g, nums, x, y, P(1.3f), InkMid);
-        y += Dots.Height(P(1.3f)) + S(10f);
-        if (link.Now.Length > 0) { Dots.Draw(g, "NOW  " + Dots.Fit(link.Now.ToUpperInvariant(), w - S(60f), P(1.3f)), x, y, P(1.3f), InkDim); }
-        y += Dots.Height(P(1.3f)) + S(30f);
+        // header
+        float hp = P(1.8f);
+        Dots.Draw(g, "BACKUP", x0, y, hp, Led);
+        float hx = x0 + Dots.Width("BACKUP", hp) + S(16f), hy = y + Dots.Height(hp) / 2;
+        string st = link.Busy ? "RECEIVING" : lk ? "LINKED" : lost ? "LINK LOST • WAITING FOR IT" : "WAITING FOR THE IPHONE";
+        var stc = link.Busy || lk ? Green : lost ? Led : InkDim;
+        using (var b = new SolidBrush(stc)) g.FillEllipse(b, hx, hy - S(4f), S(8f), S(8f));
+        Dots.Draw(g, st, hx + S(14f), hy - lh / 2, lp, stc);
+        SmallPill(g, s.Right - pad - Dots.Width("EDIT", P(1.25f)) - S(22f), hy, "EDIT", false, () => ShowScreen("edit"));
+        y += Dots.Height(hp) + S(18f);
 
-        // where it goes + how the phone finds this PC
-        float colW = (w - S(30f)) / 2, x2 = x + colW + S(30f), y0 = y, lp = P(1.3f), lh = Dots.Height(lp) + S(12f);
-        Dots.Draw(g, "SAVE TO", x, y, lp, InkDim); y += lh;
-        Dots.Draw(g, Dots.Fit(store.Root.Length == 0 ? "NOT CHOSEN" : store.Root.ToUpperInvariant(), colW, lp), x, y, lp, InkOn); y += lh + S(4f);
-        var r1 = SmallPill(g, x, y + S(11f), "CHANGE", store.Root.Length == 0, ChooseFolder);
-        SmallPill(g, r1.Right + S(8f), y + S(11f), "OPEN", false, () => { if (store.Root.Length > 0) try { Process.Start(new ProcessStartInfo(store.Root) { UseShellExecute = true }); } catch { } });
-        float yb = y + S(40f);
-        y = y0;
-        Dots.Draw(g, "THIS PC", x2, y, lp, InkDim); y += lh;
-        Dots.Draw(g, Environment.MachineName.ToUpperInvariant() + " • PORT " + LinkServer.Port, x2, y, lp, InkOn); y += lh;
-        Dots.Draw(g, "IP " + (showIP ? LinkServer.Address() : "• • • •"), x2, y, lp, InkOn); y += lh - S(6f);
-        var ipk = SmallPill(g, x2, y + S(11f), showIP ? "HIDE IP" : "SHOW IP", showIP, ToggleIP);
-        SmallPill(g, ipk.Right + S(8f), y + S(11f), "SHOW QR", false, () => { qrShow = true; qrAt = DateTime.Now; Sound.Play("unfold"); });
-        y = Math.Max(yb, y + S(40f));
-
-        // the linked phone: start / stop from here
-        if (link.Link != null)
+        // row 1: FROM · SAVE TO · DISK
+        float h1 = S(116f), cw = (w - gap * 2) / 3;
+        var c1 = new RectangleF(x0, y, cw, h1); var c2 = new RectangleF(x0 + cw + gap, y, cw, h1); var c3 = new RectangleF(x0 + (cw + gap) * 2, y, cw, h1);
+        foreach (var c in new[] { c1, c2, c3 }) Card(g, c, S(16f));
+        float ix = S(16f), ty = S(14f);
+        void Head(RectangleF c, string t, Color? led)
         {
-            if (phonePick.Length > 0) { Dots.Draw(g, "PHONE HAS PICKED: " + phonePick.ToUpperInvariant(), x, y, lp, Led); y += lh; }
-            var b1 = SmallPill(g, x, y + S(11f), "BACKUP NOW", !link.Busy, () => link.Link?.Send(new { t = "cmd", @do = "backup" }));
-            SmallPill(g, b1.Right + S(8f), y + S(11f), "STOP", false, () => link.Link?.Send(new { t = "cmd", @do = "stop" }));
-            y += S(36f);
+            Dots.Draw(g, t, c.X + ix, c.Y + ty, sp, InkDim);
+            if (led is Color lc) using (var b = new SolidBrush(lc)) g.FillEllipse(b, c.Right - S(22f), c.Y + ty, S(7f), S(7f));
         }
-        // how + QR for the phone
-        Dots.Draw(g, "ON THE IPHONE: OSUMIKA → FILE → BACKUP • OR SHOW QR HERE AND SCAN IT • KEEP THE APP OPEN", x, y, P(1.15f), InkDim);
-        y += S(34f);
+        Head(c1, "FROM", link.Busy || lk ? Green : lost ? Led : Color.FromArgb(70, 70, 70));
+        string phone = lk ? link.Link.Device : link.Busy ? link.Phone : lost ? link.LostPhone : "NO IPHONE YET";
+        Dots.Draw(g, Dots.Fit(phone.ToUpperInvariant(), cw - ix * 2, P(1.6f)), c1.X + ix, c1.Y + S(34f), P(1.6f), InkOn);
+        string sub = link.Busy && link.Speed > 0 ? $"OSUMIKA • {link.Speed:0.0} MB/S" : showIP ? "IP " + LinkServer.Address() : lk ? "OSUMIKA • LINKED" : "OSUMIKA → FILE → BACKUP, OR SCAN THE QR";
+        Dots.Draw(g, Dots.Fit(sub, cw - ix * 2, sp), c1.X + ix, c1.Y + S(60f), sp, Led);
+        var k1 = SmallPill(g, c1.X + ix, c1.Bottom - S(22f), "SHOW QR", false, () => { qrShow = true; qrAt = DateTime.Now; Sound.Play("unfold"); });
+        SmallPill(g, k1.Right + S(8f), c1.Bottom - S(22f), showIP ? "HIDE IP" : "SHOW IP", showIP, ToggleIP);
 
-        // the last ones that came in
-        Dots.Draw(g, "JUST ARRIVED", x, y, lp, InkDim); y += lh;
-        float tw = S(132f), th = S(99f), gap = S(10f);
-        if (recent.Count == 0) { Dots.Draw(g, "NONE YET", x, y, lp, InkDim); return; }
-        int fit = Math.Max(1, (int)((w + gap) / (tw + gap)));
-        using var rim = new SolidBrush(Rim);
-        for (int i = 0; i < Math.Min(fit, recent.Count) && y + th < s.Bottom - S(10f); i++)
+        Head(c2, "SAVE TO", store.Root.Length > 0 ? Green : Red);
+        Dots.Draw(g, Dots.Fit(store.Root.Length == 0 ? "NOT CHOSEN" : Path.GetFileName(store.Root.TrimEnd('\\', '/')).ToUpperInvariant(), cw - ix * 2, P(1.6f)), c2.X + ix, c2.Y + S(34f), P(1.6f), InkOn);
+        Dots.Draw(g, Dots.Fit(store.Root.Length == 0 ? "PICK A FOLDER FOR THE PHOTOS" : store.Root.ToUpperInvariant(), cw - ix * 2, sp), c2.X + ix, c2.Y + S(60f), sp, Led);
+        var k2 = SmallPill(g, c2.X + ix, c2.Bottom - S(22f), "CHANGE", store.Root.Length == 0, ChooseFolder);
+        SmallPill(g, k2.Right + S(8f), c2.Bottom - S(22f), "OPEN", false, () => { if (store.Root.Length > 0) try { Process.Start(new ProcessStartInfo(store.Root) { UseShellExecute = true }); } catch { } });
+
+        Head(c3, "DISK", null);
+        long free = 0, size = 0;
+        try { if (store.Root.Length > 0) { var di = new DriveInfo(Path.GetPathRoot(store.Root)); free = di.AvailableFreeSpace; size = di.TotalSize; } } catch { }
+        Dots.Draw(g, size > 0 ? $"{free / 1073741824.0:0} GB FREE" : "—", c3.X + ix, c3.Y + S(34f), P(1.6f), InkOn);
+        Dots.Draw(g, size > 0 ? $"USED {(size - free) * 100 / Math.Max(1, size)} % OF {size / 1073741824.0:0} GB" : "", c3.X + ix, c3.Y + S(60f), sp, Led);
+        LedDots(g, c3.X + ix, c3.Bottom - S(22f), cw - ix * 2, size > 0 ? (size - free) / (float)size : 0, (size > 0 && free < size / 10) ? Red : Green, S(1.8f));
+        y += h1 + gap;
+
+        // row 3 (bottom) first, so the middle takes what is left
+        float h3 = Math.Max(S(170f), (s.Bottom - y) * 0.34f), yb = s.Bottom - pad - h3;
+        float hm = yb - gap - y;
+
+        // row 2: NOW · count
+        float nw = (w - gap) * 0.4f;
+        var cn = new RectangleF(x0, y, nw, hm); var cc = new RectangleF(x0 + nw + gap, y, w - nw - gap, hm);
+        Card(g, cn, S(18f)); Card(g, cc, S(18f));
+        Head(cn, "NOW", link.Busy ? Led : null);
+        var img = new RectangleF(cn.X + ix, cn.Y + S(32f), cn.Width - ix * 2, cn.Height - S(32f) - S(62f));
+        if (recent.Count > 0)
         {
-            var cr = new RectangleF(x + i * (tw + gap), y, tw, th);
-            using (var path = Round(RectangleF.Inflate(cr, S(1f), S(1f)), S(12f))) g.FillPath(rim, path);
-            var c = Cell(recent[i], (int)tw, (int)th);
-            if (c != null) g.DrawImageUnscaled(c, (int)cr.X, (int)cr.Y);
-            var p = recent[i];
+            var c = Cell(recent[0], (int)img.Width, (int)img.Height);
+            if (c != null) { var stc2 = g.Save(); using (var clip = Round(img, S(12f))) g.SetClip(clip); g.DrawImageUnscaled(c, (int)img.X, (int)img.Y); g.Restore(stc2); }
+            else using (var path = Round(img, S(12f))) using (var b = new SolidBrush(Color.FromArgb(14, 14, 14))) g.FillPath(b, path);
+            var rp = recent[0];
+            hits.Add(new Hit { R = img, Click = () => { int k = files.IndexOf(rp); if (k >= 0) { Open(k); screen = "edit"; Invalidate(); } } });
+        }
+        else using (var path = Round(img, S(12f))) using (var b = new SolidBrush(Color.FromArgb(14, 14, 14))) g.FillPath(b, path);
+        string nowName = link.Now.Length > 0 ? link.Now : recent.Count > 0 ? Path.GetFileName(recent[0]) : "—";
+        Dots.Draw(g, Dots.Fit(nowName.ToUpperInvariant(), img.Width * 0.7f, P(1.5f)), cn.X + ix, img.Bottom + S(12f), P(1.5f), Led);
+        if (link.FileSize > 0) { var t = $"{link.FileSize / 1048576.0:0.0} MB"; Dots.Draw(g, t, cn.Right - ix - Dots.Width(t, P(1.5f)), img.Bottom + S(12f), P(1.5f), InkOn); }
+        LedDots(g, cn.X + ix, cn.Bottom - S(16f), cn.Width - ix * 2, link.FileSize > 0 ? link.FileGot / (float)link.FileSize : 0, Led, S(1.6f));
+
+        // the count
+        float cx = cc.X + S(22f), cwid = cc.Width - S(44f), yy = cc.Y + ty;
+        Dots.Draw(g, link.Busy ? "BACKING UP • " + link.Phone.ToUpperInvariant() : link.State.Length > 0 ? "LAST TIME: " + link.State.ToUpperInvariant() : "READY", cx, yy, sp, InkDim);
+        var kn = $"FOLDER KNOWS {store.Known:N0} FILES";
+        Dots.Draw(g, kn, cc.Right - S(22f) - Dots.Width(kn, sp), yy, sp, InkDim);
+        yy += S(26f);
+        float bp = P(Math.Clamp(hm / 70f, 3.2f, 6.5f));
+        string big = link.Total > 0 ? link.Index.ToString("N0") : link.NewFiles.ToString("N0");
+        Dots.Draw(g, big, cx, yy, bp, Led);
+        yy += Dots.Height(bp) + S(12f);
+        float mp = P(2.2f);
+        Dots.Draw(g, link.Total > 0 ? "/ " + link.Total.ToString("N0") : "NEW", cx, yy, mp, InkMid);
+        float frac = link.Total > 0 ? Math.Clamp(link.Index / (float)link.Total, 0, 1) : 0;
+        var pc = $"{(int)(frac * 100)} %";
+        Dots.Draw(g, pc, cc.Right - S(22f) - Dots.Width(pc, mp), yy, mp, Led);
+        yy += Dots.Height(mp) + S(16f);
+        LedDots(g, cx, yy, cwid, frac, link.State == "done" && !link.Busy ? Green : Led, S(2.2f));
+        yy += S(18f);
+        string spd = link.Busy && link.Speed > 0 ? $"{link.Speed:0.0} MB/S" : $"{link.NewFiles:N0} NEW • {link.Bytes / 1048576.0:0.0} MB";
+        Dots.Draw(g, spd, cx, yy, P(1.5f), InkOn);
+        if (link.Busy && link.Speed > 0 && link.Index > 0 && link.Total > link.Index)
+        {
+            double secs = (link.Total - link.Index) * (link.Bytes / (double)link.Index) / (link.Speed * 1048576.0);
+            var left = secs < 90 ? $"ABOUT {Math.Max(1, (int)secs)} SEC LEFT" : secs < 5400 ? $"ABOUT {(int)(secs / 60)} MIN LEFT" : $"ABOUT {secs / 3600:0.0} HR LEFT";
+            Dots.Draw(g, left, cc.Right - S(22f) - Dots.Width(left, P(1.5f)), yy, P(1.5f), InkOn);
+        }
+        yy += S(28f);
+        if (phonePick.Length > 0) { Dots.Draw(g, Dots.Fit("PHONE HAS PICKED: " + phonePick.ToUpperInvariant(), cwid, sp), cx, yy, sp, Led); }
+        Dots.Draw(g, "UNFINISHED FILES WAIT AS .PART • A STOPPED BACKUP GOES ON FROM THE SAME PHOTO", cx, cc.Bottom - S(78f), sp, InkDim);
+        // keys: the linked phone starts, pauses and stops from here
+        float kh = S(46f), kw = (cwid - S(24f)) / 3, ky = cc.Bottom - S(18f) - kh;
+        if (link.Busy)
+        {
+            BigPill(g, new RectangleF(cx, ky, kw, kh), "PAUSE", true, () => link.Link?.Send(new { t = "cmd", @do = "pause" }));
+            BigPill(g, new RectangleF(cx + kw + S(12f), ky, kw, kh), "STOP", false, () => link.Link?.Send(new { t = "cmd", @do = "stop" }));
+        }
+        else
+        {
+            bool again = link.State == "paused" || link.State == "lost";
+            BigPill(g, new RectangleF(cx, ky, kw, kh), again ? "RESUME" : "BACKUP NOW", lk, () => link.Link?.Send(new { t = "cmd", @do = again ? "resume" : "backup" }));
+            BigPill(g, new RectangleF(cx + kw + S(12f), ky, kw, kh), "STOP", false, () => link.Link?.Send(new { t = "cmd", @do = "stop" }));
+        }
+        BigPill(g, new RectangleF(cx + (kw + S(12f)) * 2, ky, kw, kh), "OPEN FOLDER", false, () => { if (store.Root.Length > 0) try { Process.Start(new ProcessStartInfo(store.Root) { UseShellExecute = true }); } catch { } });
+
+        // row 3: just arrived · history
+        float aw = (w - gap) * 0.66f;
+        var ca = new RectangleF(x0, yb, aw, h3); var ch = new RectangleF(x0 + aw + gap, yb, w - aw - gap, h3);
+        Card(g, ca, S(18f)); Card(g, ch, S(18f));
+        Head(ca, "JUST ARRIVED", null);
+        var nt = "NEWEST →"; Dots.Draw(g, nt, ca.Right - ix - Dots.Width(nt, sp), ca.Y + ty, sp, InkDim);
+        float th = h3 - S(68f), tw = th * 0.9f, tg = S(10f);
+        if (recent.Count == 0) Dots.Draw(g, "NONE YET", ca.X + ix, ca.Y + S(40f), lp, InkDim);
+        int fit = Math.Max(1, (int)((ca.Width - ix * 2 + tg) / (tw + tg))), shown = Math.Min(fit, recent.Count);
+        for (int i = 0; i < shown; i++)
+        {
+            var p = recent[shown - 1 - i];                    // oldest left, newest right
+            var cr = new RectangleF(ca.X + ix + i * (tw + tg), ca.Y + S(34f), tw, th);
+            var c = Cell(p, (int)tw, (int)th);
+            if (c != null) { var stc3 = g.Save(); using (var clip = Round(cr, S(9f))) g.SetClip(clip); g.DrawImageUnscaled(c, (int)cr.X, (int)cr.Y); g.Restore(stc3); }
+            else using (var path = Round(cr, S(9f))) using (var b = new SolidBrush(Color.FromArgb(14, 14, 14))) g.FillPath(b, path);
+            if (i == shown - 1) using (var pen = new Pen(Led, S(2f))) using (var path = Round(RectangleF.Inflate(cr, S(3f), S(3f)), S(11f))) g.DrawPath(pen, path);
+            Dots.Draw(g, Dots.Fit(Path.GetFileNameWithoutExtension(p).ToUpperInvariant(), tw, P(0.9f)), cr.X, cr.Bottom + S(8f), P(0.9f), InkDim);
             hits.Add(new Hit { R = cr, Click = () => { int k = files.IndexOf(p); if (k >= 0) { Open(k); screen = "edit"; Invalidate(); } } });
+        }
+        Head(ch, "HISTORY", null);
+        var hist = store.History(Math.Max(1, (int)((h3 - S(40f)) / S(40f))));
+        if (hist.Count == 0) Dots.Draw(g, "NOTHING YET", ch.X + ix, ch.Y + S(40f), lp, InkDim);
+        float hy2 = ch.Y + S(38f);
+        foreach (var (when, what) in hist)
+        {
+            var col = what.StartsWith("DONE") ? Green : Led;
+            using (var b = new SolidBrush(col)) g.FillEllipse(b, ch.X + ix, hy2 + S(3f), S(7f), S(7f));
+            Dots.Draw(g, when, ch.X + ix + S(16f), hy2, lp, InkOn);
+            Dots.Draw(g, Dots.Fit(what, ch.Width - ix * 2 - S(16f), sp), ch.X + ix + S(16f), hy2 + lh + S(6f), sp, col);
+            hy2 += S(40f);
         }
     }
 

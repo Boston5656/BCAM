@@ -151,16 +151,29 @@ final class LinkWire {
 final class BackupJob: ObservableObject {
     enum Scope: Hashable { case all, album(String), albums([String]), picked([String]) }
     @Published private(set) var running = false
+    @Published private(set) var paused = false              // PAUSE pressed: RESUME goes on from the same photo
     @Published private(set) var line = "READY"
     @Published private(set) var done = 0
     @Published private(set) var skipped = 0
     @Published private(set) var failed = 0
     @Published private(set) var total = 0
+    @Published private(set) var index = 0                   // how far through the list (sent + already there)
     @Published private(set) var current = ""
+    @Published private(set) var currentID: String?          // the photo going over now (for the big picture)
+    @Published private(set) var fileFrac = 0.0              // how much of that file is over
+    @Published private(set) var fileSize: Int64 = 0
+    @Published private(set) var recent: [String] = []        // the last photos sent, newest last (the film strip)
     @Published private(set) var bytes: Int64 = 0
+    @Published private(set) var speed = 0.0                  // bytes a second, smoothed
     @Published private(set) var pcName = ""
     @Published private(set) var dest = ""
-    private var stopAsked = false
+    @Published private(set) var via = ""
+    private var stopAsked = false, pauseAsked = false
+    private var last: (LinkPC, Scope)?
+    private var tick = (Date(), Int64(0))
+
+    /// Left over from last time (paused or the link was lost): RESUME is offered when the page opens.
+    static var unfinished: Bool { UserDefaults.standard.bool(forKey: "osmk.backup.unfinished") }
 
     struct Album: Identifiable { let id: String; let name: String; let count: Int; let cover: PHAsset? }
     /// The whole library first (id ""), then Favorites, then the user's albums; each with how many items and a cover.
@@ -191,72 +204,145 @@ final class BackupJob: ObservableObject {
         return t
     }
 
-    func stop() { stopAsked = true; line = "STOPPING" }
+    func stop() { stopAsked = true; pauseAsked = false; line = "STOPPING" }
+    func pause() { guard running else { return }; stopAsked = true; pauseAsked = true; line = "PAUSING" }
+    /// Goes on where it stopped: the PC says what it already has, so those are passed over at once.
+    func resume(_ pc: LinkPC?, _ scope: Scope) {
+        if let l = last { run(to: l.0, scope: l.1) } else if let pc { run(to: pc, scope: scope) }
+    }
+
+    private func count(_ n: Int64) {
+        bytes += n
+        let now = Date(), dt = now.timeIntervalSince(tick.0)
+        if dt >= 0.7 {
+            let v = Double(bytes - tick.1) / dt
+            speed = speed == 0 ? v : speed * 0.6 + v * 0.4
+            tick = (now, bytes)
+        }
+    }
+    /// Seconds left at this speed (nil while it is not known).
+    var secondsLeft: Double? {
+        guard running, speed > 1, total > 0, index > 0, bytes > 0 else { return nil }
+        let per = Double(bytes) / Double(max(1, index))              // on average, per photo looked at
+        return Double(total - index) * per / speed
+    }
 
     func run(to pc: LinkPC, scope: Scope) {
         guard !running else { return }
-        running = true; stopAsked = false
-        done = 0; skipped = 0; failed = 0; total = 0; bytes = 0; current = ""
+        running = true; paused = false; stopAsked = false; pauseAsked = false
+        last = (pc, scope)
+        done = 0; skipped = 0; failed = 0; total = 0; index = 0; bytes = 0; speed = 0; current = ""; currentID = nil; fileFrac = 0
+        tick = (Date(), 0)
         line = "CONNECTING"
+        UserDefaults.standard.set(true, forKey: "osmk.backup.unfinished")
         UIApplication.shared.isIdleTimerDisabled = true           // iOS only lets the app work while it is open
         Task {
-            let wire = LinkWire(pc.endpoint)
-            defer { wire.close(); UIApplication.shared.isIdleTimerDisabled = false; running = false }
-            do {
-                try await wire.open()
-                try await wire.say(["t": "hello", "device": UIDevice.current.name, "app": "OSMK"])
-                let hi = try await wire.hear()
-                pcName = (hi["name"] as? String ?? pc.name).uppercased()
-                dest = hi["dest"] as? String ?? ""
-                if dest.isEmpty { line = "PICK A FOLDER ON THE PC FIRST"; Sounds.shared.safe("no"); return }
-                let assets = Self.fetch(scope)                   // (photo, the album folder it goes in on the PC)
-                total = assets.count
-                line = "BACKUP → " + pcName
-                try await wire.say(["t": "plan", "total": total])        // the PC shows the progress too (older PCs ignore it)
-                var index = 0
-                for (a, folder) in assets {
-                    index += 1
-                    if stopAsked { break }
-                    var sent = false
-                    let list = Self.resources(a)
-                    let base = ((list.first { $0.type == .photo || $0.type == .video }?.originalFilename ?? "IMG") as NSString).deletingPathExtension
-                    for r in list {
-                        if stopAsked { break }
-                        let id = a.localIdentifier + "|" + String(r.type.rawValue)
-                        let ext = (r.originalFilename as NSString).pathExtension
-                        let name = [PHAssetResourceType.fullSizePhoto, .fullSizeVideo, .fullSizePairedVideo].contains(r.type) ? base + "_EDIT." + ext
-                                 : (r.type == .pairedVideo ? base + "_LIVE." + ext : r.originalFilename)
-                        current = name
-                        var ask: [String: Any] = ["t": "have", "id": id, "name": name, "n": index,
-                                                  "date": (a.creationDate ?? Date()).timeIntervalSince1970,
-                                                  "kind": a.mediaType == .video ? "video" : "photo"]
-                        if let folder { ask["album"] = folder }
-                        try await wire.say(ask)
-                        let answer = try await wire.hear()
-                        if (answer["t"] as? String) == "skip" { continue }
-                        let shown = name
-                        guard let file = await Self.write(r, cloud: { p in Task { @MainActor in self.current = "☁ ICLOUD \(Int(p * 100))% • " + shown } }) else {
-                            failed += 1
-                            try await wire.say(["t": "data", "size": 0]); _ = try await wire.hear()
-                            continue
-                        }
-                        defer { try? FileManager.default.removeItem(at: file) }
-                        let size = (try? FileManager.default.attributesOfItem(atPath: file.path)[.size] as? NSNumber)?.int64Value ?? 0
-                        try await wire.say(["t": "data", "size": size])
-                        try await Self.stream(file, wire) { n in self.bytes += Int64(n) }
-                        _ = try await wire.hear()
-                        sent = true
-                    }
-                    if sent { done += 1 } else { skipped += 1 }
+            defer { UIApplication.shared.isIdleTimerDisabled = false; running = false }
+            var tries = 0
+            while true {
+                let wire = LinkWire(pc.endpoint)
+                do {
+                    try await wire.open()
+                    via = wire.via
+                    try await go(wire, pc, scope)
+                    wire.close()
+                    break
+                } catch {
+                    wire.close()
+                    // the Wi-Fi dropped: try again on its own, going on from the same photo
+                    tries += 1
+                    if stopAsked || tries > 30 { line = "LINK LOST"; Sounds.shared.safe("no"); return }
+                    line = "LINK LOST • TRYING AGAIN"
+                    try? await Task.sleep(nanoseconds: 4_000_000_000)
+                    if stopAsked { line = pauseAsked ? "PAUSED" : "STOPPED"; paused = pauseAsked; return }
                 }
-                try? await wire.say(["t": "end"])
-                line = stopAsked ? "STOPPED" : "DONE"
-                Sounds.shared.safe("save"); Feel.shared.latch()
-            } catch {
-                line = "LINK LOST"
-                Sounds.shared.safe("no")
             }
         }
+    }
+
+    private func go(_ wire: LinkWire, _ pc: LinkPC, _ scope: Scope) async throws {
+        try await wire.say(["t": "hello", "device": UIDevice.current.name, "app": "OSMK", "v": 2])
+        let hi = try await wire.hear()
+        pcName = (hi["name"] as? String ?? pc.name).uppercased()
+        dest = hi["dest"] as? String ?? ""
+        let v2 = (hi["v"] as? Int ?? 1) >= 2                          // the PC answers in batches and keeps half-sent files
+        if dest.isEmpty { line = "PICK A FOLDER ON THE PC FIRST"; Sounds.shared.safe("no"); return }
+        let assets = Self.fetch(scope)                                 // (photo, the album folder it goes in on the PC)
+        total = assets.count
+        line = "BACKUP → " + pcName
+        try await wire.say(["t": "plan", "total": total])
+        var n = 0
+        var start = 0
+        while start < assets.count {
+            if stopAsked { break }
+            let chunk = assets[start..<min(assets.count, start + 300)]
+            start += chunk.count
+            // ask once for the whole chunk what the PC already has (no wait per photo)
+            var have = Set<String>()
+            let lists = chunk.map { Self.resources($0.0) }
+            if v2 {
+                var ids: [String] = []
+                for ((a, folder), list) in zip(chunk, lists) where folder == nil { for r in list { ids.append(a.localIdentifier + "|" + String(r.type.rawValue)) } }
+                if !ids.isEmpty {
+                    try await wire.say(["t": "known", "ids": ids])
+                    let k = try await wire.hear()
+                    have = Set(k["ids"] as? [String] ?? [])
+                }
+            }
+            for ((a, folder), list) in zip(chunk, lists) {
+                n += 1
+                if stopAsked { break }
+                var sent = false
+                let base = ((list.first { $0.type == .photo || $0.type == .video }?.originalFilename ?? "IMG") as NSString).deletingPathExtension
+                for r in list {
+                    if stopAsked { break }
+                    let id = a.localIdentifier + "|" + String(r.type.rawValue)
+                    if have.contains(id) { continue }
+                    let ext = (r.originalFilename as NSString).pathExtension
+                    let name = [PHAssetResourceType.fullSizePhoto, .fullSizeVideo, .fullSizePairedVideo].contains(r.type) ? base + "_EDIT." + ext
+                             : (r.type == .pairedVideo ? base + "_LIVE." + ext : r.originalFilename)
+                    current = name; currentID = a.localIdentifier; fileFrac = 0
+                    var ask: [String: Any] = ["t": "have", "id": id, "name": name, "n": n,
+                                              "date": (a.creationDate ?? Date()).timeIntervalSince1970,
+                                              "kind": a.mediaType == .video ? "video" : "photo"]
+                    if let folder { ask["album"] = folder }
+                    try await wire.say(ask)
+                    let answer = try await wire.hear()
+                    if (answer["t"] as? String) == "skip" { continue }
+                    let shown = name
+                    guard let file = await Self.write(r, cloud: { p in Task { @MainActor in self.current = "☁ ICLOUD \(Int(p * 100))% • " + shown } }) else {
+                        failed += 1
+                        try await wire.say(["t": "data", "size": 0]); _ = try await wire.hear()
+                        continue
+                    }
+                    defer { try? FileManager.default.removeItem(at: file) }
+                    let size = (try? FileManager.default.attributesOfItem(atPath: file.path)[.size] as? NSNumber)?.int64Value ?? 0
+                    // a file cut off last time: the PC kept what came, so only the rest goes over
+                    let have0 = (answer["from"] as? NSNumber)?.int64Value ?? 0
+                    let from = v2 && have0 > 0 && have0 < size ? have0 : 0
+                    fileSize = size; current = name
+                    try await wire.say(["t": "data", "size": size, "from": from])
+                    var got = from
+                    try await Self.stream(file, wire, from: from) { k in self.count(Int64(k)); got += Int64(k); self.fileFrac = size > 0 ? Double(got) / Double(size) : 1 }
+                    _ = try await wire.hear()
+                    sent = true
+                }
+                index = n
+                if sent { done += 1; recent.append(a.localIdentifier); if recent.count > 12 { recent.removeFirst() } } else { skipped += 1 }
+            }
+        }
+        index = n
+        try? await wire.say(["t": "end", "state": stopAsked ? (pauseAsked ? "paused" : "stopped") : "done"])
+        if stopAsked {
+            line = pauseAsked ? "PAUSED" : "STOPPED"; paused = pauseAsked
+            if !pauseAsked { UserDefaults.standard.set(false, forKey: "osmk.backup.unfinished") }
+        } else {
+            line = "DONE"; UserDefaults.standard.set(false, forKey: "osmk.backup.unfinished")
+            let df = DateFormatter(); df.locale = Locale(identifier: "en_US_POSIX"); df.dateFormat = "dd MMM HH:mm"
+            UserDefaults.standard.set(df.string(from: Date()).uppercased() + " · \(done) NEW", forKey: "osmk.backup.last")
+        }
+        currentID = nil
+        Sounds.shared.safe("save"); Feel.shared.latch()
     }
 
 
@@ -373,9 +459,10 @@ final class BackupJob: ObservableObject {
         }
     }
 
-    private static func stream(_ url: URL, _ wire: LinkWire, _ sent: (Int) -> Void) async throws {
+    private static func stream(_ url: URL, _ wire: LinkWire, from: Int64 = 0, _ sent: (Int) -> Void) async throws {
         guard let h = try? FileHandle(forReadingFrom: url) else { throw CancellationError() }
         defer { try? h.close() }
+        if from > 0 { try h.seek(toOffset: UInt64(from)) }
         while true {
             let chunk = try h.read(upToCount: 1 << 20) ?? Data()
             if chunk.isEmpty { break }
@@ -408,79 +495,39 @@ struct BackupPage: View {
     var body: some View {
         GeometryReader { g in
             let land = g.size.width > g.size.height
-            VStack(alignment: .leading, spacing: 12) {
-                HStack(spacing: 10) {
-                    DotText(segments: [DotSegment(text: "OSMK BACKUP")], rows: 9).frame(width: 170, height: 22)
-                    Spacer()
-                    BackWord { if job.running { job.stop() } else { finder.stop(); cam.backupOpen = false; Haptics.tap(); Sounds.shared.safe("fold") } }
-                }
-                .frame(height: 32)
-                ScrollView(.vertical, showsIndicators: false) {
-                    VStack(alignment: .leading, spacing: 14) {
-                        note("Copies the photos and videos in Photos to Safelight for Windows on the same Wi-Fi, as the original files. Only what the PC does not have yet is sent. Keep this page open until it says DONE.")
-                        if access != .authorized {
-                            note("Photos: only some photos are allowed. For the whole library choose Full Access in Settings › Privacy › Photos › OSUMIKA.", red: true)
-                        }
-                        head("1  PC")
-                        if pc != nil { linkCard }
-                        if finder.found.isEmpty { note(finder.state == "LOOKING" ? "LOOKING FOR SAFELIGHT ON THIS WI-FI (OR THE IPHONE HOTSPOT)…" : finder.state, red: finder.state != "LOOKING") }
-                        ForEach(finder.found) { p in choice(p.name, on: pc?.id == p.id) { pc = p } }
-                        HStack(spacing: 10) {
-                            if QRScanner.ready { PageKey(text: "SCAN QR") { scanning = true } }
-                            PageKey(text: "BY IP") { ipWarn = true }
-                            if let p = pc, !finder.found.contains(p) { Text(p.name).font(Theme.dot(12)).foregroundStyle(Theme.lit) }
-                        }
-                        HStack(spacing: 10) {
-                            head("2  WHAT")
-                            Spacer()
-                            PageKey(text: "SELECT ALL", on: !chosen.isEmpty && chosen.count == albums.count - 1) {
-                                chosen = albums.filter { !$0.id.isEmpty }.map(\.id); scope = .albums(chosen)
-                            }
-                            PageKey(text: "CLEAR") { chosen = []; scope = .all }
-                        }
-                        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: land ? 5 : 3), alignment: .leading, spacing: 16) {
-                            ForEach(albums) { a in
-                                albumCard(a, on: a.id.isEmpty ? chosen.isEmpty : chosen.contains(a.id), mark: chosen.firstIndex(of: a.id).map { $0 + 1 }) {
-                                    if a.id.isEmpty { chosen = [] }
-                                    else if let i = chosen.firstIndex(of: a.id) { chosen.remove(at: i) } else { chosen.append(a.id) }
-                                    scope = chosen.isEmpty ? .all : .albums(chosen)
-                                }
-                            }
-                        }
-                        note(summary())
-                        head("3  GO")
-                        if job.running || job.line != "READY" {
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(job.line).font(Theme.dot(14)).foregroundStyle(job.line == "LINK LOST" ? Theme.red : Theme.accent)
-                                Text("\(job.done) NEW • \(job.skipped) ALREADY THERE • \(job.failed) FAILED • OF \(job.total)").font(.system(size: 11, design: .monospaced)).foregroundStyle(Color(white: 0.8))
-                                Text(ByteCountFormatter.string(fromByteCount: job.bytes, countStyle: .file) + (job.current.isEmpty ? "" : " • " + job.current)).font(.system(size: 11, design: .monospaced)).foregroundStyle(Color(white: 0.6))
-                                if !job.dest.isEmpty { Text("PC FOLDER: " + job.dest).font(.system(size: 11, design: .monospaced)).foregroundStyle(Color(white: 0.6)) }
-                            }
-                        }
+            let sx: CGFloat = land ? 60 : 14, top: CGFloat = land ? 14 : 58, bottom: CGFloat = land ? 16 : 34
+            VStack(spacing: 12) {
+                topBar(land)
+                if link.phase == .pairing { linkCard.frame(maxWidth: .infinity, alignment: .leading).glassCard(18) }
+                if land {
+                    HStack(alignment: .top, spacing: 14) {
+                        whatCard(cols: 3).frame(width: (g.size.width - sx * 2) * 0.37)
+                        nowCard.frame(width: (g.size.width - sx * 2) * 0.21)
+                        countCard
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                if job.running {
-                    PageKey(text: "STOP", on: true) { job.stop() }.frame(maxWidth: .infinity)
+                    .frame(maxHeight: .infinity)
+                    stripCard.frame(height: min(170, g.size.height * 0.27))
                 } else {
-                    HStack(spacing: 10) {
-                        if job.line == "LINK LOST", let p = pc { PageKey(text: "RESUME", on: true) { job.run(to: p, scope: scope) } }
-                        PageKey(text: "BACKUP", on: pc != nil) { if let p = pc { job.run(to: p, scope: scope) } }
-                        if link.linked { PageKey(text: "REMOTE") { remote = true } }
-                        PageKey(text: "SEND TO PC") { if pc != nil { picking = true } }
-                        PageKey(text: "GET FROM PC") { if let p = pc { job.receive(from: p) } }
+                    ScrollView(.vertical, showsIndicators: false) {
+                        VStack(spacing: 12) {
+                            countCard
+                            HStack(alignment: .top, spacing: 12) { nowCard.frame(height: 250) }
+                            stripCard.frame(height: 150)
+                            whatCard(cols: 3).frame(height: 520)
+                        }
                     }
-                    .frame(maxWidth: .infinity)
                 }
             }
-            .padding(.horizontal, land ? 70 : 20).padding(.top, land ? 18 : 70).padding(.bottom, land ? 22 : 44)
+            .padding(.horizontal, sx).padding(.top, top).padding(.bottom, bottom)
         }
-        .background(Color(white: 0.03))
+        .background(BodyBackground())
         .ignoresSafeArea()
         .onAppear {
             link.onCommand = { c in
                 if c == "backup", let p = pc, !job.running { job.run(to: p, scope: scope) }
                 if c == "stop" { job.stop() }
+                if c == "pause" { job.pause() }
+                if c == "resume", !job.running { job.resume(pc, scope) }
             }
             finder.start(); albums = BackupJob.albums()
             // sizes: small albums first (they finish fast), the whole library last
@@ -522,6 +569,168 @@ struct BackupPage: View {
             Button("OK") { UserDefaults.standard.set(typed, forKey: "osmk.link.ip"); pc = LinkFinder.manual(typed) }
             Button("CANCEL", role: .cancel) {}
         } message: { Text("In Safelight for Windows: SETTINGS › SHOW IP. Keep it to yourself.") }
+    }
+
+    // MARK: tablet layout: the link on top, what / now / count in a row, the film strip below
+
+    private func topBar(_ land: Bool) -> some View {
+        HStack(spacing: 12) {
+            DotText(segments: [DotSegment(text: "OSMK BACKUP")], rows: 9).frame(width: 150, height: 20)
+                .padding(.horizontal, 18).frame(height: 40).glassCard(20)
+            HStack(spacing: 10) {
+                Circle().fill(link.phase == .linked || job.running ? Color.green : (pc == nil ? Color(white: 0.35) : Color.orange)).frame(width: 9, height: 9)
+                    .shadow(color: (link.phase == .linked || job.running ? Color.green : Color.orange).opacity(0.7), radius: 4)
+                if let p = pc {
+                    Text(link.pcName.isEmpty ? p.name : link.pcName).font(Theme.dot(12)).foregroundStyle(Theme.lit).lineLimit(1)
+                    Text(linkLine()).font(Theme.dot(10)).foregroundStyle(Theme.accent).lineLimit(1)
+                } else if finder.found.isEmpty {
+                    Text(finder.state == "LOOKING" ? "LOOKING FOR SAFELIGHT ON THIS WI-FI…" : finder.state).font(Theme.dot(10)).foregroundStyle(finder.state == "LOOKING" ? Color(white: 0.6) : Theme.red).lineLimit(1)
+                }
+                ForEach(finder.found.filter { $0.id != pc?.id }) { p in PageKey(text: p.name) { pc = p } }
+                Spacer(minLength: 6)
+                if QRScanner.ready { PageKey(text: "SCAN QR") { scanning = true } }
+                PageKey(text: "BY IP") { ipWarn = true }
+                if link.linked { PageKey(text: "REMOTE") { remote = true } }
+            }
+            .padding(.horizontal, 16).frame(height: 40).glassCard(20)
+            BackWord { if job.running { job.stop() } else { finder.stop(); cam.backupOpen = false; Haptics.tap(); Sounds.shared.safe("fold") } }
+                .padding(.horizontal, 14).frame(height: 40).glassCard(20)
+        }
+    }
+
+    private func linkLine() -> String {
+        var parts: [String] = []
+        let v = job.via.isEmpty ? link.via : job.via
+        if !v.isEmpty { parts.append(v) }
+        if job.running, job.speed > 0 { parts.append(String(format: "%.1f MB/S", job.speed / 1_048_576)) }
+        if link.free > 0 { parts.append(ByteCountFormatter.string(fromByteCount: link.free, countStyle: .file) + " FREE") }
+        if parts.isEmpty { parts.append(cardLine(link.phase)) }
+        return parts.joined(separator: " · ")
+    }
+
+    private func whatCard(cols: Int) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("WHAT").font(Theme.dot(10)).foregroundStyle(Color(white: 0.55))
+                Spacer()
+                Text("SELECT ALL").font(Theme.dot(10)).foregroundStyle(Theme.accent)
+                    .onTapGesture { Haptics.tick(); chosen = albums.filter { !$0.id.isEmpty }.map(\.id); scope = .albums(chosen) }
+                Text("·").font(Theme.dot(10)).foregroundStyle(Color(white: 0.4))
+                Text("CLEAR").font(Theme.dot(10)).foregroundStyle(Theme.accent)
+                    .onTapGesture { Haptics.tick(); chosen = []; scope = .all }
+            }
+            if access != .authorized {
+                Text("ONLY SOME PHOTOS ARE ALLOWED • SETTINGS › PRIVACY › PHOTOS › OSUMIKA › FULL ACCESS").font(Theme.dot(9)).foregroundStyle(Theme.red)
+            }
+            ScrollView(.vertical, showsIndicators: false) {
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: cols), alignment: .leading, spacing: 14) {
+                    ForEach(albums) { a in
+                        albumCard(a, on: a.id.isEmpty ? chosen.isEmpty : chosen.contains(a.id), mark: chosen.firstIndex(of: a.id).map { $0 + 1 }) {
+                            if a.id.isEmpty { chosen = [] }
+                            else if let i = chosen.firstIndex(of: a.id) { chosen.remove(at: i) } else { chosen.append(a.id) }
+                            scope = chosen.isEmpty ? .all : .albums(chosen)
+                        }
+                    }
+                }
+            }
+            Text(summary()).font(Theme.dot(8)).foregroundStyle(Color(white: 0.5)).lineLimit(2)
+        }
+        .padding(16).frame(maxHeight: .infinity, alignment: .top).glassCard(18)
+    }
+
+    private var nowCard: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("NOW").font(Theme.dot(10)).foregroundStyle(Color(white: 0.55))
+                Spacer()
+                Circle().fill(job.running ? Theme.accent : Color(white: 0.3)).frame(width: 7, height: 7)
+            }
+            let id = job.currentID ?? job.recent.last ?? albums.first?.cover?.localIdentifier
+            Group {
+                if let id { AssetThumb(id: id, size: 700) } else { Color(white: 0.06) }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .id(id ?? "")
+            Text(job.current.isEmpty ? "—" : job.current.uppercased()).font(Theme.dot(12)).foregroundStyle(Theme.accent).lineLimit(1)
+            Text(job.fileSize > 0 ? ByteCountFormatter.string(fromByteCount: job.fileSize, countStyle: .file) : " ").font(Theme.dot(9)).foregroundStyle(Color(white: 0.55))
+            DotsBar(frac: job.fileFrac, tint: Theme.accent).frame(height: 6)
+        }
+        .padding(14).frame(maxHeight: .infinity).glassCard(18)
+    }
+
+    private var countCard: some View {
+        let frac = job.total > 0 ? Double(job.index) / Double(job.total) : 0
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text(job.line).font(Theme.dot(10)).foregroundStyle(job.line.hasPrefix("LINK LOST") ? Theme.red : Color(white: 0.6)).lineLimit(1)
+                Spacer()
+                if job.skipped > 0 { Text("PC HAS \(job.skipped.formatted()) · SKIPPED").font(Theme.dot(9)).foregroundStyle(Color(white: 0.55)) }
+            }
+            Text(job.index.formatted()).font(Theme.dot(54)).foregroundStyle(Theme.accent).lineLimit(1).minimumScaleFactor(0.5)
+            HStack(alignment: .firstTextBaseline) {
+                Text("/ " + (job.total > 0 ? job.total.formatted() : "—")).font(Theme.dot(18)).foregroundStyle(Color(white: 0.6))
+                Spacer()
+                Text("\(Int(frac * 100)) %").font(Theme.dot(18)).foregroundStyle(Theme.accent)
+            }
+            DotsBar(frac: frac, tint: job.line == "DONE" ? Color.green : Theme.accent).frame(height: 8)
+            HStack {
+                Text(job.speed > 0 ? String(format: "%.1f MB/S", job.speed / 1_048_576) : "\(job.done.formatted()) NEW").font(Theme.dot(11)).foregroundStyle(Theme.lit)
+                Spacer()
+                Text(leftText()).font(Theme.dot(11)).foregroundStyle(Theme.lit)
+            }
+            Spacer(minLength: 4)
+            HStack(spacing: 10) {
+                if job.running {
+                    BigKey(text: "PAUSE", on: true, icon: "pause.fill") { job.pause() }
+                    BigKey(text: "STOP") { job.stop() }
+                } else if job.paused || job.line.hasPrefix("LINK LOST") || (job.line == "READY" && BackupJob.unfinished) {
+                    BigKey(text: "RESUME", on: pc != nil, icon: "play.fill") { job.resume(pc, scope) }
+                    BigKey(text: "BACKUP") { if let p = pc { job.run(to: p, scope: scope) } }
+                } else {
+                    BigKey(text: "BACKUP", on: pc != nil, icon: "arrow.up") { if let p = pc { job.run(to: p, scope: scope) } }
+                }
+            }
+            HStack(spacing: 10) {
+                BigKey(text: "SEND TO PC", small: true) { if pc != nil { picking = true } }
+                BigKey(text: "GET FROM PC", small: true) { if let p = pc { job.receive(from: p) } }
+            }
+        }
+        .padding(16).frame(maxHeight: .infinity).glassCard(18)
+    }
+
+    private func leftText() -> String {
+        guard let s = job.secondsLeft else { return job.failed > 0 ? "\(job.failed) FAILED" : (job.dest.isEmpty ? "" : "→ PC FOLDER") }
+        if s < 90 { return "ABOUT \(max(1, Int(s))) SEC LEFT" }
+        if s < 5400 { return "ABOUT \(Int(s / 60)) MIN LEFT" }
+        return String(format: "ABOUT %.1f HR LEFT", s / 3600)
+    }
+
+    private var stripCard: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("IPHONE → PC").font(Theme.dot(10)).foregroundStyle(Color(white: 0.55))
+                Spacer()
+                Text(UserDefaults.standard.string(forKey: "osmk.backup.last").map { "LAST BACKUP " + $0 + " · " } ?? "" ).font(Theme.dot(9)).foregroundStyle(Color(white: 0.5))
+                Text("STOPPED? IT GOES ON FROM THE SAME PHOTO").font(Theme.dot(9)).foregroundStyle(Theme.accent)
+            }
+            GeometryReader { g in
+                let h = g.size.height, w = h * 1.1
+                HStack(spacing: 10) {
+                    if job.recent.isEmpty {
+                        Text("THE PHOTOS GOING OVER SHOW HERE").font(Theme.dot(10)).foregroundStyle(Color(white: 0.4))
+                    }
+                    ForEach(Array(job.recent.suffix(max(1, Int(g.size.width / (w + 10))))).reversed(), id: \.self) { id in
+                        AssetThumb(id: id, size: 300)
+                            .frame(width: w, height: h)
+                            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            .overlay { if id == job.recent.last { RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Theme.accent, lineWidth: 2).padding(-3) } }
+                    }
+                    Spacer(minLength: 0)
+                }
+            }
+        }
+        .padding(14).glassCard(18)
     }
 
     /// The PC we talk to: linking, the code to check, linked, or lost.
@@ -627,6 +836,54 @@ struct BackupPage: View {
         }
         .contentShape(Rectangle())
         .onTapGesture { Haptics.tick(); Sounds.shared.safe("tap"); a() }
+    }
+}
+
+/// A dark glass card, as the camera's displays: black border and the hard white lip under it.
+extension View {
+    func glassCard(_ r: CGFloat) -> some View {
+        self.background(RoundedRectangle(cornerRadius: r, style: .continuous).fill(Color(white: 0.012)))
+            .overlay(RoundedRectangle(cornerRadius: r, style: .continuous).strokeBorder(Color.black.opacity(0.7), lineWidth: 1))
+            .background(RoundedRectangle(cornerRadius: r, style: .continuous).fill(Color.white.opacity(0.6)).offset(y: 1.5))
+    }
+}
+
+/// A row of LED dots, lit up to `frac`.
+struct DotsBar: View {
+    var frac: Double
+    var tint: Color
+    var body: some View {
+        Canvas { ctx, size in
+            let r = max(1, size.height / 2 - 0.5), step = r * 3.2, n = max(1, Int(size.width / step))
+            let lit = Int((Double(n) * min(1, max(0, frac))).rounded())
+            for i in 0..<n {
+                let rect = CGRect(x: CGFloat(i) * step + (step - r * 2) / 2, y: size.height / 2 - r, width: r * 2, height: r * 2)
+                ctx.fill(Path(ellipseIn: rect), with: .color(i < lit ? tint : Color(white: 0.16)))
+            }
+        }
+    }
+}
+
+/// A big round key on the BACKUP page.
+struct BigKey: View {
+    let text: String
+    var on = false
+    var icon: String? = nil
+    var small = false
+    var action: () -> Void
+    var body: some View {
+        HStack(spacing: 10) {
+            if let icon { Image(systemName: icon).font(.system(size: small ? 11 : 15, weight: .heavy)) }
+            Text(text).font(Theme.dot(small ? 11 : 14)).lineLimit(1)
+        }
+        .foregroundStyle(on ? Color.black : Theme.accent)
+        .frame(maxWidth: .infinity).frame(height: small ? 34 : 50)
+        .background(Capsule().fill(on ? Theme.accent : Color(white: 0.012)))
+        .overlay(Capsule().strokeBorder(Color.black.opacity(0.7), lineWidth: 1))
+        .background(Capsule().fill(Color.white.opacity(0.6)).offset(y: 1.5))
+        .contentShape(Capsule())
+        .onTapGesture { Haptics.tap(); Sounds.shared.safe("tap"); action() }
+        .accessibilityAddTraits(.isButton)
     }
 }
 

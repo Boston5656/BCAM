@@ -53,7 +53,36 @@ sealed class Store
         }
     }
 
-    public bool Has(string id) { lock (gate) return have.ContainsKey(id); }
+    /// Already in the folder: listed in the ledger (ROOT\.osmk\index.txt) and the file is still there.
+    public bool Has(string id)
+    {
+        lock (gate)
+        {
+            if (!have.TryGetValue(id, out var rel)) return false;
+            if (File.Exists(Path.Combine(Root, rel))) return true;
+            have.Remove(id);                                   // someone deleted it: it is sent again
+            return false;
+        }
+    }
+    public int Known { get { lock (gate) return have.Count; } }
+    string HistoryFile => Path.Combine(Root, ".osmk", "history.txt");
+    /// One line per backup: when, what happened. Newest first.
+    public void Log(string line)
+    {
+        if (Root.Length == 0) return;
+        try { Directory.CreateDirectory(Path.GetDirectoryName(HistoryFile)); File.AppendAllText(HistoryFile, DateTime.Now.ToString("yyyy-MM-dd HH:mm") + "\t" + line + "\n"); } catch { }
+    }
+    public List<(string when, string what)> History(int n)
+    {
+        var o = new List<(string, string)>();
+        try
+        {
+            if (Root.Length == 0 || !File.Exists(HistoryFile)) return o;
+            foreach (var l in File.ReadLines(HistoryFile).Reverse().Take(n)) { var t = l.IndexOf('\t'); if (t > 0) o.Add((l[..t], l[(t + 1)..])); }
+        }
+        catch { }
+        return o;
+    }
     public string PathOf(string id) { lock (gate) return have.TryGetValue(id, out var r) ? Path.Combine(Root, r) : null; }
 
     /// A free name in ROOT\yyyy\yyyy-MM for a new file.
@@ -145,6 +174,8 @@ sealed class LinkServer
     public event Action Progress;                // counts below changed (the BACKUP page redraws)
     public volatile bool Busy;
     public int Total, Index, NewFiles; public long Bytes; public string Now = ""; public DateTime Started;
+    public long FileSize, FileGot;                         // the file coming in right now
+    public string State = "";                              // how the last backup ended: done / paused / stopped / lost
     public double Speed => Busy && Bytes > 0 ? Bytes / 1048576.0 / Math.Max(1, (DateTime.Now - Started).TotalSeconds) : 0;
 
     public LinkServer(Store s) { store = s; LoadPaired(); }
@@ -248,7 +279,7 @@ sealed class LinkServer
         using var client = c;
         c.NoDelay = true;
         var s = new BufferedStream(c.GetStream(), 1 << 16);
-        long got = 0; int files = 0;
+        long got = 0; int files = 0; bool v2 = false;
         try
         {
             while (true)
@@ -262,12 +293,21 @@ sealed class LinkServer
                         if (m.RootElement.TryGetProperty("mode", out var md) && md.GetString() == "link") { ServeLink(c, s, m); return; }
                         Phone = m.RootElement.TryGetProperty("device", out var dv) ? dv.GetString() : "IPHONE";
                         Status?.Invoke("● LINK " + Phone.ToUpperInvariant());
-                        Busy = true; Total = 0; Index = 0; NewFiles = 0; Bytes = 0; Now = ""; Started = DateTime.Now; Progress?.Invoke();
-                        Say(s, new { t = "ok", name = Environment.MachineName, dest = store.Root });
+                        v2 = m.RootElement.TryGetProperty("v", out var vv) && vv.TryGetInt32(out var vi) && vi >= 2;
+                        Busy = true; Total = 0; Index = 0; NewFiles = 0; Bytes = 0; Now = ""; FileSize = 0; FileGot = 0; State = ""; Started = DateTime.Now; Progress?.Invoke();
+                        Say(s, new { t = "ok", name = Environment.MachineName, dest = store.Root, v = 2 });
                         break;
                     case "plan":
                         Total = m.RootElement.TryGetProperty("total", out var tt) ? tt.GetInt32() : 0; Progress?.Invoke();
                         break;
+                    case "known":
+                    {
+                        // a whole batch at once: which of these the folder already has
+                        var known = new List<string>();
+                        foreach (var e in m.RootElement.GetProperty("ids").EnumerateArray()) { var k = e.GetString(); if (k != null && store.Has(k)) known.Add(k); }
+                        Say(s, new { t = "known", ids = known });
+                        break;
+                    }
                     case "have":
                     {
                         var id = m.RootElement.GetProperty("id").GetString();
@@ -291,19 +331,26 @@ sealed class LinkServer
                             }
                         }
                         else if (store.Has(id)) { Say(s, new { t = "skip" }); break; }
-                        Say(s, new { t = "send" });
+                        // a file cut off last time waits as .part: a new iPhone sends only the rest
+                        var path = store.PlaceFor(name, when, album);
+                        var part = path + ".part";
+                        long partHave = v2 && File.Exists(part) ? new FileInfo(part).Length : 0;
+                        Say(s, new { t = "send", from = partHave });
                         var d = ReadLine(s);
                         long size = d.RootElement.GetProperty("size").GetInt64();
+                        long fromAt = v2 && d.RootElement.TryGetProperty("from", out var fr) ? fr.GetInt64() : 0;
                         if (size > 0)
                         {
-                            var path = store.PlaceFor(name, when, album);
-                            var part = path + ".part";
-                            using (var f = File.Create(part)) Copy(s, f, size);
+                            if (fromAt <= 0 || fromAt != partHave) fromAt = 0;
+                            Now = name; FileSize = size; FileGot = fromAt; Progress?.Invoke();
+                            using (var f = new FileStream(part, fromAt > 0 ? FileMode.Append : FileMode.Create, FileAccess.Write))
+                                Copy(s, f, size - fromAt, k => { FileGot += k; Bytes = got + FileGot - fromAt; Progress?.Invoke(); });
+                            if (File.Exists(path)) path = store.PlaceFor(name, when, album);
                             File.Move(part, path);
                             File.SetCreationTime(path, when); File.SetLastWriteTime(path, when);
                             store.Remember(id, path);
                             if (!string.IsNullOrWhiteSpace(album)) store.Remember(id + "@" + album, path);
-                            got += size; files++; NewFiles = files; Bytes = got; Progress?.Invoke();
+                            got += size - fromAt; files++; NewFiles = files; Bytes = got; FileGot = FileSize; Progress?.Invoke();
                             Status?.Invoke($"↓ BACKUP {files} • {got / 1048576} MB • {name}");
                             Arrived?.Invoke(path);
                         }
@@ -335,13 +382,15 @@ sealed class LinkServer
                         break;
                     }
                     case "end":
-                        Busy = false; Now = ""; if (Total > 0) Index = Total; Progress?.Invoke();
+                        State = m.RootElement.TryGetProperty("state", out var stt) ? stt.GetString() ?? "done" : "done";
+                        store.Log(State.ToUpperInvariant() + " · " + files + " NEW" + (Total > 0 ? " · " + Index + " / " + Total : "") + " · " + Phone.ToUpperInvariant());
+                        Busy = false; Now = ""; if (Total > 0 && State == "done") Index = Total; Progress?.Invoke();
                         Status?.Invoke(files > 0 ? $"BACKUP DONE • {files} NEW" : "UP TO DATE");
                         return;
                 }
             }
         }
-        catch (Exception e) { Status?.Invoke("LINK LOST • " + e.Message.ToUpperInvariant()); }
+        catch (Exception e) { Status?.Invoke("LINK LOST • " + e.Message.ToUpperInvariant()); if (Busy) { State = "lost"; store.Log("LINK LOST AT " + Index + " / " + Total + " · " + files + " NEW · WAITING TO GO ON"); } }
         finally { if (Busy) { Busy = false; Progress?.Invoke(); } }
     }
 
@@ -364,7 +413,7 @@ sealed class LinkServer
         s.Write(d); s.WriteByte((byte)'\n'); s.Flush();
     }
 
-    static void Copy(Stream from, Stream to, long n)
+    static void Copy(Stream from, Stream to, long n, Action<long> got = null)
     {
         var buf = new byte[1 << 20];
         while (n > 0)
@@ -372,6 +421,7 @@ sealed class LinkServer
             int k = from.Read(buf, 0, (int)Math.Min(buf.Length, n));
             if (k <= 0) throw new IOException("cut off");
             to.Write(buf, 0, k); n -= k;
+            got?.Invoke(k);
         }
     }
 
