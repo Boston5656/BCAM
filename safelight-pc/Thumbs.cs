@@ -29,16 +29,24 @@ static class Thumbs
         try { ImageMagick.ResourceLimits.Thread = (ulong)Math.Max(2, Environment.ProcessorCount / 2); } catch { }
     }
 
-    public static void Ask(string path, Action<Bitmap> done)
+    /// Newest first. Requests that fell far behind (scrolled past long ago) are dropped: `dropped` lets the caller ask again later.
+    public static void Ask(string path, Action<Bitmap> done, Action dropped = null)
     {
+        List<Action> gone = null;
         lock (gate)
         {
             queue.AddFirst((path, done));
-            if (running >= most) return;
-            running++;
+            drops[path] = dropped;
+            while (queue.Count > 160)
+            {
+                var old = queue.Last.Value; queue.RemoveLast();
+                if (drops.Remove(old.path, out var d) && d != null) (gone ??= new()).Add(d);
+            }
+            if (running < most) { running++; Task.Run(Work); }
         }
-        Task.Run(Work);
+        if (gone != null) foreach (var d in gone) try { d(); } catch { }
     }
+    static readonly Dictionary<string, Action> drops = new();
 
     static void Work()
     {
@@ -49,6 +57,7 @@ static class Thumbs
             {
                 if (queue.Count == 0) { running--; return; }
                 job = queue.First.Value; queue.RemoveFirst();
+                drops.Remove(job.path);
             }
             Bitmap b = null;
             try { b = Load(job.path); } catch { }

@@ -788,7 +788,8 @@ static class Engine
     static Bitmap ReadWic(string path, int longest)
     {
         using var fs = File.OpenRead(path);
-        var dec = BitmapDecoder.Create(fs, BitmapCreateOptions.IgnoreColorProfile | BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad);
+        // a smaller picture is decoded small (JPEG / HEIC decoders scale while they read: much faster than reading it whole)
+        var dec = BitmapDecoder.Create(fs, BitmapCreateOptions.IgnoreColorProfile | BitmapCreateOptions.PreservePixelFormat, longest > 0 ? BitmapCacheOption.None : BitmapCacheOption.OnLoad);
         BitmapSource f = dec.Frames[0];
         ushort orient = 1;
         try { if (f.Metadata is BitmapMetadata md && md.GetQuery("System.Photo.Orientation") is ushort o) orient = o; } catch { }

@@ -82,6 +82,43 @@ sealed class MainForm : Form
     double drawU, drawV;
     string info = "";
     Mark.Info markInfo = new();
+    // ZOOM, sharp: when zoomed in and still, the edit is drawn again from the full-size photo (as LR shows 1:1)
+    Engine.Pix hiSource; string hiPath = ""; Bitmap hiShown; string hiKey = ""; int hiTicket; bool hiLoading;
+    readonly Timer hiTimer = new() { Interval = 350 };
+    bool gesturing;                                            // fingers on the glass: draw the quick picture
+    string HiWant => (Current ?? "") + "|" + recipe.Json;
+    void WantHi() { hiTimer.Stop(); if (zoom > 1.25f && !Cropping) hiTimer.Start(); }
+    void MakeHi()
+    {
+        hiTimer.Stop();
+        var p = Current;
+        if (p == null || zoom <= 1.25f || Cropping || gesturing || source == null) return;
+        var key = HiWant;
+        if (key == hiKey && hiShown != null) return;
+        int ticket = ++hiTicket;
+        var r = recipe.Copy(); var list = looks.ToList();
+        var mi = markInfo; var have = hiPath == p ? hiSource : null;
+        if (have == null) { hiLoading = true; Dirty(L.Photo); }
+        Task.Run(() =>
+        {
+            try
+            {
+                var src = have;
+                if (src == null) using (var b = Engine.Read(p, 8192)) src = Engine.FromBitmap(b);
+                Ui(() => { if (Current == p) { hiSource = src; hiPath = p; } });
+                if (ticket != hiTicket) return;
+                var o = Engine.Run(src, r, list, true, mi);
+                var bmp = Engine.ToBitmap(o);
+                Ui(() =>
+                {
+                    hiLoading = false;
+                    if (ticket != hiTicket || HiWant != key) { bmp.Dispose(); return; }
+                    hiShown?.Dispose(); hiShown = bmp; hiKey = key; Dirty(L.Photo);
+                });
+            }
+            catch { Ui(() => { hiLoading = false; Dirty(L.Photo); }); }
+        });
+    }
 
     // the edit
     Recipe recipe = new();
@@ -187,6 +224,7 @@ sealed class MainForm : Form
 
         try { timeBeginPeriod(1); FormClosed += (_, _) => timeEndPeriod(1); } catch { }   // a steady clock: no uneven frames
         clock.Tick += (s, e) => Tick();
+        hiTimer.Tick += (s, e) => MakeHi();
         clock.Start();
 
         files = store.All();
@@ -288,9 +326,54 @@ sealed class MainForm : Form
 
     /// A normal Windows window (snaps, maximizes on any screen, Win+arrows, shadow) whose title bar and frame we draw ourselves:
     /// WM_NCCALCSIZE gives the whole window to us; when maximized the frame Windows hangs off the screen is taken back.
+    // MARK: two fingers on the screen (Legion Go): pinch to zoom where the fingers are, move both to pan
+    [StructLayout(LayoutKind.Sequential)] struct GestureInfo { public uint cbSize, dwFlags, dwID; public IntPtr hwndTarget; public short x, y; public uint dwInstanceID, dwSequenceID; public ulong ullArguments; public uint cbExtraArgs; }
+    [StructLayout(LayoutKind.Sequential)] struct GestureConfig { public uint dwID, dwWant, dwBlock; }
+    [DllImport("user32.dll")] static extern bool GetGestureInfo(IntPtr h, ref GestureInfo gi);
+    [DllImport("user32.dll")] static extern bool CloseGestureInfoHandle(IntPtr h);
+    [DllImport("user32.dll")] static extern bool SetGestureConfig(IntPtr hwnd, uint reserved, uint n, [In] GestureConfig[] cfg, uint size);
+    float pinchDist, pinchZoom; Point pinchAt;
+
+    bool Gesture(ref Message m)
+    {
+        var gi = new GestureInfo { cbSize = (uint)Marshal.SizeOf<GestureInfo>() };
+        if (!GetGestureInfo(m.LParam, ref gi)) return false;
+        if (gi.dwID != 3) return false;                                       // only GID_ZOOM; everything else as before
+        var at = PointToClient(new Point(gi.x, gi.y));
+        float dist = (float)(gi.ullArguments & 0xFFFFFFFF);
+        bool begin = (gi.dwFlags & 1) != 0, end = (gi.dwFlags & 4) != 0;
+        if (screen != "edit" || Cropping || imgRect.Width <= 0 || !photoRect.Contains(at)) { CloseGestureInfoHandle(m.LParam); return true; }
+        if (begin || pinchDist <= 0) { pinchDist = Math.Max(1, dist); pinchZoom = zoom; pinchAt = at; gesturing = true; hiTimer.Stop(); }
+        else
+        {
+            // pan with the middle of the fingers, then zoom around it
+            if (zoom > 1.01f) pan = new PointF(pan.X + at.X - pinchAt.X, pan.Y + at.Y - pinchAt.Y);
+            pinchAt = at;
+            ZoomAt(at, Math.Clamp(pinchZoom * dist / pinchDist, 1, 8));
+        }
+        if (end) { gesturing = false; pinchDist = 0; if (zoom < 1.03f) { zoom = 1; pan = PointF.Empty; } WantHi(); }
+        Dirty(L.Photo);
+        CloseGestureInfoHandle(m.LParam);
+        return true;
+    }
+
+    /// Zoom so the point under `at` stays under it.
+    void ZoomAt(Point at, float nz)
+    {
+        if (nz < 1.03f) nz = 1;
+        float k = nz / zoom;
+        var box = photoRect; var pic = imgRect;
+        float cx = pic.X + pic.Width / 2, cy = pic.Y + pic.Height / 2, bx = box.X + box.Width / 2, by = box.Y + box.Height / 2;
+        float ncx = at.X + (cx - at.X) * k, ncy = at.Y + (cy - at.Y) * k;
+        zoom = nz;
+        pan = nz == 1 ? PointF.Empty : new PointF(ncx - bx, ncy - by);
+        imgRect = new RectangleF(ncx - pic.Width * k / 2, ncy - pic.Height * k / 2, pic.Width * k, pic.Height * k);
+    }
+
     protected override void OnHandleCreated(EventArgs e)
     {
         base.OnHandleCreated(e);
+        try { SetGestureConfig(Handle, 0, 1, new[] { new GestureConfig { dwID = 3, dwWant = 1, dwBlock = 0 } }, (uint)Marshal.SizeOf<GestureConfig>()); } catch { }
         try { int round = 2; DwmSetWindowAttribute(Handle, 33, ref round, 4); } catch { }
         // dark everywhere Windows might still draw something of its own (no white edge after maximize → restore)
         try { int on = 1; DwmSetWindowAttribute(Handle, 20, ref on, 4); } catch { }
@@ -310,6 +393,10 @@ sealed class MainForm : Form
 
     protected override void WndProc(ref Message m)
     {
+        if (m.Msg == 0x0119)                                             // WM_GESTURE
+        {
+            try { if (Gesture(ref m)) { m.Result = IntPtr.Zero; return; } } catch { }
+        }
         switch (m.Msg)
         {
             case 0x83 when m.WParam == IntPtr.Zero:                       // WM_NCCALCSIZE (no rect list): all client too
@@ -379,6 +466,7 @@ sealed class MainForm : Form
         recipe = saved.TryGetValue(p, out var v) ? v.Copy() : new Recipe();
         undo.Clear(); redo.Clear();
         source = null; fast = null; small = null; original?.Dispose(); original = null; shown?.Dispose(); shown = null;
+        hiShown?.Dispose(); hiShown = null; hiKey = ""; hiSource = null; hiPath = ""; hiTicket++; hiLoading = false;
         zoom = 1; pan = PointF.Empty; page = "tools"; maskSel = 0; maskPick = recipe.Masks.Count == 0; maskArm = -1;
         foreach (var t in lutThumbs.Values) t.Dispose();
         lutThumbs.Clear(); lutFor = "";
@@ -424,6 +512,7 @@ sealed class MainForm : Form
                 if (ticket != renderTicket) { bmp.Dispose(); return; }
                 shown?.Dispose(); shown = bmp; shownWhole = whole; hist = h; rgbHist = hr; rev++; stateDirty = true;   // quick renders too: the phone follows the finger
                 Dirty(L.Photo, L.Panel);
+                if (!quick) WantHi();
             });
         });
         if (group == "TONE FX" && !quick) LutThumbs();
@@ -595,6 +684,21 @@ sealed class MainForm : Form
         if (d.ShowDialog(this) == DialogResult.OK) Import(d.FileNames);
     }
 
+    /// Keeps the small pictures in memory to a few thousand: the oldest go (they come back from the disk cache at once).
+    readonly Queue<string> thumbOrder = new();
+    void Trim()
+    {
+        if (thumbs.Count <= 1500) return;
+        while (thumbs.Count > 1200 && thumbOrder.Count > 0)
+        {
+            var old = thumbOrder.Dequeue();
+            if (old == Current || recent.Contains(old)) continue;
+            if (thumbs.Remove(old, out var b)) b.Dispose();
+            thumbAsked.Remove(old);
+            foreach (var k in cells.Keys.Where(k => k.StartsWith(old + "|")).ToList()) { cells[k].Dispose(); cells.Remove(k); }
+        }
+    }
+
     /// The thumbnail already cut to the cell with round corners: drawing it is a plain copy, so the list scrolls smoothly.
     Bitmap Cell(string p, int w, int h)
     {
@@ -603,7 +707,8 @@ sealed class MainForm : Form
         if (!thumbs.TryGetValue(p, out var t))
         {
             if (thumbAsked.Add(p) && !Store.Videos.Contains(Path.GetExtension(p).ToLowerInvariant()))
-                Thumbs.Ask(p, b => Ui(() => { if (b != null) { thumbs[p] = b; Dirty(L.Strip); if (screen != "edit") Dirty(L.Screen); } }));
+                Thumbs.Ask(p, b => Ui(() => { if (b != null) { thumbs[p] = b; thumbOrder.Enqueue(p); Trim(); Dirty(L.Strip); if (screen != "edit") Dirty(L.Screen); } }),
+                           () => Ui(() => thumbAsked.Remove(p)));
             return null;
         }
         c = new Bitmap(w, h, PixelFormat.Format32bppPArgb);
@@ -1456,9 +1561,13 @@ sealed class MainForm : Form
             else
             {
                 var img = comparing ? original : after;
+                // zoomed in and still: the full-size render, when it matches the edit on screen
+                bool hi = !comparing && !Cropping && !gesturing && zoom > 1.01f && hiShown != null && hiKey == HiWant;
+                if (hi) g.InterpolationMode = InterpolationMode.HighQualityBicubic;
                 var box = Cropping ? RectangleF.Inflate(r, -S(22f), -S(14f)) : r;
-                imgRect = Fit(g, img, box, Cropping ? 1 : zoom, pan, comparing ? "BEFORE" : null);
+                imgRect = Fit(g, hi ? hiShown : img, box, Cropping ? 1 : zoom, pan, comparing ? "BEFORE" : null);
                 imgW = img.Width; imgH = img.Height;
+                if (zoom > 1.25f && !hi && (hiLoading || hiTimer.Enabled) && !comparing) PhotoTag(g, "1:1 LOADING", box.Right - S(120f), box.Y + S(8f));
                 if (Cropping && !comparing && shownWhole) CropFrame(g);
                 if (Masking && !comparing) MaskLayer(g);
             }
@@ -2829,7 +2938,7 @@ sealed class MainForm : Form
             float ncx = e.X + (cx - e.X) * k, ncy = e.Y + (cy - e.Y) * k;
             zoom = nz;
             pan = nz == 1 ? PointF.Empty : new PointF(ncx - bx, ncy - by);
-            if (Masking) Dirty(L.Photo); else Dirty(L.Photo);
+            Dirty(L.Photo); WantHi();
             return;
         }
         if (h?.Key == "lut") { lutScroll = Math.Clamp(lutScroll - e.Delta / 2f, 0, lutMax); Dirty(L.Panel); return; }

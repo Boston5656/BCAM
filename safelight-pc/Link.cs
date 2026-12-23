@@ -127,11 +127,13 @@ sealed class Store
         var list = new List<(string, DateTime)>();
         try
         {
-            foreach (var f in Directory.EnumerateFiles(dir, "*", new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true }))
+            // FileInfo from the folder listing already carries its date: no extra trip to the disk per file (fast with 80,000 photos)
+            foreach (var fi in new DirectoryInfo(dir).EnumerateFiles("*", new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true }))
             {
+                var f = fi.FullName;
                 if (Root.Length > 0 && f.StartsWith(Outbox, StringComparison.OrdinalIgnoreCase)) continue;
                 if (f.Contains(Path.DirectorySeparatorChar + ".osmk") || f.EndsWith(".part")) continue;
-                if (Media(f)) list.Add((f, File.GetLastWriteTime(f)));
+                if (Media(f)) list.Add((f, fi.LastWriteTime));
             }
         }
         catch { }
