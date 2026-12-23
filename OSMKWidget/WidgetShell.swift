@@ -66,8 +66,9 @@ enum Shell {
             if dout < -0.6 { return nil }
             var h = dout < E ? (max(0, 1 - pow(1 - max(0, dout) / E, 2))).squareRoot() : 1
             if mecha {
-                for (xa, xb) in pk { for yy in [py, H - py] where yy < dp + 1 { h -= 0.85 * ss(-0.35, 0.45, min(dp - yy, px - (xa + yy), (xb - yy) - px)) } }
-                for xx in [px, W - px] where xx < lw + 1 { h -= 0.7 * ss(-0.35, 0.45, min(lw - xx, py - (ly0 - (lw - xx)), (ly1 + (lw - xx)) - py)) }
+                let yy = min(py, H - py), xx = min(px, W - px)          // only the nearer edge can hold a pocket or ledge
+                if yy < dp + 1 { for (xa, xb) in pk { h -= 0.85 * ss(-0.35, 0.45, min(dp - yy, px - (xa + yy), (xb - yy) - px)) } }
+                if xx < lw + 1 { h -= 0.7 * ss(-0.35, 0.45, min(lw - xx, py - (ly0 - (lw - xx)), (ly1 + (lw - xx)) - py)) }
             }
             if twoTone, edgeAt(Int(px * s), Int(py * s)) { h -= 0.28 }
             let dw = sdRR(px, py, wx0, wy0, wx1, wy1, sr)

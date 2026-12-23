@@ -19,7 +19,8 @@ struct OSMKProvider: AppIntentTimelineProvider {
         let mods: [WModule] = c.layout == .wide ? [c.left] : [c.left, c.right]
         let moving = c.base == .earth || mods.contains(.clock) || mods.contains(.golden) || mods.contains(.sun) || (c.layout == .wide && c.wide == .sunWide)
         guard moving else { return Timeline(entries: [OSMKEntry(date: now, cfg: c)], policy: .after(now.addingTimeInterval(1800))) }
-        let entries = (0..<30).map { OSMKEntry(date: start.addingTimeInterval(Double($0) * 60), cfg: c) }
+        let n = context.family == .systemLarge ? 6 : 10
+        let entries = (0..<n).map { OSMKEntry(date: start.addingTimeInterval(Double($0) * 60), cfg: c) }
         return Timeline(entries: entries, policy: .atEnd)
     }
 }
@@ -29,8 +30,8 @@ struct OSMKWidgetView: View {
     @Environment(\.widgetFamily) private var family
     var body: some View {
         GeometryReader { g in
-            if let img = WidgetRender.picture(size: g.size, family: family, cfg: entry.cfg, date: entry.date, scale: 2) {
-                Image(decorative: img, scale: 2).resizable().frame(width: g.size.width, height: g.size.height)
+            if let img = WidgetRender.picture(size: g.size, family: family, cfg: entry.cfg, date: entry.date, scale: family == .systemLarge ? 1.5 : 2) {
+                Image(decorative: img, scale: family == .systemLarge ? 1.5 : 2).resizable().frame(width: g.size.width, height: g.size.height)
             } else {
                 Text("OSUMIKA").font(.system(size: 12, weight: .bold, design: .monospaced)).foregroundStyle(.orange)
                     .frame(maxWidth: .infinity, maxHeight: .infinity).background(Color.black)
