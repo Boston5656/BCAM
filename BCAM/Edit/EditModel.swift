@@ -8,7 +8,7 @@ enum EditGroup: String, CaseIterable {
 
     var params: [EditParam] {
         switch self {
-        case .light: return [EditParam("EXPOSURE", "EXP", div: 20), EditParam("CONTRAST"), EditParam("HIGHLIGHT"), EditParam("SHADOW"), EditParam("WHITES"), EditParam("BLACKS")]
+        case .light: return [EditParam("EXPOSURE", "EXP", div: 20), EditParam("CONTRAST"), EditParam("HIGHLIGHT"), EditParam("LIGHTS"), EditParam("DARKS"), EditParam("SHADOW"), EditParam("WHITES"), EditParam("BLACKS")]
         case .color: return [EditParam("TEMP"), EditParam("TINT"), EditParam("VIBRANCE"), EditParam("SATURATION")]
         case .curve: return EditParam.points.map { EditParam($0, "C" + $0) }
         case .mix: return EditParam.hueNames.enumerated().map { EditParam($0.element, "X" + $0.element, hue: $0.offset) }
@@ -62,6 +62,19 @@ final class EditModel: ObservableObject {
     @Published var mode: [EditGroup: Int] = [:]
     @Published var point = 0                            // chosen point of the curve
     @Published var freeSel = 0                          // chosen point of a FREE curve
+    @Published var clipView = false                     // CLIP: blown whites lit red-orange, crushed blacks lit blue (screen only)
+    func toggleClip() { clipView.toggle(); Haptics.tick(); Sounds.shared.safe(clipView ? "unfold" : "fold"); refresh() }
+
+    /// Same as Safelight PC's CLIP view: any channel at its top → red-orange; all three at the bottom → blue.
+    private static let clipKernel = CIColorKernel(source: """
+        kernel vec4 osmkClip(__sample p) {
+            vec3 c = p.rgb;
+            if (max(c.r, max(c.g, c.b)) >= 0.992) return vec4(1.0, 0.051, 0.010, p.a);
+            if (max(c.r, max(c.g, c.b)) <= 0.0004) return vec4(0.010, 0.133, 1.0, p.a);
+            return p;
+        }
+        """)
+    static func clipped(_ i: CIImage) -> CIImage { clipKernel?.apply(extent: i.extent, arguments: [i]) ?? i }
     /// FREE ↔ 5 POINTS. Going free starts from the line as it is now (its five points), so nothing jumps.
     func toggleFree(_ md: Int) {
         if recipe.isFree(md) { step("tap") { $0.setFree(md, []) }; return }
@@ -219,11 +232,12 @@ final class EditModel: ObservableObject {
         var plain = EditRecipe()
         plain.ratio = r.ratio; plain.rot = r.rot; plain.flip = r.flip; plain.cx = r.cx; plain.cy = r.cy; plain.size = r.size; plain.fw = r.fw; plain.fh = r.fh; plain["ANG"] = r["ANG"]
         let key: [Double] = [Double(r.ratio), Double(r.rot), r.flip ? 1 : 0, r.cx, r.cy, r.size, Double(r["ANG"]), crop ? 1 : 0, r.fw ?? -1, r.fh ?? -1]
-        let info = markInfo(look: r.look), marked = !masking, person = self.person
+        let info = markInfo(look: r.look), marked = !masking, person = self.person, clip = clipView
         q.async {
             let shaped = EditEngine.geometry(s, r, crop: crop)
             let styled = EditEngine.style(shaped, r, looks: list, fine: false, frame: MaskFrame(source: s.extent.size, crop: crop), person: person)
-            var cg = self.ctx.createCGImage(styled, from: styled.extent.integral, format: .RGBA8, colorSpace: EditEngine.space)
+            let shown = clip ? Self.clipped(styled) : styled
+            var cg = self.ctx.createCGImage(shown, from: styled.extent.integral, format: .RGBA8, colorSpace: EditEngine.space)
             let h = Self.histogram(styled, self.ctx)
             if crop, marked, r.mark > 0, let c = cg { cg = Watermark.render(c, style: WatermarkStyle(rawValue: r.mark) ?? .off, info: info, scale: Self.markScale(r), theme: Self.markTheme(r)) ?? c }
             var old: CGImage?

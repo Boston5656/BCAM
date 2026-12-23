@@ -84,7 +84,9 @@ struct EPanel {
             add(&self, "+ PHOTOS", false) { m.choose() }                    // a photo that is not in the gallery yet
         } else { add(&self, "RESET", false) { m.resetGroup() } }
         switch m.group {
-        case .light: add(&self, "AUTO", true) { m.auto() }
+        case .light:
+            add(&self, "AUTO", true) { m.auto() }
+            add(&self, "CLIP", m.clipView) { m.toggleClip() }
         case .curve:
             add(&self, "DONE", true) { m.group = .light; m.runGlitch("menu0"); Haptics.tick(); m.refresh() }
             let md = m.mode[.curve] ?? 0

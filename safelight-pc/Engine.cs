@@ -17,7 +17,7 @@ namespace Safelight;
 /// The same colour maths as the iPhone EDIT page (EditCore.c, built into osmk_core.dll).
 static class Core
 {
-    public const int Count = 191;
+    public const int Count = 193;
 
     [DllImport("osmk_core.dll", CallingConvention = CallingConvention.Cdecl)]
     static extern void bc_edit_cube(float[] v, int n, float[] output);
@@ -340,7 +340,7 @@ static class Engine
     };
     public static Param[] Params(string g, int mode) => g switch
     {
-        "LIGHTING" => new[] { new Param("EXPOSURE", "EXP", -100, 100, 20), new Param("CONTRAST"), new Param("HIGHLIGHT"), new Param("SHADOW"), new Param("WHITES"), new Param("BLACKS") },
+        "LIGHTING" => new[] { new Param("EXPOSURE", "EXP", -100, 100, 20), new Param("CONTRAST"), new Param("HIGHLIGHT"), new Param("LIGHTS"), new Param("DARKS"), new Param("SHADOW"), new Param("WHITES"), new Param("BLACKS") },
         "COLOR" => new[] { new Param("TEMP"), new Param("TINT"), new Param("VIBRANCE"), new Param("SATURATION") }
                      .Concat(Hues.Select((h, i) => new Param(h, mode + "X" + h, hue: i))).ToArray(),
         "CURVE" => Points.Select(p => new Param(p, mode + "C" + p)).ToArray(),
@@ -363,6 +363,7 @@ static class Engine
         for (int z = 0; z < 3; z++) { o.Add(r[z + "GH"]); o.Add(r[z + "GS"]); o.Add(r[z + "GL"]); }
         o.Add(r["BLEND"]); o.Add(r["BALANCE"]);
         for (int m = 0; m < 4; m++) o.AddRange(r.FreeInput(m));
+        o.Add(r["LIGHTS"]); o.Add(r["DARKS"]);
         return o.ToArray();
     }
 
@@ -480,17 +481,37 @@ static class Engine
     }
 
     /// Unsharp mask: a + (a − blur)·amount (negative = softer).
-    internal static void Crisp(Pix a, int r, float amount, Pix weight = null)
+    /// Detail that only changes brightness (no coloured fringes), as on the phone: + amount × (brightness − brightness of the blur).
+    /// limit > 0 (0…1) holds back the big steps (strong edges) so CLARITY leaves no glow around them: d / (1 + |d| / limit).
+    internal static void Crisp(Pix a, int r, float amount, Pix weight = null, float limit = 0)
     {
         var bl = Blur(a, r);
         if (amount < 0) { Mix(a, bl, -amount * 0.85f); return; }
-        var A = a.D; var B = bl.D; var W = weight?.D; int w = a.W;
+        var A = a.D; var B = bl.D; var W = weight?.D; int w = a.W; float lim = limit * 255;
         Parallel.For(0, a.H, y =>
         {
             for (int i = y * w * 4, e = i + w * 4; i < e; i += 4)
             {
                 float k = amount * (W == null ? 1 : W[i] / 255f);
-                for (int c = 0; c < 3; c++) A[i + c] = (byte)Math.Clamp(A[i + c] + (A[i + c] - B[i + c]) * k + 0.5f, 0, 255);
+                float d = (A[i + 2] - B[i + 2]) * 0.2126f + (A[i + 1] - B[i + 1]) * 0.7152f + (A[i] - B[i]) * 0.0722f;
+                if (lim > 0) d /= 1 + Math.Abs(d) / lim;
+                float add = d * k;
+                for (int c = 0; c < 3; c++) A[i + c] = (byte)Math.Clamp(A[i + c] + add + 0.5f, 0, 255);
+            }
+        });
+    }
+
+    /// CLIP view (screen only, as on the phone): where a colour is at its very top it is lit red-orange,
+    /// where all three are at the very bottom it is lit blue.
+    public static void Clip(Pix p)
+    {
+        var A = p.D; int w = p.W;
+        Parallel.For(0, p.H, y =>
+        {
+            for (int i = y * w * 4, e = i + w * 4; i < e; i += 4)
+            {
+                if (A[i] >= 254 || A[i + 1] >= 254 || A[i + 2] >= 254) { A[i + 2] = 255; A[i + 1] = 64; A[i] = 26; }
+                else if (A[i] <= 1 && A[i + 1] <= 1 && A[i + 2] <= 1) { A[i + 2] = 26; A[i + 1] = 102; A[i] = 255; }
             }
         });
     }
@@ -525,7 +546,8 @@ static class Engine
         // detail
         float tex = Ease(r["TEXTURE"] / 100f), cla = Ease(r["CLARITY"] / 100f), sha = Ease(r["SHARPEN"] / 100f), haze = Ease(Math.Max(0, r["DEHAZE"]) / 100f);
         float big = cla * 0.6f + haze * 0.25f;
-        if (big != 0) Crisp(p, Math.Max(2, (int)(L * 0.018)), big);
+        if (big > 0) Crisp(p, Math.Max(2, (int)(L * 0.018)), big * 1.3f, null, 0.12f);
+        else if (big < 0) Crisp(p, Math.Max(2, (int)(L * 0.009)), big);
         if (tex != 0) Crisp(p, Math.Max(1, (int)(L * 0.0017)), tex * 1.2f);
         if (sha > 0)
         {
@@ -573,7 +595,8 @@ static class Engine
         Table(q, TableA(mr));
         int L = Math.Max(p.W, p.H);
         float cla = Ease(m.Set.GetValueOrDefault("CLARITY") / 100f), sha = Ease(m.Set.GetValueOrDefault("SHARPEN") / 100f), bl = m.Set.GetValueOrDefault("BLUR") / 100f;
-        if (cla != 0) Crisp(q, Math.Max(2, (int)(L * 0.018)), cla * 0.6f);
+        if (cla > 0) Crisp(q, Math.Max(2, (int)(L * 0.018)), cla * 0.6f * 1.3f, null, 0.12f);
+        else if (cla < 0) Crisp(q, Math.Max(2, (int)(L * 0.009)), cla * 0.6f);
         if (sha > 0) Crisp(q, Math.Max(1, L / 2000), sha * 1.7f);
         if (bl > 0) q = Blur(q, Math.Max(1, (int)(L * 0.014 * bl * (0.4 + 0.6 * bl) / 1.7)));
         var P = p.D; var Qd = q.D; int w = p.W;

@@ -66,7 +66,7 @@ static float runFree(const Free *f, float x) {
 
 float bc_edit_curve_free(const float *xy, float x) { Free f; setupFree(xy, &f); return f.n < 2 ? x : runFree(&f, cl(x)); }
 
-static float tone(float x, float con, float hi, float sh, float wh, float bl, float hz) {
+static float tone(float x, float con, float hi, float sh, float wh, float bl, float hz, float lt, float dk) {
     if (hz > 0) x = (x - hz * 0.13f) / (1 - hz * 0.13f);
     else if (hz < 0) x += (0.82f - x) * -hz * 0.42f;
     x = cl(x);
@@ -75,6 +75,10 @@ static float tone(float x, float con, float hi, float sh, float wh, float bl, fl
     float q = 1 - x;
     x += (sh > 0 ? 1.45f : 0.92f) * sh * x * q * q * q;
     x += (hi > 0 ? 0.9f : 1.28f) * hi * x * x * (1 - x);
+    // LIGHTS and DARKS: soft humps around 60 % and 40 %, at most ±0.12, never turning the line back
+    x = cl(x); q = 1 - x;
+    x += lt * 3.47f * x * x * x * q * q;
+    x += dk * 3.47f * x * x * q * q * q;
     x += wh * 0.22f * x * x;
     q = 1 - cl(x);
     x += bl * 0.12f * q * q * q * q;
@@ -90,6 +94,7 @@ static void hueColour(float h, float *c) {          // pure hue minus its own br
 void bc_edit_cube(const float *v, int n, float *out) {
     static const float at[9] = {0, 30, 58, 120, 180, 228, 272, 315, 360};
     float con = v[EC_CONTRAST] / 100, hi = v[EC_HIGHLIGHT] / 100, sh = v[EC_SHADOW] / 100, wh = v[EC_WHITES] / 100, bl = v[EC_BLACKS] / 100;
+    float lt = v[EC_LIGHTS] / 100, dk = v[EC_DARKS] / 100;
     float vib = v[EC_VIBRANCE] / 100, sat = v[EC_SATURATION] / 100, hz = v[EC_DEHAZE] / 100;
     Curve cv[4]; Free fr[4];
     for (int i = 0; i < 4; i++) { setup(v + EC_CURVE + i * 5, &cv[i]); setupFree(v + EC_FREE + i * 32, &fr[i]); }
@@ -107,9 +112,9 @@ void bc_edit_cube(const float *v, int n, float *out) {
     for (int b = 0; b < n; b++) for (int g = 0; g < n; g++) for (int r = 0; r < n; r++) {
         float c[3] = {(float)r / (n - 1), (float)g / (n - 1), (float)b / (n - 1)};
         // light: half per channel (rich), half on brightness only (true colours)
-        float y = luma(c), ty = tone(y, con, hi, sh, wh, bl, hz), k = ty / fmaxf(y, 0.02f), sw = cl((y - 0.06f) / 0.3f);
+        float y = luma(c), ty = tone(y, con, hi, sh, wh, bl, hz, lt, dk), k = ty / fmaxf(y, 0.02f), sw = cl((y - 0.06f) / 0.3f);
         for (int i = 0; i < 3; i++) {
-            float a = tone(c[i], con, hi, sh, wh, bl, hz), q = cl((c[i] + ty - y) * (1 - sw) + c[i] * k * sw);   // deep shadows are lifted, not multiplied (that would turn them blue)
+            float a = tone(c[i], con, hi, sh, wh, bl, hz, lt, dk), q = cl((c[i] + ty - y) * (1 - sw) + c[i] * k * sw);   // deep shadows are lifted, not multiplied (that would turn them blue)
             c[i] = 0.5f * (a + q);
         }
         for (int i = 0; i < 3; i++) c[i] = CURVE(i + 1, CURVE(0, c[i]));

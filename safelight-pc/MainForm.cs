@@ -86,7 +86,8 @@ sealed class MainForm : Form
     Engine.Pix hiSource; string hiPath = ""; Bitmap hiShown; string hiKey = ""; int hiTicket; bool hiLoading;
     readonly Timer hiTimer = new() { Interval = 350 };
     bool gesturing;                                            // fingers on the glass: draw the quick picture
-    string HiWant => (Current ?? "") + "|" + recipe.Json;
+    string HiWant => (Current ?? "") + "|" + recipe.Json + (clipView ? "|clip" : "");
+    bool clipView;            // CLIP: blown whites lit red-orange, crushed blacks lit blue (on the screen only)
     void WantHi() { hiTimer.Stop(); if (zoom > 1.25f && !Cropping) hiTimer.Start(); }
     void MakeHi()
     {
@@ -108,6 +109,7 @@ sealed class MainForm : Form
                 Ui(() => { if (Current == p) { hiSource = src; hiPath = p; } });
                 if (ticket != hiTicket) return;
                 var o = Engine.Run(src, r, list, true, mi);
+                if (clipView) Engine.Clip(o);
                 var bmp = Engine.ToBitmap(o);
                 Ui(() =>
                 {
@@ -519,7 +521,9 @@ sealed class MainForm : Form
             Engine.Pix o;
             try { o = Engine.Run(src, r, looks, !whole, mi); }
             catch (Exception e) { Ui(() => Tell("EDIT ERROR • " + e.Message.ToUpperInvariant(), "no")); return; }
-            var h = Engine.Histogram(o); var hr = Engine.HistogramRGB(o); var bmp = Engine.ToBitmap(o);
+            var h = Engine.Histogram(o); var hr = Engine.HistogramRGB(o);
+            if (clipView) Engine.Clip(o);
+            var bmp = Engine.ToBitmap(o);
             Ui(() =>
             {
                 if (ticket != renderTicket) { bmp.Dispose(); return; }
@@ -2021,7 +2025,10 @@ sealed class MainForm : Form
         Add(group == "SAVE" ? "RESET ALL" : "RESET", false, ResetGroup);
         switch (group)
         {
-            case "LIGHTING": Add("AUTO", true, Auto); break;
+            case "LIGHTING":
+                Add("AUTO", true, Auto);
+                Add("CLIP", clipView, () => { clipView = !clipView; Sound.Play(clipView ? "unfold" : "fold"); Render(); Dirty(L.Panel); });
+                break;
             case "CURVE":
                 Add("DONE", true, () => OpenGroup("LIGHTING"));
                 Add(recipe.IsFree(Mode) ? "5 POINTS" : "FREE", recipe.IsFree(Mode), ToggleFree);

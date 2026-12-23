@@ -111,6 +111,7 @@ struct EditRecipe: Codable, Equatable {
         for z in 0..<3 { o.append(f("\(z)GH")); o.append(f("\(z)GS")); o.append(f("\(z)GL")) }
         o.append(Float(self["BLEND", 50])); o.append(f("BALANCE"))
         for m in 0..<4 { o.append(contentsOf: freeInput(m)) }
+        o.append(f("LIGHTS")); o.append(f("DARKS"))
         return o
     }
 
@@ -255,11 +256,11 @@ enum EditEngine {
         if tex != 0 || cla != 0 || sha > 0 || haze > 0 {
             var q = gamma(p)
             let big = cla * 0.6 + haze * 0.25
-            if big > 0 { q = crisp(q, long * 0.018, big, e) } else if big < 0 { q = mix(q, blur(q, long * 0.009, e), -big * 0.8, e) }
-            if tex > 0 { q = crisp(q, long * 0.0017, tex * 1.2, e) } else if tex < 0 { q = mix(q, blur(q, long * 0.0013, e), -tex * 0.85, e) }
+            if big > 0 { q = detail(q, long * 0.018, big * 1.3, limit: 0.12, e) } else if big < 0 { q = mix(q, blur(q, long * 0.009, e), -big * 0.8, e) }
+            if tex > 0 { q = detail(q, long * 0.0017, tex * 1.2, e) } else if tex < 0 { q = mix(q, blur(q, long * 0.0013, e), -tex * 0.85, e) }
             if sha > 0 {
                 let rad = max(0.5, CGFloat(0.6 + Double(r["RADIUS", 25]) / 100 * 2.4) * long / 4000)
-                let s = crisp(q, rad, sha * 1.7, e)
+                let s = detail(q, rad, sha * 1.7, e)
                 let m = CGFloat(r["MASKING"]) / 100
                 if m > 0 {                                                      // only where there are edges
                     let row = CIVector(x: m, y: 0, z: 0, w: 0), rest = 1 - m
@@ -300,6 +301,22 @@ enum EditEngine {
 
     private static func crisp(_ i: CIImage, _ r: CGFloat, _ a: Double, _ e: CGRect) -> CIImage {
         i.clampedToExtent().applyingFilter("CIUnsharpMask", parameters: [kCIInputRadiusKey: Double(max(0.3, r)), kCIInputIntensityKey: a]).cropped(to: e)
+    }
+
+    /// Detail that only changes brightness (no coloured fringes), as Safelight PC: q + amount × (brightness of q − brightness of blur).
+    /// limit > 0 holds back the big steps (strong edges) so CLARITY leaves no glow around them: d / (1 + |d| / limit).
+    private static let detailKernel = CIColorKernel(source: """
+        kernel vec4 osmkDetail(__sample q, __sample b, float a, float lim) {
+            float d = dot(q.rgb - b.rgb, vec3(0.2126, 0.7152, 0.0722));
+            if (lim > 0.0) d = d / (1.0 + abs(d) / lim);
+            return vec4(q.rgb + a * d, q.a);
+        }
+        """)
+
+    private static func detail(_ i: CIImage, _ r: CGFloat, _ a: Double, limit: Double = 0, _ e: CGRect) -> CIImage {
+        guard let k = detailKernel else { return crisp(i, r, a, e) }
+        let b = blur(i, r, e)
+        return k.apply(extent: e, arguments: [i, b, a, limit])?.cropped(to: e) ?? crisp(i, r, a, e)
     }
 
     private static func mix(_ a: CIImage, _ b: CIImage, _ t: Double, _ e: CGRect) -> CIImage {

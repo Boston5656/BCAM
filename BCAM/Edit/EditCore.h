@@ -14,7 +14,8 @@ enum {
     EC_BLEND = 61, EC_BALANCE = 62,
     EC_FREE = 63,            // 4 × 16 × (x, y), 0…1: a free curve per channel (RGB, R, G, B); x < 0 = no point.
                              // A channel with 2 or more points uses them instead of its five points.
-    EC_COUNT = 191
+    EC_LIGHTS = 191, EC_DARKS = 192,   // the upper and lower middle tones, −100…100
+    EC_COUNT = 193
 };
 
 /// n³ RGBA floats, red fastest, in ordinary (sRGB) values.
