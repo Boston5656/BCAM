@@ -307,15 +307,22 @@ final class BackupJob: ObservableObject {
     private static func toPhotos(_ url: URL) async -> Bool {
         let album = Self.album()
         let video = ["mov", "mp4", "m4v"].contains(url.pathExtension.lowercased())
-        return await withCheckedContinuation { k in
+        var newID: String?
+        let ok: Bool = await withCheckedContinuation { k in
             PHPhotoLibrary.shared().performChanges({
                 let req = PHAssetCreationRequest.forAsset()
                 req.addResource(with: video ? .video : .photo, fileURL: url, options: nil)
+                newID = req.placeholderForCreatedAsset?.localIdentifier
                 if let album, let place = req.placeholderForCreatedAsset {
                     PHAssetCollectionChangeRequest(for: album)?.addAssets([place] as NSArray)
                 }
             }) { ok, _ in k.resume(returning: ok) }
         }
+        // a photo edited in Safelight on the PC shows in the OSUMIKA gallery too (SAFELIGHT filter), not only in Photos
+        if ok, !video, let id = newID {
+            GalleryStore.shared.add(ShotRecord(id: id, number: 0, date: Date(), meta: "SAFELIGHT PC", look: "EDIT", edit: true))
+        }
+        return ok
     }
 
     /// The album OSUMIKA (made the first time).
