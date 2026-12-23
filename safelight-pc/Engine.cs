@@ -71,7 +71,7 @@ sealed class Look
     static readonly Dictionary<string, string> names = new()
     {
         ["GR_Positive"] = "POSI", ["GR_Negative"] = "NEGA", ["GR_HighContrast_BW"] = "HC MONO", ["GR_Night"] = "NIGHT",
-        ["HS_Natural"] = "NATURAL", ["HS_Portrait"] = "PORTRAIT", ["HS_Mono"] = "MONO", ["TOY_Lomo"] = "LO-FI",
+        ["HS_Natural"] = "NATURAL", ["HS_Portrait"] = "PORTRAIT", ["HS_Deep"] = "OSMK•HS DEEP", ["HS_Mono"] = "MONO", ["TOY_Lomo"] = "LO-FI",
         ["8BIT_Color"] = "8BIT", ["16BIT_Color"] = "16BIT",
     };
     static string Pretty(string f) => names.TryGetValue(f, out var n) ? n : f.Replace('_', ' ').ToUpperInvariant();

@@ -28,7 +28,7 @@ struct Look: Identifiable {
 
 enum LUTLoader {
     static let order = ["GR_Positive", "GR_Negative", "GR_HighContrast_BW", "GR_Night",
-                        "HS_Natural", "HS_Portrait", "HS_Mono",
+                        "HS_Natural", "HS_Portrait", "HS_Deep", "HS_Mono",
                         "TOY_Lomo", "TOY_Holga", "8BIT_GameBoy", "8BIT_Color", "16BIT_Color"]
 
     /// Parses an Adobe/Resolve style .cube (red changes fastest) into RGBA float data for CIColorCube.
@@ -56,7 +56,7 @@ enum LUTLoader {
 
     /// OSMK COLOR names for the built-in looks (the file names stay, so stars and edits keep pointing at them).
     static let own = ["GR_Positive": "POSI", "GR_Negative": "NEGA", "GR_HighContrast_BW": "HC MONO", "GR_Night": "NIGHT",
-                      "HS_Natural": "NATURAL", "HS_Portrait": "PORTRAIT", "HS_Mono": "MONO",
+                      "HS_Natural": "NATURAL", "HS_Portrait": "PORTRAIT", "HS_Deep": "OSMK•HS DEEP", "HS_Mono": "MONO",
                       "TOY_Lomo": "LO-FI", "TOY_Holga": "PLASTIC", "8BIT_GameBoy": "POCKET", "8BIT_Color": "8BIT", "16BIT_Color": "16BIT"]
 
     static func shortName(_ s: String) -> String {
