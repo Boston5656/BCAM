@@ -96,16 +96,32 @@ enum WHands: String, AppEnum {
 }
 
 enum WZone: String, AppEnum {
-    case tokyo, seoul, shanghai, singapore, bangkok, dubai, london, paris, newYork, losAngeles, sydney, utc
-    static var typeDisplayRepresentation: TypeDisplayRepresentation = "Second time zone"
+    case local, bangkok, tokyo, seoul, shanghai, hongKong, taipei, singapore, hoChiMinh, jakarta, manila, delhi, dubai, moscow,
+         london, paris, berlin, newYork, chicago, losAngeles, honolulu, sydney, auckland, utc
+    static var typeDisplayRepresentation: TypeDisplayRepresentation = "Time zone"
     static var caseDisplayRepresentations: [WZone: DisplayRepresentation] = [
-        .tokyo: "Tokyo", .seoul: "Seoul", .shanghai: "Shanghai", .singapore: "Singapore", .bangkok: "Bangkok", .dubai: "Dubai",
-        .london: "London", .paris: "Paris", .newYork: "New York", .losAngeles: "Los Angeles", .sydney: "Sydney", .utc: "UTC"]
-    var id: String {
-        ["Asia/Tokyo", "Asia/Seoul", "Asia/Shanghai", "Asia/Singapore", "Asia/Bangkok", "Asia/Dubai", "Europe/London",
-         "Europe/Paris", "America/New_York", "America/Los_Angeles", "Australia/Sydney", "UTC"][Self.allCases.firstIndex(of: self) ?? 0]
-    }
-    var code: String { ["TYO", "SEL", "SHA", "SIN", "BKK", "DXB", "LON", "PAR", "NYC", "LAX", "SYD", "UTC"][Self.allCases.firstIndex(of: self) ?? 0] }
+        .local: "This iPhone", .bangkok: "Bangkok", .tokyo: "Tokyo", .seoul: "Seoul", .shanghai: "Shanghai", .hongKong: "Hong Kong",
+        .taipei: "Taipei", .singapore: "Singapore", .hoChiMinh: "Ho Chi Minh City", .jakarta: "Jakarta", .manila: "Manila",
+        .delhi: "Delhi", .dubai: "Dubai", .moscow: "Moscow", .london: "London", .paris: "Paris", .berlin: "Berlin",
+        .newYork: "New York", .chicago: "Chicago", .losAngeles: "Los Angeles", .honolulu: "Honolulu", .sydney: "Sydney",
+        .auckland: "Auckland", .utc: "UTC"]
+    private static let table: [WZone: (String, String)] = [
+        .bangkok: ("Asia/Bangkok", "BKK"), .tokyo: ("Asia/Tokyo", "TYO"), .seoul: ("Asia/Seoul", "SEL"), .shanghai: ("Asia/Shanghai", "SHA"),
+        .hongKong: ("Asia/Hong_Kong", "HKG"), .taipei: ("Asia/Taipei", "TPE"), .singapore: ("Asia/Singapore", "SIN"),
+        .hoChiMinh: ("Asia/Ho_Chi_Minh", "SGN"), .jakarta: ("Asia/Jakarta", "JKT"), .manila: ("Asia/Manila", "MNL"),
+        .delhi: ("Asia/Kolkata", "DEL"), .dubai: ("Asia/Dubai", "DXB"), .moscow: ("Europe/Moscow", "MOW"), .london: ("Europe/London", "LON"),
+        .paris: ("Europe/Paris", "PAR"), .berlin: ("Europe/Berlin", "BER"), .newYork: ("America/New_York", "NYC"),
+        .chicago: ("America/Chicago", "CHI"), .losAngeles: ("America/Los_Angeles", "LAX"), .honolulu: ("Pacific/Honolulu", "HNL"),
+        .sydney: ("Australia/Sydney", "SYD"), .auckland: ("Pacific/Auckland", "AKL"), .utc: ("UTC", "UTC")]
+    var zone: TimeZone { self == .local ? .current : (TimeZone(identifier: Self.table[self]?.0 ?? "UTC") ?? .current) }
+    var code: String { Self.table[self]?.1 ?? "LOC" }
+}
+
+enum WFlip: String, AppEnum {
+    case normal, mirror, swap, both
+    static var typeDisplayRepresentation: TypeDisplayRepresentation = "Colour sides"
+    static var caseDisplayRepresentations: [WFlip: DisplayRepresentation] = [
+        .normal: "As drawn", .mirror: "Mirrored (left ↔ right)", .swap: "Colours swapped", .both: "Mirrored + swapped"]
 }
 
 struct OSMKConfig: WidgetConfigurationIntent {
@@ -115,6 +131,7 @@ struct OSMKConfig: WidgetConfigurationIntent {
     @Parameter(title: "Shell colour", default: .black) var shell: WShell
     @Parameter(title: "Shape", default: .mecha) var shape: WShape
     @Parameter(title: "Colour pattern", default: .bars) var pattern: WPattern
+    @Parameter(title: "Colour sides", default: .normal) var flip: WFlip
     @Parameter(title: "Dots", default: .cream) var main: WDot
     @Parameter(title: "Accent dots", default: .orange) var accent: WDot
     @Parameter(title: "Large widget", default: .earth) var base: WBase
@@ -123,5 +140,6 @@ struct OSMKConfig: WidgetConfigurationIntent {
     @Parameter(title: "Right", default: .golden) var right: WModule
     @Parameter(title: "Wide", default: .sunWide) var wide: WWide
     @Parameter(title: "Clock face", default: .hands) var face: WHands
+    @Parameter(title: "First time zone (white)", default: .local) var homeZone: WZone
     @Parameter(title: "Second time zone", default: .tokyo) var zone: WZone
 }

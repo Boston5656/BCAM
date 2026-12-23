@@ -48,12 +48,12 @@ final class CameraModel: NSObject, ObservableObject {
         ("3D", "3DCAM · SPATIAL", ["3DVIEWS", "3DSPEED", "3DOUT", "3DDEPTH", "3DSWAP", "3DIMPORT"]),
         ("GRIP", "KNOBS · KEYS", ["GRIP", "LEARN", "SLIDER", "QUICK", "PILL"]),
         ("STYLE", "BODY · DOTS · SOUND", ["UI", "BODY", "DOTS", "NAME", "SHUTFX", "SOUND"]),
-        ("ABOUT", "ACCESS · RESET", ["ABOUT", "PERMS", "RESET"])]
+        ("ABOUT", "ACCESS · RESET · WIDGET", ["ABOUT", "PERMS", "RESET", "WIDGET"])]
     static var version: String { (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "" }
     static let tileTitles = ["HINATA": "HINATA", "EV": "EXPOSURE", "WB": "WHITE BAL", "LOOK": "LOOK / LUT", "WMARK": "WATERMARK", "KEEP": "KEEP ORIGINAL",
-                             "LUT+": "IMPORT LUT", "GRIP": "GRIP", "GALLERY": "GALLERY", "FAVONLY": "LUT LIST", "VRES": "VIDEO RES", "FPS": "VIDEO FPS", "FX": "EFFECT", "MODE": "MODE", "NAME": "LED NAME", "PILL": "— KEY", "BODY": "BODY", "DOTS": "DOT COLOUR", "SLIDER": "SCROLL STRIP", "UI": "UI MODE", "SHUTFX": "SHUTTER FX", "TIMER": "SELF-TIMER", "QUICK": "QUICK MENU", "MIST": "FILTER", "3DVIEWS": "3DCAM VIEWS", "3DDEPTH": "3D TILT", "3DSPEED": "3DCAM SPEED", "3DOUT": "3DCAM FILE", "3DIMPORT": "IMPORT 3D", "3DSWAP": "3D EYES", "CIRCLEBG": "CIRCLE EDGE", "LEARN": "ANOTHER GRIP", "LENSTEST": "LENS TEST", "BACKUP": "OSMK BACKUP", "ABOUT": "VERSION", "PERMS": "PERMISSIONS", "GPS": "GPS IN PHOTOS"]
+                             "LUT+": "IMPORT LUT", "GRIP": "GRIP", "GALLERY": "GALLERY", "FAVONLY": "LUT LIST", "VRES": "VIDEO RES", "FPS": "VIDEO FPS", "FX": "EFFECT", "MODE": "MODE", "NAME": "LED NAME", "PILL": "— KEY", "BODY": "BODY", "DOTS": "DOT COLOUR", "SLIDER": "SCROLL STRIP", "UI": "UI MODE", "SHUTFX": "SHUTTER FX", "TIMER": "SELF-TIMER", "QUICK": "QUICK MENU", "MIST": "FILTER", "3DVIEWS": "3DCAM VIEWS", "3DDEPTH": "3D TILT", "3DSPEED": "3DCAM SPEED", "3DOUT": "3DCAM FILE", "3DIMPORT": "IMPORT 3D", "3DSWAP": "3D EYES", "CIRCLEBG": "CIRCLE EDGE", "LEARN": "ANOTHER GRIP", "LENSTEST": "LENS TEST", "BACKUP": "OSMK BACKUP", "ABOUT": "VERSION", "PERMS": "PERMISSIONS", "WIDGET": "WIDGET", "GPS": "GPS IN PHOTOS"]
     static let tileHints = ["HINATA": "SUN · MAP · AR ›", "EV": "RING", "SHUTTER": "LEFT KNOB", "ISO": "RIGHT KNOB", "LOOK": "ALL LUTS", "GRIP": "WHAT EACH KNOB DOES ›", "LEARN": "CHOOSE · TEACH ›", "LENSTEST": "WHAT THIS PHONE CAN DO ›", "BACKUP": "WI-FI → SAFELIGHT PC ›",
-                            "LUT+": ".CUBE · .PNG", "GALLERY": "PHOTOS ›", "WMARK": "WATERMARK", "KEEP": "SAVE CLEAN COPY", "FAVONLY": "★ ONLY", "FLASH": "LED / SCREEN", "RESET": "EXPOSURE · LOOK · FRAME", "MODE": "PHOTO · VIDEO · 3D · TRIO", "NAME": "BOTTOM BAR", "PILL": "KEY FACE", "BODY": "METAL · CAMERA · LEATHER", "DOTS": "ALL DISPLAYS", "SLIDER": "STRIP CONTROLS", "ABOUT": "LENS · SENSOR", "UI": "CAMERA / PHONE", "SHUTFX": "PHONE KEY", "TIMER": "OFF · 3S · 10S", "FX": "VHS · COMPACT · 8BIT", "QUICK": "CHOOSE ITEMS", "3DDEPTH": "HOW FAR IT MOVES", "3DSPEED": "LOOP", "3DVIEWS": "2 = REAL PHOTOS ONLY", "MIST": "BLACK MIST · WHITE MIST", "3DOUT": "VIDEO / GIF", "3DIMPORT": "IPHONE SPATIAL PHOTO", "3DSWAP": "IF DEPTH LOOKS INSIDE OUT", "CIRCLEBG": "RATIO › CIRCLE", "PERMS": "WHAT IOS ALLOWS ›", "GPS": "PHOTOS MAP", "RATIO": "SHAPE"]
+                            "LUT+": ".CUBE · .PNG", "GALLERY": "PHOTOS ›", "WMARK": "WATERMARK", "KEEP": "SAVE CLEAN COPY", "FAVONLY": "★ ONLY", "FLASH": "LED / SCREEN", "RESET": "EXPOSURE · LOOK · FRAME", "MODE": "PHOTO · VIDEO · 3D · TRIO", "NAME": "BOTTOM BAR", "PILL": "KEY FACE", "BODY": "METAL · CAMERA · LEATHER", "DOTS": "ALL DISPLAYS", "SLIDER": "STRIP CONTROLS", "ABOUT": "LENS · SENSOR", "UI": "CAMERA / PHONE", "SHUTFX": "PHONE KEY", "TIMER": "OFF · 3S · 10S", "FX": "VHS · COMPACT · 8BIT", "QUICK": "CHOOSE ITEMS", "3DDEPTH": "HOW FAR IT MOVES", "3DSPEED": "LOOP", "3DVIEWS": "2 = REAL PHOTOS ONLY", "MIST": "BLACK MIST · WHITE MIST", "3DOUT": "VIDEO / GIF", "3DIMPORT": "IPHONE SPATIAL PHOTO", "3DSWAP": "IF DEPTH LOOKS INSIDE OUT", "CIRCLEBG": "RATIO › CIRCLE", "PERMS": "WHAT IOS ALLOWS ›", "WIDGET": "PHOTO · GALLERY · SAFELIGHT ›", "GPS": "PHOTOS MAP", "RATIO": "SHAPE"]
     static let evValues: [Float] = (-9...9).map { Float((Double($0) / 3.0 * 10).rounded() / 10) }
     static let wbValues = [0] + Array(stride(from: 2300, through: 10000, by: 100))
     static let ratios: [(Int, Int)] = [(16, 9), (4, 3), (3, 2), (1, 1), (21, 9), (5, 4), (16, 10), (185, 100), (239, 100), (143, 100), (3, 4), (9, 16), (1, 1)]
@@ -228,6 +228,7 @@ final class CameraModel: NSObject, ObservableObject {
     @Published var hinataAR = false { didSet { restCheck() } }      // SHŌJUN draws over the live viewfinder
     @Published var backupOpen = false                               // FILE › OSMK BACKUP (camera stays off)
     @Published var permsOpen = false                                // what iOS allows
+    @Published var widgetOpen = false                               // ABOUT › WIDGET: the photo on the widgets
     @Published var selecting = false { didSet { if !selecting { picked = [] } } }
     @Published var picked = Set<String>()
     var editable: [String: Bool] = [:]                              // main: still photo? (by asset id)
@@ -678,11 +679,12 @@ final class CameraModel: NSObject, ObservableObject {
         case "BACKUP": backupOpen = true; Sounds.shared.safe("unfold")
         case "HINATA": hinataOpen = true
         case "PERMS": permsOpen = true; Sounds.shared.safe("unfold")
+        case "WIDGET": widgetOpen = true; Sounds.shared.safe("unfold")
         case "NAME": askText("NAME")
         case "ABOUT":
             let route = device?.isVirtualDevice == true ? "MULTI" : "LOCKED"
-            toast = "V\(Self.version) • \(route) • \(Self.mpOf(photoOut.maxPhotoDimensions))MP • WIDGET " + OSMKShare.logs()
-            DispatchQueue.main.asyncAfter(deadline: .now() + 15) { self.toast = "" }
+            toast = "V\(Self.version) • \(route) • \(Self.mpOf(photoOut.maxPhotoDimensions))MP"
+            DispatchQueue.main.asyncAfter(deadline: .now() + 5) { self.toast = "" }
         default: openOptions(t)
         }
         Haptics.tap()
@@ -706,6 +708,7 @@ final class CameraModel: NSObject, ObservableObject {
         case "GALLERY": return "\(GalleryStore.shared.items.count)"
         case "RESET": return "HOLD"
         case "PERMS": return "ACCESS"
+        case "WIDGET": return OSMKShare.photoPinned == nil ? "NEWEST" : "PINNED"
         case "LENSTEST": return "3 LENSES"
         case "BACKUP": return "PC"
         case "HINATA": return "SUN"
@@ -1324,7 +1327,7 @@ final class CameraModel: NSObject, ObservableObject {
             let s = 1600 / max(ui.size.width, ui.size.height)
             thumb = ui.preparingThumbnail(of: CGSize(width: ui.size.width * s, height: ui.size.height * s))
         }
-        if let cg = thumb?.cgImage {                                     // the widgets show the newest photo
+        if OSMKShare.photoPinned == nil, let cg = thumb?.cgImage {        // the widgets show the newest photo, unless one is pinned
             let df = DateFormatter(); df.dateFormat = "yyyy.MM.dd"; let tf = DateFormatter(); tf.dateFormat = "HH:mm"
             OSMKShare.savePhoto(cg, info: ["meta": meta, "look": lookName, "date": df.string(from: Date()), "time": tf.string(from: Date()),
                                            "place": OSMKShare.place()?.name ?? ""])

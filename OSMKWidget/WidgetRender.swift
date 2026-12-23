@@ -49,7 +49,8 @@ final class DotLayer {
         "B": "110101110101110", "K": "101101110101101", "Y": "101101010010010", "O": "111101101101111", ":": "000010000010000",
         "I": "111010010010111", "C": "111100100100111", "J": "001001001101111", "H": "101101111101101", "D": "110101101101110",
         "+": "000010111010000", "E": "111100110100111", "-": "000000111000000", "A": "010101111101101", "P": "110101110100100",
-        "L": "100100100100111", "N": "111101101101101", "U": "101101101101111", "G": "111100101101111", "R": "110101110101101", "X": "101101010101101"]
+        "L": "100100100100111", "N": "111101101101101", "U": "101101101101111", "G": "111100101101111", "R": "110101110101101", "X": "101101010101101",
+        "V": "101101101101010", "Q": "111101101111001", "Z": "111001010100111", ".": "000000000000010", "/": "001001010100100"]
     static func w3(_ s: String) -> Double { Double(s.count * 4 - 1) }
     func text3(_ s: String, _ x: Double, _ y: Double, _ c: WColour, _ a: Double = 1) {
         fill(c, a)
@@ -325,9 +326,28 @@ enum WidgetRender {
         let C = Double(a.cols), R = Double(a.rows), barH = 26.0, ph = R - barH - 8
         photoUnder(P, 4, 4, C - 8, ph, 6)
         P.under.append { ctx, ox, oy, p in
-            let bx = ox + 4 * p, by = oy + (ph + 8) * p, bw = (C - 8) * p, bh = (barH - 4) * p
-            ctx.setFillColor(gray: 1, alpha: 0.12); ctx.addPath(CGPath(roundedRect: CGRect(x: bx, y: by - 1, width: bw, height: bh), cornerWidth: bh / 2, cornerHeight: bh / 2, transform: nil)); ctx.fillPath()
-            ctx.setFillColor(gray: 0.012, alpha: 1); ctx.addPath(CGPath(roundedRect: CGRect(x: bx, y: by, width: bw, height: bh), cornerWidth: bh / 2, cornerHeight: bh / 2, transform: nil)); ctx.fillPath()
+            // the pill display, as on the camera: a bright metal rim, a black glass, its own dim dot grid
+            let outer = CGRect(x: ox + 4 * p, y: oy + (ph + 7) * p, width: (C - 8) * p, height: (barH - 2) * p)
+            let rr = outer.height / 2
+            ctx.saveGState()
+            ctx.addPath(CGPath(roundedRect: outer, cornerWidth: rr, cornerHeight: rr, transform: nil)); ctx.clip()
+            if let g = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(),
+                                  colors: [CGColor(gray: 0.92, alpha: 1), CGColor(gray: 0.55, alpha: 1), CGColor(gray: 0.78, alpha: 1)] as CFArray,
+                                  locations: [0, 0.55, 1]) {
+                ctx.drawLinearGradient(g, start: CGPoint(x: 0, y: outer.minY), end: CGPoint(x: 0, y: outer.maxY), options: [])
+            }
+            ctx.restoreGState()
+            let glass = outer.insetBy(dx: 1.4, dy: 1.4), gr = glass.height / 2
+            ctx.setFillColor(gray: 0.0, alpha: 1); ctx.addPath(CGPath(roundedRect: glass, cornerWidth: gr, cornerHeight: gr, transform: nil)); ctx.fillPath()
+            ctx.saveGState()
+            ctx.addPath(CGPath(roundedRect: glass, cornerWidth: gr, cornerHeight: gr, transform: nil)); ctx.clip()
+            ctx.setFillColor(red: 0.09, green: 0.09, blue: 0.09, alpha: 1)
+            var yy = glass.minY + p * 0.5
+            while yy < glass.maxY { var xx = glass.minX + p * 0.5; while xx < glass.maxX { ctx.fillEllipse(in: CGRect(x: xx - p * 0.17, y: yy - p * 0.17, width: p * 0.34, height: p * 0.34)); xx += p }; yy += p }
+            if let g = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: [CGColor(gray: 0, alpha: 0.7), CGColor(gray: 0, alpha: 0)] as CFArray, locations: [0, 1]) {
+                ctx.drawLinearGradient(g, start: CGPoint(x: 0, y: glass.minY), end: CGPoint(x: 0, y: glass.minY + glass.height * 0.35), options: [])
+            }
+            ctx.restoreGState()
         }
         let L = a.layer, cy = ph + 8 + (barH - 4) / 2, i = P.photo?.1 ?? [:]
         L.text("OSUMIKA", 16, cy - 9, P.white); L.text("カメラシステム", 16, cy + 1, P.grey, 1, 0.85)
@@ -362,11 +382,11 @@ enum WidgetRender {
 
     static func triClock(_ A: Area, _ X: Double, _ Y: Double, _ a: Double, _ P: WPaint) {
         let L = A.layer, g = max(6, (a * 0.12).rounded()), small = a < 84, hands = P.cfg.face == .hands
-        let home = TimeZone.current, other = TimeZone(identifier: P.cfg.zone.id) ?? .current
-        let hc = homeCode(home)
+        let home = P.cfg.homeZone.zone, other = P.cfg.zone.zone
+        let hc = P.cfg.homeZone == .local ? homeCode(home) : P.cfg.homeZone.code
         struct Tri { let pts: [(Double, Double)]; let c: WColour; let z: (h: Int, m: Int); let name: String; let tz: String; let nums: [Int] }
         let tris = [Tri(pts: [(X, Y + g), (X, Y + a), (X + a - g, Y + a)], c: P.main, z: P.clock(home), name: hc, tz: tzAbbr(home, P.date), nums: [12, 10, 8, 6]),
-                    Tri(pts: [(X + g, Y), (X + a, Y), (X + a, Y + a - g)], c: P.accent, z: P.clock(other), name: P.cfg.zone.code, tz: tzAbbr(other, P.date), nums: [6, 4, 2, 12])]
+                    Tri(pts: [(X + g, Y), (X + a, Y), (X + a, Y + a - g)], c: P.accent, z: P.clock(other), name: P.cfg.zone == .local ? homeCode(other) : P.cfg.zone.code, tz: tzAbbr(other, P.date), nums: [6, 4, 2, 12])]
         for (ti, T) in tris.enumerated() {
             let r = (a - g) * (2 - 2.0.squareRoot()) / 2
             let I = ti == 0 ? (X + r + 0.5, Y + a - r - 0.5) : (X + a - r - 0.5, Y + r + 0.5)
@@ -391,32 +411,48 @@ enum WidgetRender {
                 }
                 L.ctx.setFillColor(gray: 0, alpha: 1); L.ctx.fillEllipse(in: CGRect(x: I.0 - 2, y: I.1 - 2, width: 4, height: 4))
                 L.stroke(T.c, 1, 1.1); L.ctx.strokeEllipse(in: CGRect(x: I.0 - 2.2, y: I.1 - 2.2, width: 4.4, height: 4.4))
-                let tt = String(format: "%02d:%02d ", T.z.h, T.z.m) + T.tz
-                if ti == 0 { let x0 = I.0 + r * 0.42; L.text3(tt, x0, Y + a - r * 0.78, T.c, 0.85); L.text(T.name, x0, Y + a - r * 0.5, T.c) }
-                else { let x1 = I.0 - r * 0.42; L.textR(T.name, x1, Y + r * 0.5 - 7, T.c); L.text3(tt, x1 - DotLayer.w3(tt), Y + r * 0.78 - 5, T.c, 0.85) }
+                // the city sits in the triangle's sharp end, away from the hands; its time is written on the diagonal
+                if ti == 0 {
+                    if small { L.text3(T.name, X + a - g - 8 - DotLayer.w3(T.name), Y + a - 9, T.c) }
+                    else { L.textR(T.name, X + a - g - 9, Y + a - 12, T.c) }
+                } else {
+                    if small { L.text3(T.name, X + g + 8, Y + 4, T.c) } else { L.text(T.name, X + g + 9, Y + 5, T.c) }
+                }
             } else {
                 let hs = String(format: "%02d", T.z.h), ms = String(format: "%02d", T.z.m)
                 L.textC(hs, I.0, I.1 - 15, T.c, 2); L.textC(ms, I.0, I.1 + 1, T.c, 2, 0.85)
                 if ti == 0 { L.text3(T.name, X + a - g - 26, Y + a - 8, T.c, 0.8) } else { L.text3(T.name, X + g + 15, Y + 3, T.c, 0.8) }
             }
         }
-        // the gap: a dotted rule down the diagonal, and the difference written along it
+        // the gap: a dotted rule down the diagonal, with the two times and the difference written along it
         let diff = Double(other.secondsFromGMT(for: P.date) - home.secondsFromGMT(for: P.date)) / 3600
-        let label = (diff >= 0 ? "+" : "") + (diff == diff.rounded() ? String(Int(diff)) : String(format: "%.1f", diff)) + "H DIFF"
-        let half = DotLayer.w3(label) / 2 + 3
+        let dl = (diff >= 0 ? "+" : "") + (diff == diff.rounded() ? String(Int(diff)) : String(format: "%.1f", diff)) + "H DIFF"
+        var labels: [(String, WColour, Double)] = [(dl, P.grey, 0.5)]
+        if hands {
+            let t0 = tris[0], t1 = tris[1]
+            labels.append((String(format: "%02d:%02d ", t1.z.h, t1.z.m) + t1.tz, P.accent, 0.21))
+            labels.append((String(format: "%02d:%02d ", t0.z.h, t0.z.m) + t0.tz, P.main, 0.79))
+        }
+        let s2 = 2.0.squareRoot()
         L.fill(P.grey, 0.55)
         var u = 0.0
-        while u <= a { if abs(u - a / 2) * 2.0.squareRoot() >= half { L.ctx.fill(CGRect(x: (X + u).rounded(), y: (Y + u).rounded(), width: 1, height: 1)) }; u += 2.4 }
-        let gc = P.grey
-        P.over.append { ctx, ox, oy, p in
-            let cx = ox + (X + a / 2) * p, cy = oy + (Y + a / 2) * p, w = DotLayer.w3(label) * p
-            ctx.saveGState(); ctx.translateBy(x: cx, y: cy); ctx.rotate(by: .pi / 4)
-            ctx.setFillColor(red: gc.r * 1.2, green: gc.g * 1.2, blue: gc.b * 1.2, alpha: 0.85)
-            var px = -w / 2
-            for ch in label { if let gl = DotLayer.m3[ch] { for (k, b) in gl.enumerated() where b == "1" {
-                let a1 = px + (Double(k % 3) + 0.5) * p, b1 = (Double(k / 3) - 2) * p, rr = p * 0.36
-                ctx.fillEllipse(in: CGRect(x: a1 - rr, y: b1 - rr, width: rr * 2, height: rr * 2)) } }; px += 4 * p }
-            ctx.restoreGState()
+        while u <= a {
+            let free = labels.allSatisfy { abs(u - a * $0.2) * s2 >= DotLayer.w3($0.0) / 2 + 3 }
+            if free { L.ctx.fill(CGRect(x: (X + u).rounded(), y: (Y + u).rounded(), width: 1, height: 1)) }
+            u += 2.4
+        }
+        for (label, col, t) in labels {
+            let bright = label == dl ? 1.2 : 1.0
+            P.over.append { ctx, ox, oy, p in
+                let cx = ox + (X + a * t) * p, cy = oy + (Y + a * t) * p, w = DotLayer.w3(label) * p
+                ctx.saveGState(); ctx.translateBy(x: cx, y: cy); ctx.rotate(by: .pi / 4)
+                ctx.setFillColor(red: min(1, col.r * bright), green: min(1, col.g * bright), blue: min(1, col.b * bright), alpha: 0.9)
+                var px = -w / 2
+                for ch in label.uppercased() { if let gl = DotLayer.m3[ch] { for (k, b) in gl.enumerated() where b == "1" {
+                    let a1 = px + (Double(k % 3) + 0.5) * p, b1 = (Double(k / 3) - 2) * p, rr = p * 0.36
+                    ctx.fillEllipse(in: CGRect(x: a1 - rr, y: b1 - rr, width: rr * 2, height: rr * 2)) } }; px += 4 * p }
+                ctx.restoreGState()
+            }
         }
     }
     static func homeCode(_ z: TimeZone) -> String {
@@ -439,18 +475,20 @@ enum WidgetRender {
         guard let y = c.year, let m = c.month, let today = c.day,
               let first = cal.date(from: DateComponents(year: y, month: m, day: 1)),
               let days = cal.range(of: .day, in: .month, for: first)?.count else { return }
-        let wd0 = cal.component(.weekday, from: first) - 1
-        let cw = (W / 7).rounded(.down), weeks = Int(ceil(Double(wd0 + days) / 7)), rh = max(8, ((H - 20) / Double(weeks)).rounded(.down))
-        L.textC(months[m - 1] + " " + String(y), X + W / 2, Y, P.accent)
-        let big = cw >= 15
-        func put(_ s: String, _ cx: Double, _ cy: Double, _ col: WColour, _ al: Double) {
-            if big { L.textC(s, cx, cy, col, 1, al) } else { L.text3(s, cx - DotLayer.w3(s) / 2, cy + 1, col, al) }
-        }
-        for (i, ch) in "SMTWTFS".enumerated() { put(String(ch), X + cw * Double(i) + cw / 2, Y + 10, P.grey, i == 0 || i == 6 ? 0.5 : 0.8) }
+        let wd0 = cal.component(.weekday, from: first) - 1, weeks = Int(ceil(Double(wd0 + days) / 7))
+        // small numbers in a block kept to its own size and centred, so it sits evenly beside the other half
+        let cw = min((W / 7).rounded(.down), 13), rh = min(10, max(7, ((H - 20) / Double(weeks)).rounded(.down)))
+        let bw = cw * 7, bh = 10 + 9 + Double(weeks) * rh - 3
+        let x0 = (X + (W - bw) / 2).rounded(), y0 = (Y + max(0, (H - bh) / 2)).rounded()
+        L.textC(months[m - 1] + " " + String(y), x0 + bw / 2, y0, P.accent)
+        func put(_ s: String, _ cx: Double, _ cy: Double, _ col: WColour, _ al: Double) { L.text3(s, (cx - DotLayer.w3(s) / 2).rounded(), cy, col, al) }
+        for (i, ch) in "SMTWTFS".enumerated() { put(String(ch), x0 + cw * Double(i) + cw / 2, y0 + 10, P.grey, i == 0 || i == 6 ? 0.5 : 0.8) }
         for d in 1...days {
-            let k = wd0 + d - 1, cx = X + cw * Double(k % 7) + cw / 2, cy = Y + 20 + Double(k / 7) * rh, we = k % 7 == 0 || k % 7 == 6, s = String(d)
-            let tw = big ? DotLayer.w7(s) : DotLayer.w3(s)
-            if d == today { L.stroke(P.accent, 1, 1); L.ctx.stroke(CGRect(x: (cx - tw / 2).rounded() - 2.5, y: cy - (big ? 2.5 : 1.5), width: tw + 5, height: (big ? 7 : 5) + (big ? 5 : 4))) }
+            let k = wd0 + d - 1, cx = x0 + cw * Double(k % 7) + cw / 2, cy = y0 + 19 + Double(k / 7) * rh, we = k % 7 == 0 || k % 7 == 6, s = String(d)
+            if d == today {
+                let tw = DotLayer.w3(s)
+                L.stroke(P.accent, 1, 1); L.ctx.stroke(CGRect(x: (cx - tw / 2).rounded() - 1.5, y: cy - 1.5, width: tw + 3, height: 8))
+            }
             put(s, cx, cy, d == today ? P.accent : P.white, we ? 0.5 : 0.9)
         }
     }

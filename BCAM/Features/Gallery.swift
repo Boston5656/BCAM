@@ -12,6 +12,7 @@ struct ShotRecord: Codable, Identifiable, Equatable {
     var stereo: String? = nil       // folder with both eyes + depth (3D pictures)
     var cam: Bool? = nil            // 3DCAM loop
     var lib: Bool? = nil            // chosen from the photo library, not taken with B•CAM
+    var edit: Bool? = nil           // saved from Safelight (EDIT) as a new photo
     var imported: Bool { lib == true || (stereo != nil && look == "ORIGINAL") }
 }
 

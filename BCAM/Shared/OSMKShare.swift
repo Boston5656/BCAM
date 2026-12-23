@@ -61,4 +61,10 @@ enum OSMKShare {
         return ["S", "M", "L"].map { t in t + " " + ((try? String(contentsOf: dir.appendingPathComponent("widget_\(t).txt"), encoding: .utf8)) ?? "-") }
             .joined(separator: " - ")
     }
+
+    /// Which photo the widgets show: the newest one (follows each new shot and Safelight edit) or one picked in WIDGET.
+    static var photoPinned: String? {
+        get { defaults?.string(forKey: "photoPinned") }
+        set { defaults?.set(newValue, forKey: "photoPinned") }
+    }
 }

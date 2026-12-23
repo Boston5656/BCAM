@@ -502,7 +502,7 @@ final class EditModel: ObservableObject {
             let quality = [CIImageRepresentationOption(rawValue: kCGImageDestinationLossyCompressionQuality as String): 0.95]
 
             func done(_ ok: Bool, _ newID: String?) {
-                if ok, let n = newID { GalleryStore.shared.add(ShotRecord(id: n, number: number, date: Date(), meta: meta, look: name)) }
+                if ok, let n = newID { let rec = ShotRecord(id: n, number: number, date: Date(), meta: meta, look: name, edit: true); GalleryStore.shared.add(rec); WidgetPhoto.newest(rec) }
                 DispatchQueue.main.async {
                     guard ok else { self.tell("NOT SAVED", "no"); return }
                     if newID != nil { cam.shots += 1; cam.save() } else { GalleryStore.shared.setLook(id, name) }

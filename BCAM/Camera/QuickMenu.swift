@@ -85,7 +85,7 @@ extension CameraModel {
     func backToCamera() -> Bool {
         if restShown { endRest(); return true }
         if hinataOpen, edit == nil, export == nil { hinataOpen = false; Haptics.tap(); Sounds.shared.safe("fold"); return true }   // shutter in HINATA = back to shooting
-        if edit != nil || export != nil || permsOpen || testOpen || backupOpen || lesson != nil { return true }                  // shutter / volume keys do nothing while a photo is being edited
+        if edit != nil || export != nil || permsOpen || widgetOpen || testOpen || backupOpen || lesson != nil { return true }                  // shutter / volume keys do nothing while a photo is being edited
         guard cameraResting else { return false }
         galleryOpen = false; settingsOpen = false; gripSetupOpen = false; optionMode = nil
         Haptics.tap()

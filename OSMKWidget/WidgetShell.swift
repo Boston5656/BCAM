@@ -10,10 +10,10 @@ enum Shell {
     private static var cache: [String: CGImage] = [:]
 
     static func image(W: Double, H: Double, scale s: Double, cfg: OSMKConfig) -> CGImage? {
-        let key = "\(W)x\(H)@\(s)|\(cfg.shell.rawValue)|\(cfg.pattern.rawValue)|\(cfg.shape.rawValue)"
+        let key = "\(W)x\(H)@\(s)|\(cfg.shell.rawValue)|\(cfg.pattern.rawValue)|\(cfg.shape.rawValue)|\(cfg.flip.rawValue)"
         if let c = cache[key] { return c }
         let file = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?
-            .appendingPathComponent("shell-v1-" + key.replacingOccurrences(of: "|", with: "_").replacingOccurrences(of: "@", with: "_") + ".png")
+            .appendingPathComponent("shell-v2-" + key.replacingOccurrences(of: "|", with: "_").replacingOccurrences(of: "@", with: "_") + ".png")
         if let f = file, let src = CGImageSourceCreateWithURL(f as CFURL, nil), let img = CGImageSourceCreateImageAtIndex(src, 0, nil) {
             cache[key] = img
         if let f = file, let dest = CGImageDestinationCreateWithURL(f as CFURL, "public.png" as CFString, 1, nil) {
@@ -22,7 +22,8 @@ enum Shell {
         }
         let PW = Int((W * s).rounded()), PH = Int((H * s).rounded())
         var D = [UInt8](repeating: 0, count: PW * PH * 4)
-        let COL = cfg.shell.colours.map { WColour(hex: $0) }
+        let COL = colours(cfg).map { WColour(hex: $0) }
+        let mirror = cfg.flip == .mirror || cfg.flip == .both
         let F = WidgetRender.FS, T = WidgetRender.FT, B = WidgetRender.FB, sr = WidgetRender.SR, E = 2.4
         let wx0 = F, wy0 = T, wx1 = W - F, wy1 = H - B
         let pk = [(W * 0.16, W * 0.29), (W * 0.71, W * 0.84)], dp = 4.4, lw = F * 0.42, ly0 = H * 0.17, ly1 = H * 0.83
@@ -34,7 +35,8 @@ enum Shell {
             return hypot(max(qx, 0), max(qy, 0)) + min(max(qx, qy), 0) - r
         }
         func ss(_ a: Double, _ b: Double, _ v: Double) -> Double { let t = max(0, min(1, (v - a) / (b - a))); return t * t * (3 - 2 * t) }
-        func region(_ px: Double, _ py: Double) -> Int {
+        func region(_ px0: Double, _ py: Double) -> Int {
+            let px = mirror ? W - px0 : px0                                   // mirrored: the pattern runs the other way
             let yy = min(py, H - py), m = min(W, H)
             switch pat {
             case .block: return py < seam ? 1 : (py > H - seam ? 2 : 0)
@@ -123,6 +125,20 @@ enum Shell {
         ctx.addPath(CGPath(roundedRect: CGRect(x: wx0 - 0.5, y: wy0 + 0.4, width: wx1 - wx0 + 1, height: wy1 - wy0 + 0.6), cornerWidth: sr + 0.5, cornerHeight: sr + 0.5, transform: nil)); ctx.strokePath()
         ctx.setLineWidth(2); ctx.setStrokeColor(gray: 0, alpha: 1)
         ctx.addPath(CGPath(roundedRect: CGRect(x: wx0 - 0.2, y: wy0 - 0.2, width: wx1 - wx0 + 0.4, height: wy1 - wy0 + 0.4), cornerWidth: sr + 0.2, cornerHeight: sr + 0.2, transform: nil)); ctx.strokePath()
+        // the outer rim, as on the app's panels: a thin line of light just inside the edge, brighter at the top
+        let lightShell = COL[0].lum > 0.6
+        let rimRect = CGRect(x: 0.75, y: 0.75, width: W - 1.5, height: H - 1.5)
+        ctx.saveGState()
+        ctx.addPath(CGPath(roundedRect: rimRect, cornerWidth: R - 0.75, cornerHeight: R - 0.75, transform: nil))
+        ctx.setLineWidth(0.9); ctx.replacePathWithStrokedPath(); ctx.clip()
+        let top = lightShell ? CGColor(gray: 0.35, alpha: 0.55) : CGColor(gray: 1, alpha: 0.78)
+        let bot = lightShell ? CGColor(gray: 0.25, alpha: 0.45) : CGColor(gray: 1, alpha: 0.22)
+        if let g = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: [top, bot] as CFArray, locations: [0, 1]) {
+            ctx.drawLinearGradient(g, start: .zero, end: CGPoint(x: 0, y: H), options: [])
+        }
+        ctx.restoreGState()
+        ctx.setLineWidth(0.6); ctx.setStrokeColor(gray: 0, alpha: lightShell ? 0.18 : 0.4)
+        ctx.addPath(CGPath(roundedRect: rimRect.insetBy(dx: 0.8, dy: 0.8), cornerWidth: R - 1.6, cornerHeight: R - 1.6, transform: nil)); ctx.strokePath()
         guard let img = ctx.makeImage() else { return nil }
         if cache.count > 6 { cache.removeAll() }
         cache[key] = img
@@ -132,9 +148,15 @@ enum Shell {
         return img
     }
 
+    /// The shell's three colours, with A and B swapped when asked.
+    static func colours(_ cfg: OSMKConfig) -> [UInt32] {
+        let c = cfg.shell.colours
+        return cfg.flip == .swap || cfg.flip == .both ? [c[1], c[0], c[2]] : c
+    }
+
     /// OSUMIKA on the bottom bar, in our OSMK Dot type, cut into the plastic.
     static func engrave(_ ctx: CGContext, W: Double, H: Double, cfg: OSMKConfig) {
-        let bar = WColour(hex: cfg.shell.colours[cfg.pattern == .block ? 2 : 1]), dark = bar.lum < 0.45
+        let bar = WColour(hex: colours(cfg)[cfg.pattern == .block ? 2 : 1]), dark = bar.lum < 0.45
         let y = H - (WidgetRender.FB - 3.4) / 2 - 0.6
         let font = CTFontCreateWithName("OSMKDotRoundFlat-Bold" as CFString, 8.4, nil)
         func line(_ gray: CGFloat, _ a: CGFloat) -> CTLine {
