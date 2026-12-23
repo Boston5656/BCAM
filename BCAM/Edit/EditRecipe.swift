@@ -110,10 +110,33 @@ struct EditRecipe: Codable, Equatable {
         for m in 0..<3 { for c in EditParam.hueNames { o.append(f("\(m)X\(c)")) } }
         for z in 0..<3 { o.append(f("\(z)GH")); o.append(f("\(z)GS")); o.append(f("\(z)GL")) }
         o.append(Float(self["BLEND", 50])); o.append(f("BALANCE"))
+        for m in 0..<4 { o.append(contentsOf: freeInput(m)) }
         return o
     }
 
     func curve(_ m: Int) -> [Float] { EditParam.points.map { Float(self["\(m)C\($0)"]) } }
+
+    // MARK: free curve: up to 16 points per channel, kept as mFXk / mFYk (0…1000)
+
+    func isFree(_ m: Int) -> Bool { v["\(m)FX0"] != nil }
+    func freePoints(_ m: Int) -> [CGPoint] {
+        (0..<16).compactMap { k -> CGPoint? in
+            guard let x = v["\(m)FX\(k)"] else { return nil }
+            return CGPoint(x: Double(x) / 1000, y: Double(v["\(m)FY\(k)"] ?? x) / 1000)
+        }.sorted { $0.x < $1.x }
+    }
+    mutating func setFree(_ m: Int, _ pts: [CGPoint]) {
+        for k in 0..<16 { v["\(m)FX\(k)"] = nil; v["\(m)FY\(k)"] = nil }
+        for (k, p) in pts.sorted(by: { $0.x < $1.x }).prefix(16).enumerated() {
+            v["\(m)FX\(k)"] = Int((max(0, min(1, p.x)) * 1000).rounded()); v["\(m)FY\(k)"] = Int((max(0, min(1, p.y)) * 1000).rounded())
+        }
+    }
+    /// The 32 numbers bc_edit_cube takes for channel m (x < 0: no point).
+    func freeInput(_ m: Int) -> [Float] {
+        var o = [Float](repeating: -1, count: 32)
+        for (k, p) in freePoints(m).prefix(16).enumerated() { o[k * 2] = Float(p.x); o[k * 2 + 1] = Float(p.y) }
+        return o
+    }
 }
 
 /// One slider.

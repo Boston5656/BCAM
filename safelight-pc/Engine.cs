@@ -17,13 +17,22 @@ namespace Safelight;
 /// The same colour maths as the iPhone EDIT page (EditCore.c, built into osmk_core.dll).
 static class Core
 {
-    public const int Count = 63;
+    public const int Count = 191;
 
     [DllImport("osmk_core.dll", CallingConvention = CallingConvention.Cdecl)]
     static extern void bc_edit_cube(float[] v, int n, float[] output);
 
     [DllImport("osmk_core.dll", CallingConvention = CallingConvention.Cdecl)]
     static extern float bc_edit_curve(float[] p, float x);
+
+    [DllImport("osmk_core.dll", CallingConvention = CallingConvention.Cdecl)]
+    static extern float bc_edit_curve_free(float[] xy, float x);
+
+    /// A free curve through its points (x, y pairs, x < 0 = none), exactly as on the phone.
+    public static float CurveFree(float[] xy, float x)
+    {
+        try { return bc_edit_curve_free(xy, x); } catch { return x; }
+    }
 
     public static bool Ready = true;
 
@@ -211,6 +220,30 @@ sealed class Recipe
             if (value == Def(k)) V.Remove(k); else V[k] = value;
         }
     }
+    // free curve: up to 16 points per channel, kept as mFXk / mFYk (0…1000), as on the phone
+    public bool IsFree(int m) => V.ContainsKey(m + "FX0");
+    public List<PointF> FreePoints(int m)
+    {
+        var o = new List<PointF>();
+        for (int k = 0; k < 16; k++) if (V.TryGetValue(m + "FX" + k, out var x)) o.Add(new PointF(x / 1000f, (V.TryGetValue(m + "FY" + k, out var y) ? y : x) / 1000f));
+        return o.OrderBy(p => p.X).ToList();
+    }
+    public void SetFree(int m, IEnumerable<PointF> pts)
+    {
+        for (int k = 0; k < 16; k++) { V.Remove(m + "FX" + k); V.Remove(m + "FY" + k); }
+        int i = 0;
+        foreach (var p in pts.OrderBy(p => p.X).Take(16))
+        {
+            V[m + "FX" + i] = (int)MathF.Round(Math.Clamp(p.X, 0, 1) * 1000); V[m + "FY" + i] = (int)MathF.Round(Math.Clamp(p.Y, 0, 1) * 1000); i++;
+        }
+    }
+    public float[] FreeInput(int m)
+    {
+        var o = Enumerable.Repeat(-1f, 32).ToArray();
+        var pts = FreePoints(m);
+        for (int k = 0; k < Math.Min(16, pts.Count); k++) { o[k * 2] = pts[k].X; o[k * 2 + 1] = pts[k].Y; }
+        return o;
+    }
     public static int MaskDef(string q) => q switch { "EDGE" => 50, "AMT" => 100, "SIZE" => 30, _ => 0 };
     static (int, string) Part(string k) { var p = k[1..].Split(':', 2); return p.Length == 2 && int.TryParse(p[0], out var i) ? (i, p[1]) : (-1, ""); }
 
@@ -329,6 +362,7 @@ static class Engine
         for (int m = 0; m < 3; m++) foreach (var c in Hues) o.Add(r[m + "X" + c]);
         for (int z = 0; z < 3; z++) { o.Add(r[z + "GH"]); o.Add(r[z + "GS"]); o.Add(r[z + "GL"]); }
         o.Add(r["BLEND"]); o.Add(r["BALANCE"]);
+        for (int m = 0; m < 4; m++) o.AddRange(r.FreeInput(m));
         return o.ToArray();
     }
 

@@ -19,7 +19,7 @@ jobs:
           arch: x64
       - name: Colour core (same C as the iPhone)
         shell: cmd
-        run: cl /nologo /O2 /std:c11 /LD BCAM\Edit\EditCore.c /Fe:osmk_core.dll /link /EXPORT:bc_edit_cube /EXPORT:bc_edit_curve
+        run: cl /nologo /O2 /std:c11 /LD BCAM\Edit\EditCore.c /Fe:osmk_core.dll /link /EXPORT:bc_edit_cube /EXPORT:bc_edit_curve /EXPORT:bc_edit_curve_free
       - name: Build Safelight.exe
         shell: pwsh
         run: |

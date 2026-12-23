@@ -134,6 +134,18 @@ sealed class MainForm : Form
     readonly List<(RectangleF r, DateTime at)> pulses = new();   // a ring that pops out of what was pressed
     readonly Dictionary<string, int> mode = new();
     int point = 2, ground;
+    int freeSel = 0, freeIdx = -1; PointF freeStart, free0;      // FREE curve: chosen point, the one held, where it was, where the click landed
+
+    /// FREE ↔ 5 POINTS. Going free starts from the line as it is now, so nothing jumps.
+    void ToggleFree()
+    {
+        int md = Mode;
+        if (recipe.IsFree(md)) { Step("tap", () => recipe.SetFree(md, Array.Empty<PointF>())); return; }
+        var five = Engine.Points.Select(p => (float)recipe[md + "C" + p]).ToArray();
+        var pts = Enumerable.Range(0, 5).Select(i => new PointF(i / 4f, Core.Curve(five, i / 4f))).ToList();
+        Step("tap", () => { recipe.SetFree(md, pts); foreach (var p in Engine.Points) recipe.V.Remove(md + "C" + p); });
+        freeSel = 2;
+    }
     // the photo background dims like a light dimmer: it eases to the next shade instead of flashing
     Color groundFrom = Color.Black; double groundAt = -1e9; const double GroundMs = 420;
     Color GroundC
@@ -609,7 +621,7 @@ sealed class MainForm : Form
             void Clear(IEnumerable<string> ks) { foreach (var k in ks.ToList()) recipe.V.Remove(k); }
             switch (group)
             {
-                case "CURVE": for (int m = 0; m < 4; m++) { int mm = m; Clear(Engine.Points.Select(p => mm + "C" + p)); } break;
+                case "CURVE": for (int m = 0; m < 4; m++) { int mm = m; Clear(Engine.Points.Select(p => mm + "C" + p)); recipe.SetFree(m, Array.Empty<PointF>()); } break;
                 case "COLOR": Clear(new[] { "TEMP", "TINT", "VIBRANCE", "SATURATION" }); for (int m = 0; m < 3; m++) { int mm = m; Clear(Engine.Hues.Select(h => mm + "X" + h)); } break;
                 case "GRADING": for (int z = 0; z < 3; z++) Clear(new[] { z + "GH", z + "GS", z + "GL" }); Clear(new[] { "BLEND", "BALANCE" }); break;
                 case "MASK": recipe.Masks.Clear(); maskSel = 0; maskPick = true; break;
@@ -2010,7 +2022,10 @@ sealed class MainForm : Form
         switch (group)
         {
             case "LIGHTING": Add("AUTO", true, Auto); break;
-            case "CURVE": Add("DONE", true, () => OpenGroup("LIGHTING")); break;
+            case "CURVE":
+                Add("DONE", true, () => OpenGroup("LIGHTING"));
+                Add(recipe.IsFree(Mode) ? "5 POINTS" : "FREE", recipe.IsFree(Mode), ToggleFree);
+                break;
             case "CROP":
                 Add("FLIP", false, () => Step("flip", () => recipe.Mirror()));
                 Add("ROTATE", false, () => Step("rotate", () => recipe.Turn()));
@@ -2299,8 +2314,9 @@ sealed class MainForm : Form
         var line = new[] { Sk.On, Chips[0], Chips[3], Chips[5] }[md];
         var shades = Enumerable.Range(1, 5).Select(k => b.Body.Ink(Color.FromArgb(k * 51, line))).ToArray();
         var pts = Engine.Points.Select(p => (float)recipe[md + "C" + p]).ToArray();
+        bool free = recipe.IsFree(md); var fin = recipe.FreeInput(md);
         double top0 = ph - 1;
-        double Yc(double u) => (1 - Core.Curve(pts, (float)Math.Clamp(u, 0, 1))) * top0;
+        double Yc(double u) { float x = (float)Math.Clamp(u, 0, 1); return (1 - (free ? Core.CurveFree(fin, x) : Core.Curve(pts, x))) * top0; }
         double e = 1.0 / (pw - 1);
         for (int x = 0; x < pw; x++)
         {
@@ -2313,10 +2329,13 @@ sealed class MainForm : Form
             }
         }
         var white = b.Body.Ink(Color.FromArgb(245, 245, 245));
-        for (int i = 0; i < 5; i++)
+        // FREE: the points where they are (click the graph to add one, drag to move, double-click to take it away)
+        var spots = free
+            ? recipe.FreePoints(md).Select((q, k) => (left + (int)Math.Round(q.X * (pw - 1)), my + (int)Math.Round((1 - q.Y) * top0), k == freeSel)).ToList()
+            : Enumerable.Range(0, 5).Select(i => (left + i * (pw - 1) / 4, my + (int)Math.Round(Yc(i / 4.0)), i == point)).ToList();
+        foreach (var (cx, cy, on) in spots)
         {
-            bool on = i == point; int R = on ? 7 : 4;
-            int cx = left + i * (pw - 1) / 4, cy = my + (int)Math.Round(Yc(i / 4.0));
+            int R = on ? 7 : 4;
             for (int dy = -(R + 2); dy <= R + 2; dy++) for (int dx = -(R + 2); dx <= R + 2; dx++)
             {
                 double z = Math.Sqrt(dx * dx + dy * dy); int px = cx + dx, py = cy + dy;
@@ -2326,6 +2345,15 @@ sealed class MainForm : Form
             }
         }
         b.Y += rows + 3;
+        if (free)
+        {
+            var q = recipe.FreePoints(md); int k = Math.Clamp(freeSel, 0, Math.Max(0, q.Count - 1));
+            string t = q.Count == 0 ? "" : $"POINT {k + 1}/{q.Count}   IN {(int)Math.Round(q[k].X * 255)}   OUT {(int)Math.Round(q[k].Y * 255)}";
+            b.Body.Text(t, 0, b.Y + 2, EPix.On);
+            b.Body.Text("CLICK TO ADD · DRAG TO MOVE · DOUBLE-CLICK TO REMOVE", 0, b.Y + 12, EPix.Mid);
+            b.Y += 22;
+            return;
+        }
         for (int i = 0; i < 5; i++)
         {
             int x = i * b.C / 5, w = (i + 1) * b.C / 5 - x - 1, v = (int)pts[i]; bool sel2 = i == point;
@@ -2498,7 +2526,7 @@ sealed class MainForm : Form
         bool Any(IEnumerable<string> ks) => ks.Any(k => recipe[k] != Recipe.Def(k));
         return g switch
         {
-            "CURVE" => Enumerable.Range(0, 4).Any(m => Any(Engine.Points.Select(p => m + "C" + p))),
+            "CURVE" => Enumerable.Range(0, 4).Any(m => recipe.IsFree(m) || Any(Engine.Points.Select(p => m + "C" + p))),
             "COLOR" => Any(new[] { "TEMP", "TINT", "VIBRANCE", "SATURATION" }) || Enumerable.Range(0, 3).Any(m => Any(Engine.Hues.Select(h => m + "X" + h))),
             "GRADING" => Any(new[] { "0GS", "1GS", "2GS", "0GL", "1GL", "2GL", "BLEND", "BALANCE" }),
             "MASK" => recipe.Masks.Count > 0,
@@ -2629,6 +2657,20 @@ sealed class MainForm : Form
         switch (h.Kind)
         {
             case Kind.Slider: v0 = recipe[h.P.Key]; fineAcc = 0; fineLast = 0; fineNow = 1; break;
+            case Kind.Curve when recipe.IsFree(Mode):
+            {
+                float side = h.Zone, wdt = h.R.Width, plotTop = h.R.Y + (h.R.Height - h.Len) / 2;
+                float u = (e.X - h.R.X - side) / Math.Max(1, wdt - side * 2), w = 1 - (e.Y - plotTop) / Math.Max(1, h.Len);
+                free0 = new PointF(u, w); freeIdx = -1;
+                var pts = recipe.FreePoints(Mode); double best = 22 * Q / 2.0 + 10;
+                for (int k = 0; k < pts.Count; k++)
+                {
+                    double dd = Math.Sqrt(Math.Pow((pts[k].X - u) * (wdt - side * 2), 2) + Math.Pow((pts[k].Y - w) * h.Len, 2));
+                    if (dd < best) { best = dd; freeIdx = k; }
+                }
+                if (freeIdx >= 0) { freeStart = pts[freeIdx]; if (freeSel != freeIdx) { freeSel = freeIdx; Sound.Play("point" + freeIdx % 5); Dirty(L.Panel); } }
+                break;
+            }
             case Kind.Curve:
             {
                 float side = h.Zone, wdt = h.R.Width;
@@ -2832,6 +2874,19 @@ sealed class MainForm : Form
                 recipe[p.Key] = n; Changed(true);
                 break;
             }
+            case Kind.Curve when recipe.IsFree(Mode):
+            {
+                int md = Mode; var pts = recipe.FreePoints(md);
+                if (freeIdx < 0 || freeIdx >= pts.Count) return;
+                int i = freeIdx, last = pts.Count - 1; float side = down.Zone, wdt = down.R.Width;
+                float x = freeStart.X + dx / Math.Max(1, wdt - side * 2), y = Math.Clamp(freeStart.Y - dy / Math.Max(1, down.Len), 0, 1);
+                // the ends stay at the ends; the others keep their order
+                x = i == 0 ? 0 : i == last ? 1 : Math.Clamp(x, pts[i - 1].X + 0.01f, pts[i + 1].X - 0.01f);
+                if ((int)(y * 40) != (int)(pts[i].Y * 40)) Sound.Play("line" + Math.Clamp((int)(y * 12), 0, 11));
+                pts[i] = new PointF(x, y);
+                Keep(); recipe.SetFree(md, pts); Changed(true);
+                break;
+            }
             case Kind.Curve:
             {
                 var k = Mode + "C" + Engine.Points[point];
@@ -2897,6 +2952,28 @@ sealed class MainForm : Form
             case Kind.Slider:
                 if (IsDouble(h.P.Key) && recipe[h.P.Key] != h.Zone) { var k = h.P.Key; int d = h.Zone; Step("zero", () => recipe[k] = d); }
                 break;
+            case Kind.Curve when recipe.IsFree(Mode):
+            {
+                int md = Mode; var pts = recipe.FreePoints(md);
+                if (freeIdx >= 0)
+                {
+                    // double-click on a point: it goes (not the two ends)
+                    if (IsDouble("free" + freeIdx) && freeIdx > 0 && freeIdx < pts.Count - 1)
+                    {
+                        pts.RemoveAt(freeIdx); freeSel = Math.Max(0, freeIdx - 1);
+                        Step("zero", () => recipe.SetFree(md, pts));
+                    }
+                }
+                else if (pts.Count < 16)
+                {
+                    // a click on the graph: a new point on the line, right there
+                    float u = Math.Clamp(free0.X, 0.01f, 0.99f), y = Core.CurveFree(recipe.FreeInput(md), u);
+                    pts.Add(new PointF(u, y)); pts = pts.OrderBy(p => p.X).ToList();
+                    freeSel = pts.FindIndex(p => p.X == u);
+                    Step("point" + Math.Max(0, freeSel) % 5, () => recipe.SetFree(md, pts));
+                }
+                break;
+            }
             case Kind.Curve:
             {
                 var k = Mode + "C" + Engine.Points[point];

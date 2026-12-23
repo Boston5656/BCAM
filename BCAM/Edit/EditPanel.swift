@@ -85,7 +85,10 @@ struct EPanel {
         } else { add(&self, "RESET", false) { m.resetGroup() } }
         switch m.group {
         case .light: add(&self, "AUTO", true) { m.auto() }
-        case .curve: add(&self, "DONE", true) { m.group = .light; m.runGlitch("menu0"); Haptics.tick(); m.refresh() }
+        case .curve:
+            add(&self, "DONE", true) { m.group = .light; m.runGlitch("menu0"); Haptics.tick(); m.refresh() }
+            let md = m.mode[.curve] ?? 0
+            add(&self, m.recipe.isFree(md) ? "5 POINTS" : "FREE", m.recipe.isFree(md)) { m.toggleFree(md) }
         case .crop:
             add(&self, "FLIP", false) { m.step("flip") { $0.mirror() } }
             if C > 200 { add(&self, "ROTATE", false) { m.step("rotate") { $0.turn() } } }
@@ -311,8 +314,11 @@ struct EPanel {
         }
         let line: Color = [skin.led, Self.chips[0], Self.chips[3], Self.chips[5]][md]
         let shades = (1...5).map { body.ink(line.opacity(Double($0) / 5)) }
-        let pts = m.recipe.curve(md), top0 = Double(ph - 1)
-        func at(_ u: Double) -> Double { (1 - Double(bc_edit_curve(pts, Float(max(0, min(1, u)))))) * top0 }
+        let pts = m.recipe.curve(md), top0 = Double(ph - 1), free = m.recipe.isFree(md), fin = m.recipe.freeInput(md)
+        func at(_ u: Double) -> Double {
+            let x = Float(max(0, min(1, u)))
+            return (1 - Double(free ? bc_edit_curve_free(fin, x) : bc_edit_curve(pts, x))) * top0
+        }
         // every dot is lit by how close it sits to the true curve, so no steps show
         let e = 1 / Double(pw - 1)
         for x in 0..<pw {
@@ -324,9 +330,12 @@ struct EPanel {
             }
         }
         let white = body.ink(Color(white: 0.96))
-        for i in 0..<5 {
-            let on = i == m.point, R = on ? 7 : 4
-            let cx = left + i * (pw - 1) / 4, cy = my + Int(at(Double(i) / 4).rounded())
+        // FREE: the points where they are (tap the graph to add one, drag to move, tap twice to take it away)
+        let spots: [(Int, Int, Bool)] = free
+            ? m.recipe.freePoints(md).enumerated().map { (k, q) in (left + Int((q.x * Double(pw - 1)).rounded()), my + Int(((1 - q.y) * top0).rounded()), k == m.freeSel) }
+            : (0..<5).map { i in (left + i * (pw - 1) / 4, my + Int(at(Double(i) / 4).rounded()), i == m.point) }
+        for (cx, cy, on) in spots {
+            let R = on ? 7 : 4
             for dy in -(R + 2)...(R + 2) { for dx in -(R + 2)...(R + 2) {
                 let z = Double(dx * dx + dy * dy).squareRoot(), px = cx + dx, py = cy + dy
                 if px < 0 || py < 0 || px >= n || py >= rows || z > Double(R) + 1.4 { continue }
@@ -335,6 +344,15 @@ struct EPanel {
             } }
         }
         y += rows + 3
+        if free {
+            // FREE: where the chosen point is, in numbers; and how to use it
+            let q = m.recipe.freePoints(md), k = min(max(0, m.freeSel), max(0, q.count - 1))
+            let t = q.isEmpty ? "" : "POINT \(k + 1)/\(q.count)   IN \(Int((q[k].x * 255).rounded()))   OUT \(Int((q[k].y * 255).rounded()))"
+            body.text(t, 0, y + 2, EPix.on)
+            body.text("TAP TO ADD · DRAG TO MOVE · TAP TWICE TO REMOVE", 0, y + 12, EPix.mid)
+            y += 22
+            return
+        }
         // the five points
         for i in 0..<5 {
             let x = i * C / 5, w = (i + 1) * C / 5 - x - 1, sel = i == m.point, v = Int(pts[i]), nm = EditParam.points[i], s = (v > 0 ? "+" : "") + "\(v)"
@@ -411,6 +429,7 @@ final class EFinger {
     var scroll0: CGFloat = 0
     var acc = 0.0, lastW: CGFloat = 0     // FINE: the value moved so far, and where the finger was (sideways)
     var fine = 1                          // 1, 2, 4 or 10: how much finer than normal right now
+    var freeIdx = -1, freeStart = CGPoint.zero, free0 = CGPoint.zero      // FREE curve: the point held, where it was, where the finger landed
     var kept = false            // undo step stored for this movement
     private var tapKey = "", tapAt = Date.distantPast
 
@@ -471,10 +490,24 @@ struct EditPanelView: View {
             case .slider(let pr, let k, _):
                 f.v0 = m.recipe[k, pr.def]
                 if k.hasSuffix(":EDGE") || k.hasSuffix(":SIZE") { m.maskHold = true }
-            case .curve(_, let side):
-                let i = max(0, min(4, Int(((v.startLocation.x - side) / max(1, size.width - side * 2) * 4).rounded())))
-                if m.point != i { m.point = i; Haptics.tick(); Sounds.shared.safe("point\(i)") }
-                f.v0 = m.recipe[m.key(EditGroup.curve.params[i])]
+            case .curve(let h, let side):
+                let md = m.mode[.curve] ?? 0
+                if m.recipe.isFree(md), let hit = f.hit {
+                    // the point under the finger (in the plot's own 0…1), or none: then a tap adds one
+                    let q = CGPoint(x: at.x, y: at.y - EPanel.headH + s), plotTop = hit.rect.minY + (hit.rect.height - h) / 2
+                    let u = (q.x - side) / max(1, size.width - side * 2), w = 1 - (q.y - plotTop) / max(1, h)
+                    f.free0 = CGPoint(x: u, y: w)
+                    let pts = m.recipe.freePoints(md)
+                    let near = pts.enumerated().min { hypot(($0.element.x - u) * (size.width - side * 2), ($0.element.y - w) * h) < hypot(($1.element.x - u) * (size.width - side * 2), ($1.element.y - w) * h) }
+                    if let near, hypot((near.element.x - u) * (size.width - side * 2), (near.element.y - w) * h) < 26 {
+                        f.freeIdx = near.offset; f.freeStart = near.element
+                        if m.freeSel != near.offset { m.freeSel = near.offset; Haptics.tick(); Sounds.shared.safe("point\(near.offset % 5)") }
+                    } else { f.freeIdx = -1 }
+                } else {
+                    let i = max(0, min(4, Int(((v.startLocation.x - side) / max(1, size.width - side * 2) * 4).rounded())))
+                    if m.point != i { m.point = i; Haptics.tick(); Sounds.shared.safe("point\(i)") }
+                    f.v0 = m.recipe[m.key(EditGroup.curve.params[i])]
+                }
             case .wheel(let z, _):
                 if m.mode[.grade] ?? 0 != z { m.mode[.grade] = z; Haptics.tick(); Sounds.shared.safe("ball\(z)") }
                 f.v0 = m.recipe["\(z)GS"]; f.a0 = m.recipe["\(z)GH"]
@@ -510,6 +543,19 @@ struct EditPanelView: View {
             Haptics.glide(weight(away, Double(abs(n - old)) / Double(pr.hi - pr.lo)))
             if n != pr.def, n != pr.lo, n != pr.hi, (n - pr.lo) / part != (old - pr.lo) / part { Sounds.shared.safeStep("step", Double(n - pr.lo) / Double(pr.hi - pr.lo)) }
             m.change { $0[k, pr.def] = n }
+        case .curve(let h, let side) where m.recipe.isFree(m.mode[.curve] ?? 0):
+            let md = m.mode[.curve] ?? 0
+            guard f.freeIdx >= 0 else { return }
+            var pts = m.recipe.freePoints(md)
+            guard f.freeIdx < pts.count else { return }
+            let i = f.freeIdx, last = pts.count - 1
+            var x = f.freeStart.x + d.width / max(1, size.width - side * 2), y = f.freeStart.y - d.height / max(1, h)
+            // the ends stay at the ends; the others keep their order
+            if i == 0 { x = 0 } else if i == last { x = 1 } else { x = max(pts[i - 1].x + 0.01, min(pts[i + 1].x - 0.01, x)) }
+            y = max(0, min(1, y))
+            if Int(y * 40) != Int(pts[i].y * 40) { Sounds.shared.safeStep("line", Double(y)) }
+            pts[i] = CGPoint(x: x, y: y)
+            keep(); m.change { $0.setFree(md, pts) }
         case .curve(let h, _):
             let k = m.key(EditGroup.curve.params[m.point]), n = max(-100, min(100, f.v0 - Int((d.height / h * 200).rounded())))
             guard n != m.recipe[k] else { return }
@@ -536,7 +582,27 @@ struct EditPanelView: View {
         switch h.kind {
         case .key(let go): go()
         case .slider(let pr, let k, _): if f.isDouble(k), m.recipe[k, pr.def] != pr.def { m.step("zero") { $0[k, pr.def] = pr.def } }
-        case .curve: let k = m.key(EditGroup.curve.params[m.point]); if f.isDouble(k), m.recipe[k] != 0 { m.step("zero") { $0[k] = 0 } }
+        case .curve:
+            let md = m.mode[.curve] ?? 0
+            if m.recipe.isFree(md) {
+                var pts = m.recipe.freePoints(md)
+                if f.freeIdx >= 0 {
+                    // tapped twice on a point: it goes (not the two ends)
+                    if f.isDouble("free\(f.freeIdx)"), f.freeIdx > 0, f.freeIdx < pts.count - 1 {
+                        pts.remove(at: f.freeIdx); m.freeSel = max(0, f.freeIdx - 1)
+                        m.step("zero") { $0.setFree(md, pts) }
+                    }
+                } else if pts.count < 16 {
+                    // a tap on the graph: a new point on the line, right there
+                    let u = max(0.01, min(0.99, f.free0.x))
+                    let y = CGFloat(bc_edit_curve_free(m.recipe.freeInput(md), Float(u)))
+                    pts.append(CGPoint(x: u, y: y)); pts.sort { $0.x < $1.x }
+                    m.freeSel = pts.firstIndex { $0.x == u } ?? 0
+                    m.step("point\(m.freeSel % 5)") { $0.setFree(md, pts) }
+                }
+                return
+            }
+            let k = m.key(EditGroup.curve.params[m.point]); if f.isDouble(k), m.recipe[k] != 0 { m.step("zero") { $0[k] = 0 } }
         case .wheel(let z, _): if f.isDouble("w\(z)") { m.step("zero") { $0["\(z)GS"] = 0; $0["\(z)GH"] = 0 } }
         }
     }

@@ -12,11 +12,15 @@ enum {
     EC_LUM = 44,             // 8
     EC_GRADE = 52,           // 3 × 3: shadow, midtone, highlight — hue, amount, brightness
     EC_BLEND = 61, EC_BALANCE = 62,
-    EC_COUNT = 63
+    EC_FREE = 63,            // 4 × 16 × (x, y), 0…1: a free curve per channel (RGB, R, G, B); x < 0 = no point.
+                             // A channel with 2 or more points uses them instead of its five points.
+    EC_COUNT = 191
 };
 
 /// n³ RGBA floats, red fastest, in ordinary (sRGB) values.
 void bc_edit_cube(const float *v, int n, float *out);
 /// The tone curve through its five points (smooth, never overshoots). `p`: 5 offsets, −100…100.
 float bc_edit_curve(const float *p, float x);
+/// A free curve through up to 16 points (x, y pairs, 0…1, any order; x < 0 = unused). Smooth, never overshoots.
+float bc_edit_curve_free(const float *xy, float x);
 #endif

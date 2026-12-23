@@ -26,6 +26,46 @@ static float run(const Curve *c, float x) {
 
 float bc_edit_curve(const float *p, float x) { Curve c; setup(p, &c); return run(&c, x); }
 
+// A free curve: up to 16 points anywhere, joined smoothly without overshooting (monotone cubic, Fritsch–Carlson).
+typedef struct { int n; float x[16], y[16], m[16]; } Free;
+
+static void setupFree(const float *p, Free *f) {
+    f->n = 0;
+    for (int k = 0; k < 16; k++) {
+        float x = p[k * 2], y = p[k * 2 + 1];
+        if (x < 0) continue;
+        x = cl(x); y = cl(y);
+        int i = f->n;
+        while (i > 0 && f->x[i - 1] > x) { f->x[i] = f->x[i - 1]; f->y[i] = f->y[i - 1]; i--; }
+        if (i > 0 && x - f->x[i - 1] < 0.002f) { // the same place twice: keep one
+            for (int j = i; j < f->n; j++) { f->x[j] = f->x[j + 1]; f->y[j] = f->y[j + 1]; }
+            continue;
+        }
+        f->x[i] = x; f->y[i] = y; f->n++;
+    }
+    int n = f->n;
+    if (n < 2) return;
+    float d[16];
+    for (int k = 0; k < n - 1; k++) d[k] = (f->y[k + 1] - f->y[k]) / (f->x[k + 1] - f->x[k]);
+    f->m[0] = d[0]; f->m[n - 1] = d[n - 2];
+    for (int k = 1; k < n - 1; k++) f->m[k] = d[k - 1] * d[k] <= 0 ? 0 : (d[k - 1] + d[k]) / 2;
+    for (int k = 0; k < n - 1; k++) {
+        if (fabsf(d[k]) < 1e-6f) { f->m[k] = 0; f->m[k + 1] = 0; continue; }
+        float a = f->m[k] / d[k], b = f->m[k + 1] / d[k], s = a * a + b * b;
+        if (s > 9) { float t = 3 / sqrtf(s); f->m[k] = t * a * d[k]; f->m[k + 1] = t * b * d[k]; }
+    }
+}
+
+static float runFree(const Free *f, float x) {
+    if (x <= f->x[0]) return f->y[0];
+    if (x >= f->x[f->n - 1]) return f->y[f->n - 1];
+    int k = 0; while (k < f->n - 2 && x > f->x[k + 1]) k++;
+    float h = f->x[k + 1] - f->x[k], t = (x - f->x[k]) / h, a = t * t, b = a * t;
+    return cl((2 * b - 3 * a + 1) * f->y[k] + (b - 2 * a + t) * h * f->m[k] + (3 * a - 2 * b) * f->y[k + 1] + (b - a) * h * f->m[k + 1]);
+}
+
+float bc_edit_curve_free(const float *xy, float x) { Free f; setupFree(xy, &f); return f.n < 2 ? x : runFree(&f, cl(x)); }
+
 static float tone(float x, float con, float hi, float sh, float wh, float bl, float hz) {
     if (hz > 0) x = (x - hz * 0.13f) / (1 - hz * 0.13f);
     else if (hz < 0) x += (0.82f - x) * -hz * 0.42f;
@@ -51,8 +91,9 @@ void bc_edit_cube(const float *v, int n, float *out) {
     static const float at[9] = {0, 30, 58, 120, 180, 228, 272, 315, 360};
     float con = v[EC_CONTRAST] / 100, hi = v[EC_HIGHLIGHT] / 100, sh = v[EC_SHADOW] / 100, wh = v[EC_WHITES] / 100, bl = v[EC_BLACKS] / 100;
     float vib = v[EC_VIBRANCE] / 100, sat = v[EC_SATURATION] / 100, hz = v[EC_DEHAZE] / 100;
-    Curve cv[4];
-    for (int i = 0; i < 4; i++) setup(v + EC_CURVE + i * 5, &cv[i]);
+    Curve cv[4]; Free fr[4];
+    for (int i = 0; i < 4; i++) { setup(v + EC_CURVE + i * 5, &cv[i]); setupFree(v + EC_FREE + i * 32, &fr[i]); }
+#define CURVE(i, x) (fr[i].n >= 2 ? runFree(&fr[i], cl(x)) : run(&cv[i], (x)))
     int mix = 0; for (int i = EC_HUE; i < EC_GRADE; i++) if (v[i] != 0) mix = 1;
     float tint[3][3], gl[3], amt[3]; int grade = 0;
     for (int z = 0; z < 3; z++) {
@@ -71,7 +112,7 @@ void bc_edit_cube(const float *v, int n, float *out) {
             float a = tone(c[i], con, hi, sh, wh, bl, hz), q = cl((c[i] + ty - y) * (1 - sw) + c[i] * k * sw);   // deep shadows are lifted, not multiplied (that would turn them blue)
             c[i] = 0.5f * (a + q);
         }
-        for (int i = 0; i < 3; i++) c[i] = run(&cv[i + 1], run(&cv[0], c[i]));
+        for (int i = 0; i < 3; i++) c[i] = CURVE(i + 1, CURVE(0, c[i]));
 
         if (mix) {
             float mx = fmaxf(c[0], fmaxf(c[1], c[2])), mn = fminf(c[0], fminf(c[1], c[2])), d = mx - mn;
