@@ -13,7 +13,13 @@ struct OSMKProvider: AppIntentTimelineProvider {
     func timeline(for configuration: OSMKConfig, in context: Context) async -> Timeline<OSMKEntry> {
         // one still picture per minute for the next hour; iOS asks again after that
         let now = Date(), start = Date(timeIntervalSinceReferenceDate: (now.timeIntervalSinceReferenceDate / 60).rounded(.down) * 60)
-        let entries = (0..<60).map { OSMKEntry(date: start.addingTimeInterval(Double($0) * 60), cfg: configuration) }
+        // Only what moves with the minute gets a picture per minute, and never more than 30 at once: each picture is drawn
+        // ahead of time, and a widget has little memory and time for that.
+        let c = configuration
+        let mods: [WModule] = c.layout == .wide ? [c.left] : [c.left, c.right]
+        let moving = c.base == .earth || mods.contains(.clock) || mods.contains(.golden) || mods.contains(.sun) || (c.layout == .wide && c.wide == .sunWide)
+        guard moving else { return Timeline(entries: [OSMKEntry(date: now, cfg: c)], policy: .after(now.addingTimeInterval(1800))) }
+        let entries = (0..<30).map { OSMKEntry(date: start.addingTimeInterval(Double($0) * 60), cfg: c) }
         return Timeline(entries: entries, policy: .atEnd)
     }
 }

@@ -555,7 +555,7 @@ enum WidgetRender {
             guard p <= 1 else { return nil }
             if p < 1e-9 { return (l0, p0) }
             let s0 = sin(p0 * R), c0 = cos(p0 * R), c = asin(p), sc = sin(c), cc = cos(c)
-            return (l0 + atan2(x * sc, p * cc * c0 - y * sc * s0) / R, asin(cc * s0 + y * sc * c0 / p) / R)
+            return (l0 + atan2(x * sc, p * cc * c0 - y * sc * s0) / R, asin(max(-1, min(1, cc * s0 + y * sc * c0 / p))) / R)
         }
     }
     static func dest(_ l: Double, _ q: Double, _ brg: Double, _ d: Double) -> (Double, Double) {
@@ -585,6 +585,7 @@ final class WGeo {
         grid = raw.withUnsafeBytes { Array($0.bindMemory(to: UInt16.self)) }
     }
     func country(_ lon: Double, _ lat: Double) -> Int {
+        guard lon.isFinite, lat.isFinite else { return -1 }       // a NaN here would stop the whole widget
         var l = lon.truncatingRemainder(dividingBy: 360); if l > 180 { l -= 360 } else if l < -180 { l += 360 }
         let x = Int((l + 180) / 360 * Double(w)), y = Int((90 - lat) / 180 * Double(h))
         guard x >= 0, x < w, y >= 0, y < h else { return -1 }
