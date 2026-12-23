@@ -165,6 +165,11 @@ struct EPanel {
         case .mark:
             slider(ps[0], ps[0].key); y += 2
             flow(WatermarkStyle.allCases.map { s in (s.label, m.recipe.mark == s.rawValue, { m.step("stamp\(s.rawValue % 5)") { $0.mark = s.rawValue } }) })
+            if m.recipe.mark >= WatermarkStyle.steel.rawValue {
+                y += 4
+                let cur = EditModel.markTheme(m.recipe)
+                flow(WatermarkTheme.allCases.map { t in (t.label, cur == t, { m.step("stamp\(t.rawValue % 5)") { $0["MKT", -1] = t.rawValue } }) })
+            }
         case .crop:
             slider(ps[0], ps[0].key); y += 2
             var keys: [(String, Bool, () -> Void)] = []

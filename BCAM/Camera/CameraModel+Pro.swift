@@ -90,6 +90,7 @@ extension CameraModel {
         case "GRID": return Self.grids
         case "LENS", "ZOOM": return lenses.map { $0.label }
         case "WMARK": return WatermarkStyle.allCases.map { $0.label }
+        case "WMTHEME": return WatermarkTheme.allCases.map { $0.label }
         case "VRES": return Self.vresNames
         case "FPS": return Self.fpsValues.map { "\($0) FPS" }
         case "KEEP", "FLIP", "SOUND", "FAVONLY", "GPS", "HDR": return Self.onOff
@@ -136,6 +137,7 @@ extension CameraModel {
         case "GRID": return gridIdx
         case "LENS", "ZOOM": return max(0, lensIdx)
         case "WMARK": return wmStyle
+        case "WMTHEME": return WatermarkTheme.current.rawValue
         case "VRES": return vresIdx
         case "FPS": return fpsIdx
         case "KEEP": return keepOriginal ? 1 : 0
@@ -198,6 +200,7 @@ extension CameraModel {
         case "GRID": gridIdx = i
         case "LENS", "ZOOM": selectLens(i)
         case "WMARK": wmStyle = i
+        case "WMTHEME": WatermarkTheme.current = WatermarkTheme(rawValue: i) ?? .carbonGloss
         case "VRES": vresIdx = i; if videoMode { reconfigureForMode() }
         case "FPS": fpsIdx = i; if videoMode { reconfigureForMode() }
         case "KEEP": keepOriginal = i == 1

@@ -10,10 +10,11 @@ enum Theme {
     static let bodyNames = ["SILVER", "BLACK", "WHITE",
                             "METAL BLUE", "METAL RED", "METAL GREY", "METAL BLACK",
                             "CAMERA", "CARBON",
-                            "LEATHER", "LEATHER BROWN", "LEATHER BLACK", "LEATHER NAVY", "LEATHER BURGUNDY", "LEATHER OLIVE"]
+                            "LEATHER", "LEATHER BROWN", "LEATHER BLACK", "LEATHER NAVY", "LEATHER BURGUNDY", "LEATHER OLIVE",
+                            "CARBON MATTE"]
     /// Surface tiles in the app bundle (Skins/skin_<key>.jpg); nil = the drawn silver / black / white metal.
     static let bodyFiles: [String?] = [nil, nil, nil, "mblue", "mred", "mgrey", "mblack", "camera", "carbon",
-                                       "leather", "lbrown", "lblack", "lnavy", "lburgundy", "lolive"]
+                                       "leather", "lbrown", "lblack", "lnavy", "lburgundy", "lolive", "cmatte"]
     private static var tileCache: [Int: UIImage] = [:]
     /// The body surface tile, 512 px drawn at 2x so the grain stays fine.
     static var bodyTile: UIImage? {
@@ -24,9 +25,15 @@ enum Theme {
         let img = UIImage(cgImage: cg, scale: 2, orientation: .up)
         tileCache[bodyIdx] = img; return img
     }
+    /// CARBON (gloss): the clear coat's reflection of a gently domed body, white with alpha, laid over the whole body.
+    static let coat: UIImage? = {
+        guard let p = Bundle.main.path(forResource: "coat_gloss", ofType: "png", inDirectory: "Skins") ?? Bundle.main.path(forResource: "coat_gloss", ofType: "png") else { return nil }
+        return UIImage(contentsOfFile: p)
+    }()
+    static var glossy: Bool { bodyFiles[bodyIdx] == "carbon" }
     static var dotIdx = max(0, min(5, UserDefaults.standard.integer(forKey: "bcam.dots"))) {
         didSet { UserDefaults.standard.set(dotIdx, forKey: "bcam.dots"); refresh() } }
-    static var bodyIdx = max(0, min(14, UserDefaults.standard.integer(forKey: "bcam.body"))) {
+    static var bodyIdx = max(0, min(bodyNames.count - 1, UserDefaults.standard.integer(forKey: "bcam.body"))) {
         didSet { UserDefaults.standard.set(bodyIdx, forKey: "bcam.body") } }
     private static func refresh() {
         lit = dotColors[dotIdx]
@@ -82,6 +89,9 @@ struct BodyBackground: View {
         ZStack {
             if let tile = Theme.bodyTile {
                 Image(uiImage: tile).resizable(resizingMode: .tile)          // metal grain, crinkle paint, carbon or leather
+                if Theme.glossy, let c = Theme.coat {
+                    Image(uiImage: c).resizable().allowsHitTesting(false)      // the clear coat mirrors the room
+                }
             } else {
                 LinearGradient(colors: [Theme.metal(0.87), Theme.metal(0.79), Theme.metal(0.84)],
                                startPoint: .topLeading, endPoint: .bottomTrailing)

@@ -41,6 +41,7 @@ jobs:
           Copy-Item BCAM/Sounds/tick.wav out/Sounds/
           New-Item -ItemType Directory out/Skins | Out-Null
           Copy-Item BCAM/Skins/*.jpg out/Skins/
+          Copy-Item BCAM/Skins/*.png out/Skins/
           try { Invoke-WebRequest -Uri "https://github.com/google/fonts/raw/main/ofl/doto/Doto%5BROND,wght%5D.ttf" -OutFile out/Doto.ttf } catch { Write-Host "font download failed" }
           try { Invoke-WebRequest -Uri "https://github.com/google/fonts/raw/main/ofl/doto/OFL.txt" -OutFile out/Doto-OFL.txt } catch { Write-Host "font licence download failed" }
           Remove-Item out/*.pdb -ErrorAction SilentlyContinue

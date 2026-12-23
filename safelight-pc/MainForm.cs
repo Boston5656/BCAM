@@ -24,10 +24,24 @@ sealed class MainForm : Form
     static readonly Color Dim = Color.FromArgb(150, 150, 150);
     // skins, the same as the camera app: body metal + dot colour
     static readonly string[] BodyNames = { "SILVER", "BLACK", "WHITE", "METAL BLUE", "METAL RED", "METAL GREY", "METAL BLACK", "CAMERA", "CARBON",
-        "LEATHER", "LEATHER BROWN", "LEATHER BLACK", "LEATHER NAVY", "LEATHER BURGUNDY", "LEATHER OLIVE" }, DotNames = { "WHITE", "RED", "BLUE", "YELLOW", "GREEN", "ORANGE" };
+        "LEATHER", "LEATHER BROWN", "LEATHER BLACK", "LEATHER NAVY", "LEATHER BURGUNDY", "LEATHER OLIVE", "CARBON MATTE" }, DotNames = { "WHITE", "RED", "BLUE", "YELLOW", "GREEN", "ORANGE" };
     static readonly Color[] DotColors = { Color.FromArgb(245, 245, 245), Color.FromArgb(255, 59, 48), Color.FromArgb(74, 168, 255), Color.FromArgb(255, 209, 59), Color.FromArgb(61, 255, 122), Color.FromArgb(255, 138, 31) };
-    static readonly string[] BodyFiles = { null, null, null, "mblue", "mred", "mgrey", "mblack", "camera", "carbon", "leather", "lbrown", "lblack", "lnavy", "lburgundy", "lolive" };
+    static readonly string[] BodyFiles = { null, null, null, "mblue", "mred", "mgrey", "mblack", "camera", "carbon", "leather", "lbrown", "lblack", "lnavy", "lburgundy", "lolive", "cmatte" };
     int bodyIdx, dotIdx;
+    // CARBON (gloss): the clear coat's reflection of a gently domed body, white with alpha, stretched over the window
+    Bitmap coat, coatSized;
+    Bitmap Coat(int w, int h)
+    {
+        if (BodyFiles[bodyIdx] != "carbon" || w < 2 || h < 2) return null;
+        try { coat ??= new Bitmap(Path.Combine(AppContext.BaseDirectory, "Skins", "coat_gloss.png")); } catch { return null; }
+        if (coatSized == null || coatSized.Width != w || coatSized.Height != h)
+        {
+            coatSized?.Dispose(); coatSized = new Bitmap(w, h, System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
+            using var cg = Graphics.FromImage(coatSized);
+            cg.InterpolationMode = InterpolationMode.HighQualityBilinear; cg.DrawImage(coat, 0, 0, w, h);
+        }
+        return coatSized;
+    }
     static readonly Color Red = Color.FromArgb(229, 72, 59), Green = Color.FromArgb(52, 199, 89), Led = Color.FromArgb(255, 186, 80);
     static readonly Color[] Chips = { Color.FromArgb(255, 77, 61), Color.FromArgb(255, 138, 31), Color.FromArgb(255, 209, 59), Color.FromArgb(61, 255, 122),
                                       Color.FromArgb(61, 232, 224), Color.FromArgb(74, 168, 255), Color.FromArgb(168, 122, 255), Color.FromArgb(255, 94, 196) };
@@ -789,6 +803,7 @@ sealed class MainForm : Form
         }
         Arrange(W, H);
         g.FillRectangle(body, 0, 0, W, H);
+        if (Coat((int)W, (int)H) is Bitmap cb) g.DrawImageUnscaled(cb, 0, 0);
 
         var lt = Layered(L.Title, new RectangleF(0, 0, W, TitleH), DrawTitle, false);
         var ls = Layered(L.Strip, RectangleF.Inflate(stripRect, S(4f), S(4f)), gg => DrawStrip(gg, stripRect), true);

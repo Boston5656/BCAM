@@ -14,7 +14,7 @@ enum EditGroup: String, CaseIterable {
         case .mix: return EditParam.hueNames.enumerated().map { EditParam($0.element, "X" + $0.element, hue: $0.offset) }
         case .grade: return [EditParam("LUM", "GL"), EditParam("BLEND", lo: 0, def: 50), EditParam("BALANCE")]
         case .detail: return [EditParam("SHARPEN", lo: 0), EditParam("RADIUS", lo: 0, def: 25), EditParam("MASKING", lo: 0), EditParam("NOISE", lo: 0), EditParam("COLOR NR", lo: 0)]
-        case .effect: return [EditParam("TEXTURE"), EditParam("CLARITY"), EditParam("DEHAZE"), EditParam("VIGNETTE"), EditParam("GRAIN", lo: 0), EditParam("GRAIN SIZE", lo: 0, def: 30)]
+        case .effect: return [EditParam("TEXTURE"), EditParam("CLARITY"), EditParam("DEHAZE"), EditParam("VIGNETTE"), EditParam("VIG SIZE", "VIGS"), EditParam("VIG FEATHER", "VIGF"), EditParam("VIG SHAPE", "VIGR"), EditParam("GRAIN", lo: 0), EditParam("GRAIN SIZE", lo: 0, def: 30)]
         case .look: return [EditParam("AMOUNT", "LOOKA", lo: 0, def: 100)]
         case .filter: return [EditParam("AMOUNT", "FILA", lo: 0, def: 100)]
         case .fx: return [EditParam("AMOUNT", "FXA", lo: 0, def: 100)]
@@ -209,7 +209,7 @@ final class EditModel: ObservableObject {
             let styled = EditEngine.style(shaped, r, looks: list, fine: false, frame: MaskFrame(source: s.extent.size, crop: crop), person: person)
             var cg = self.ctx.createCGImage(styled, from: styled.extent.integral, format: .RGBA8, colorSpace: EditEngine.space)
             let h = Self.histogram(styled, self.ctx)
-            if crop, marked, r.mark > 0, let c = cg { cg = Watermark.render(c, style: WatermarkStyle(rawValue: r.mark) ?? .off, info: info, scale: Self.markScale(r)) ?? c }
+            if crop, marked, r.mark > 0, let c = cg { cg = Watermark.render(c, style: WatermarkStyle(rawValue: r.mark) ?? .off, info: info, scale: Self.markScale(r), theme: Self.markTheme(r)) ?? c }
             var old: CGImage?
             if key != self.beforeKey {                  // only when the shape changes
                 self.beforeKey = key
@@ -226,6 +226,9 @@ final class EditModel: ObservableObject {
             }
         }
     }
+
+    /// The recipe's own material, else the camera's WATERMARK THEME.
+    static func markTheme(_ r: EditRecipe) -> WatermarkTheme { WatermarkTheme(rawValue: r["MKT", WatermarkTheme.current.rawValue]) ?? .carbonGloss }
 
     private static func markScale(_ r: EditRecipe) -> CGFloat { 0.55 + CGFloat(r["MKS", 50]) / 100 * 0.9 }
 
@@ -464,7 +467,7 @@ final class EditModel: ObservableObject {
         }
         var img = EditEngine.style(EditEngine.geometry(src, r, crop: true), r, looks: list, fine: true, frame: MaskFrame(source: src.extent.size, crop: true), person: person)
         if r.mark > 0, let cg = ctx.createCGImage(img, from: img.extent.integral, format: .RGBA8, colorSpace: EditEngine.space),
-           let m = Watermark.render(cg, style: WatermarkStyle(rawValue: r.mark) ?? .off, info: info(shot, r, list, src.properties), scale: markScale(r)) { img = CIImage(cgImage: m) }
+           let m = Watermark.render(cg, style: WatermarkStyle(rawValue: r.mark) ?? .off, info: info(shot, r, list, src.properties), scale: markScale(r), theme: markTheme(r)) { img = CIImage(cgImage: m) }
         return (img.settingProperties(props), props)
     }
 

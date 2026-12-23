@@ -46,17 +46,17 @@ final class CameraModel: NSObject, ObservableObject {
         ("SHOOT", "EXPOSURE · LENS", ["MODE", "EV", "SHUTTER", "ISO", "WB", "ZOOM", "LENS", "FLASH", "TIMER"]),
         ("LOOK", "LUT · EFFECT · FILTER", ["LOOK", "FX", "MIST", "GRAIN", "GRAINAMT", "FAVONLY", "LUTTURN", "LUT+"]),
         ("FRAME", "SHAPE · GRID", ["RATIO", "CIRCLEBG", "GRID", "FLIP"]),
-        ("FILE", "RAW · HDR · MARK · GPS", ["FILE", "HDR", "MP", "WMARK", "KEEP", "GPS", "GALLERY", "BACKUP", "HINATA"]),
+        ("FILE", "RAW · HDR · MARK · GPS", ["FILE", "HDR", "MP", "WMARK", "WMTHEME", "KEEP", "GPS", "GALLERY", "BACKUP", "HINATA"]),
         ("VIDEO", "SIZE · SPEED", ["VRES", "FPS"]),
         ("3D", "3DCAM · SPATIAL", ["3DVIEWS", "3DSPEED", "3DOUT", "3DDEPTH", "3DSWAP", "3DIMPORT"]),
         ("GRIP", "KNOBS · KEYS · FN", ["GRIP", "LEARN", "SLIDER", "FNSTRIP", "FNDIAL", "QUICK", "PILL"]),
         ("STYLE", "BODY · DOTS · SOUND", ["UI", "BODY", "DOTS", "NAME", "SHUTFX", "SOUND"]),
         ("ABOUT", "ACCESS · RESET · WIDGET", ["ABOUT", "PERMS", "RESET", "WIDGET"])]
     static var version: String { (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "" }
-    static let tileTitles = ["HINATA": "HINATA", "EV": "EXPOSURE", "WB": "WHITE BAL", "LOOK": "LOOK / LUT", "WMARK": "WATERMARK", "KEEP": "KEEP ORIGINAL",
+    static let tileTitles = ["HINATA": "HINATA", "EV": "EXPOSURE", "WB": "WHITE BAL", "LOOK": "LOOK / LUT", "WMARK": "WATERMARK", "WMTHEME": "MARK THEME", "KEEP": "KEEP ORIGINAL",
                              "LUT+": "IMPORT LUT", "GRIP": "GRIP", "GALLERY": "GALLERY", "FAVONLY": "LUT LIST", "VRES": "VIDEO RES", "FPS": "VIDEO FPS", "FX": "EFFECT", "MODE": "MODE", "NAME": "LED NAME", "PILL": "— KEY", "BODY": "BODY", "DOTS": "DOT COLOUR", "SLIDER": "SCROLL STRIP", "UI": "UI MODE", "SHUTFX": "SHUTTER FX", "TIMER": "SELF-TIMER", "QUICK": "QUICK MENU", "MIST": "FILTER", "HDR": "HDR PHOTO", "LUTTURN": "LUT DIAL", "FNDIAL": "FN + DIAL", "FNSTRIP": "FN + STRIP", "GRAIN": "FILM GRAIN", "GRAINAMT": "GRAIN AMOUNT", "3DVIEWS": "3DCAM VIEWS", "3DDEPTH": "3D TILT", "3DSPEED": "3DCAM SPEED", "3DOUT": "3DCAM FILE", "3DIMPORT": "IMPORT 3D", "3DSWAP": "3D EYES", "CIRCLEBG": "CIRCLE EDGE", "LEARN": "ANOTHER GRIP", "LENSTEST": "LENS TEST", "BACKUP": "OSMK BACKUP", "ABOUT": "VERSION", "PERMS": "PERMISSIONS", "WIDGET": "WIDGET", "GPS": "GPS IN PHOTOS"]
     static let tileHints = ["HINATA": "SUN · MAP · AR ›", "EV": "RING", "SHUTTER": "LEFT KNOB", "ISO": "RIGHT KNOB", "LOOK": "ALL LUTS", "GRIP": "WHAT EACH KNOB DOES ›", "LEARN": "CHOOSE · TEACH ›", "LENSTEST": "WHAT THIS PHONE CAN DO ›", "BACKUP": "WI-FI → SAFELIGHT PC ›",
-                            "LUT+": ".CUBE · .PNG", "GALLERY": "PHOTOS ›", "WMARK": "WATERMARK", "KEEP": "SAVE CLEAN COPY", "FAVONLY": "★ ONLY", "FLASH": "LED / SCREEN", "RESET": "EXPOSURE · LOOK · FRAME", "MODE": "PHOTO · VIDEO · 3D · TRIO", "NAME": "BOTTOM BAR", "PILL": "KEY FACE", "BODY": "METAL · CAMERA · LEATHER", "DOTS": "ALL DISPLAYS", "SLIDER": "STRIP CONTROLS", "ABOUT": "LENS · SENSOR", "UI": "CAMERA / PHONE", "SHUTFX": "PHONE KEY", "TIMER": "OFF · 3S · 10S", "FX": "VHS · COMPACT · 8BIT · FILM", "GRAIN": "SIZE FOR FX FILM", "HDR": "BRIGHT HIGHLIGHTS · HEIF", "LUTTURN": "TURN: ALL / ★ ONLY", "FNDIAL": "DIAL WITH FN ON", "FNSTRIP": "STRIP WITH FN ON", "GRAINAMT": "HOW MUCH FOR FX FILM", "QUICK": "CHOOSE ITEMS", "3DDEPTH": "HOW FAR IT MOVES", "3DSPEED": "LOOP", "3DVIEWS": "2 = REAL PHOTOS ONLY", "MIST": "MIST · CHROMIUM", "3DOUT": "VIDEO / GIF", "3DIMPORT": "IPHONE SPATIAL PHOTO", "3DSWAP": "IF DEPTH LOOKS INSIDE OUT", "CIRCLEBG": "RATIO › CIRCLE", "PERMS": "WHAT IOS ALLOWS ›", "WIDGET": "PHOTO · GALLERY · SAFELIGHT ›", "GPS": "PHOTOS MAP", "RATIO": "SHAPE"]
+                            "LUT+": ".CUBE · .PNG", "GALLERY": "PHOTOS ›", "WMARK": "WATERMARK", "WMTHEME": "STEEL MATERIAL", "KEEP": "SAVE CLEAN COPY", "FAVONLY": "★ ONLY", "FLASH": "LED / SCREEN", "RESET": "EXPOSURE · LOOK · FRAME", "MODE": "PHOTO · VIDEO · 3D · TRIO", "NAME": "BOTTOM BAR", "PILL": "KEY FACE", "BODY": "METAL · CAMERA · LEATHER", "DOTS": "ALL DISPLAYS", "SLIDER": "STRIP CONTROLS", "ABOUT": "LENS · SENSOR", "UI": "CAMERA / PHONE", "SHUTFX": "PHONE KEY", "TIMER": "OFF · 3S · 10S", "FX": "VHS · COMPACT · 8BIT · FILM", "GRAIN": "SIZE FOR FX FILM", "HDR": "BRIGHT HIGHLIGHTS · HEIF", "LUTTURN": "TURN: ALL / ★ ONLY", "FNDIAL": "DIAL WITH FN ON", "FNSTRIP": "STRIP WITH FN ON", "GRAINAMT": "HOW MUCH FOR FX FILM", "QUICK": "CHOOSE ITEMS", "3DDEPTH": "HOW FAR IT MOVES", "3DSPEED": "LOOP", "3DVIEWS": "2 = REAL PHOTOS ONLY", "MIST": "MIST · CHROMIUM", "3DOUT": "VIDEO / GIF", "3DIMPORT": "IPHONE SPATIAL PHOTO", "3DSWAP": "IF DEPTH LOOKS INSIDE OUT", "CIRCLEBG": "RATIO › CIRCLE", "PERMS": "WHAT IOS ALLOWS ›", "WIDGET": "PHOTO · GALLERY · SAFELIGHT ›", "GPS": "PHOTOS MAP", "RATIO": "SHAPE"]
     static let evValues: [Float] = (-9...9).map { Float((Double($0) / 3.0 * 10).rounded() / 10) }
     static let wbValues = [0] + Array(stride(from: 2300, through: 10000, by: 100))
     static let ratios: [(Int, Int)] = [(16, 9), (4, 3), (3, 2), (1, 1), (21, 9), (5, 4), (16, 10), (185, 100), (239, 100), (143, 100), (3, 4), (9, 16), (1, 1)]
@@ -930,6 +930,7 @@ final class CameraModel: NSObject, ObservableObject {
             sessionQ.async { self.applyMirroringLocked(front: self.device?.position == .front, flip: f) }
         case "SOUND": Sounds.shared.enabled.toggle()
         case "WMARK": let n = WatermarkStyle.allCases.count; wmStyle = ((wmStyle + dir) % n + n) % n
+        case "WMTHEME": let n = WatermarkTheme.allCases.count; WatermarkTheme.current = WatermarkTheme(rawValue: ((WatermarkTheme.current.rawValue + dir) % n + n) % n) ?? .carbonGloss
         case "KEEP": keepOriginal.toggle()
         default: break
         }
@@ -1026,6 +1027,7 @@ final class CameraModel: NSObject, ObservableObject {
             return isoValues.indices.contains(isoIdx - 1) ? "ISO\(isoValues[isoIdx - 1])" : "ISO--"
         case "SOUND": return Sounds.shared.enabled ? "SOUND ON" : "SOUND OFF"
         case "WMARK": return (WatermarkStyle(rawValue: wmStyle) ?? .off).label
+        case "WMTHEME": return WatermarkTheme.current.label
         case "MODE": return Self.modeNames[captureMode]
         case "MIST": return Mist.names[mistIdx]
         case "3DVIEWS": return Wiggle.viewNames[max(0, min(1, stereoViews))]

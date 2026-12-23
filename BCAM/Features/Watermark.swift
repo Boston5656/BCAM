@@ -7,6 +7,20 @@ enum WatermarkStyle: Int, CaseIterable {
     var label: String { ["OFF", "BLACK", "BLK FRAME", "STEEL", "STL FRAME"][rawValue] }
 }
 
+/// What the STEEL watermarks are made of: the camera body's own surfaces.
+enum WatermarkTheme: Int, CaseIterable {
+    case carbonGloss, carbonMatte, black, white, metalRed, metalBlue, leatherBlack, leatherBrown
+
+    var label: String { ["CARBON GLOSS", "CARBON MATTE", "BLACK", "WHITE", "METAL RED", "METAL BLUE", "LEATHER BLACK", "LEATHER BROWN"][rawValue] }
+    /// Body tile in Skins/ (nil = drawn flat)
+    var tile: String? { ["carbon", "cmatte", nil, nil, "mred", "mblue", "lblack", "lbrown"][rawValue] }
+    /// The camera's setting (WATERMARK THEME); the EDIT page keeps its own choice in the recipe.
+    static var current: WatermarkTheme {
+        get { WatermarkTheme(rawValue: UserDefaults.standard.integer(forKey: "bcam.wmTheme")) ?? .carbonGloss }
+        set { UserDefaults.standard.set(newValue.rawValue, forKey: "bcam.wmTheme") }
+    }
+}
+
 /// What goes on the right side of the watermark.
 struct WatermarkInfo {
     var line1: String          // 1/500 • ISO200 • F1.8 • 48MP
@@ -14,16 +28,49 @@ struct WatermarkInfo {
     var date: String           // 2026.12.14 13:18
 }
 
-/// Draws the B•CAM watermark (dot-matrix, like the camera's own displays) around a finished photo.
+/// Draws the OSUMIKA watermark (dot-matrix, like the camera's own displays) around a finished photo.
+/// STEEL: a bar of the chosen material under the photo. STEEL FRAME: the material all round, the photo set in a
+/// rounded window with a glass edge (black rim, hard white lip under it), as on the camera's displays.
 enum Watermark {
-    static let name = "B・カメラ"
-    static let sub = "ホ゛ストン・フォー・ハ゜ッション"   // ボストン・フォー・パッション as 5×7 cells
+    static let name = "OSUMIKA"
+    static let sub = "カメラシステム"
 
     private static let white = CGColor(red: 0.95, green: 0.95, blue: 0.95, alpha: 1)
     private static let grey = CGColor(red: 0.55, green: 0.55, blue: 0.55, alpha: 1)
     private static let red = CGColor(red: 1, green: 0.18, blue: 0.18, alpha: 1)
 
-    static func render(_ photo: CGImage, style: WatermarkStyle, info: WatermarkInfo, scale: CGFloat = 1) -> CGImage? {
+    private static let lock = NSLock()
+    private static var tiles: [String: CGImage] = [:]
+    private static func image(_ name: String, _ ext: String) -> CGImage? {
+        lock.lock(); defer { lock.unlock() }
+        if let c = tiles[name] { return c }
+        guard let p = Bundle.main.path(forResource: name, ofType: ext, inDirectory: "Skins") ?? Bundle.main.path(forResource: name, ofType: ext),
+              let img = UIImage(contentsOfFile: p)?.cgImage else { return nil }
+        tiles[name] = img; return img
+    }
+
+    /// Fills `rect` (CG coordinates) with the theme's material; `canvas` is the whole picture (for the gloss reflection).
+    private static func material(_ ctx: CGContext, _ rect: CGRect, _ canvas: CGRect, _ theme: WatermarkTheme) {
+        ctx.saveGState(); ctx.clip(to: rect)
+        if let t = theme.tile, let img = image("skin_" + t, "jpg") {
+            // the same surface as the camera body, at a size that keeps its grain fine on a big photo
+            let T = max(64, (max(canvas.width, canvas.height) * 0.16).rounded())
+            ctx.draw(img, in: CGRect(x: 0, y: 0, width: T, height: T), byTiling: true)
+            if theme == .carbonGloss, let coat = image("coat_gloss", "png") {
+                ctx.interpolationQuality = .high
+                ctx.draw(coat, in: canvas)                                   // the clear coat mirrors the room
+            }
+        } else {
+            let dark = theme == .black
+            let comps: [CGFloat] = dark ? [0.13, 1, 0.07, 1, 0.05, 1] : [0.95, 1, 0.89, 1, 0.84, 1]
+            if let g = CGGradient(colorSpace: CGColorSpaceCreateDeviceGray(), colorComponents: comps, locations: [0, 0.5, 1], count: 3) {
+                ctx.drawLinearGradient(g, start: CGPoint(x: canvas.minX, y: canvas.maxY), end: CGPoint(x: canvas.maxX, y: canvas.minY), options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
+            }
+        }
+        ctx.restoreGState()
+    }
+
+    static func render(_ photo: CGImage, style: WatermarkStyle, info: WatermarkInfo, scale: CGFloat = 1, theme: WatermarkTheme = .current) -> CGImage? {
         guard style != .off else { return photo }
         let W = CGFloat(photo.width), H = CGFloat(photo.height)
         let portrait = H > W
@@ -41,28 +88,30 @@ enum Watermark {
         func tl(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat) -> CGRect { CGRect(x: x, y: CH - y - h, width: w, height: h) }
 
         // background
+        let canvas = CGRect(x: 0, y: 0, width: CW, height: CH)
         if steel {
-            let comps: [CGFloat] = [0.91, 1, 0.78, 1, 0.86, 1]
-            let locs: [CGFloat] = [0, 0.55, 1]
-            if let g = CGGradient(colorSpace: CGColorSpaceCreateDeviceGray(), colorComponents: comps, locations: locs, count: 3) {
-                ctx.drawLinearGradient(g, start: CGPoint(x: 0, y: CH), end: CGPoint(x: CW, y: 0), options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
-            } else {
-                ctx.setFillColor(CGColor(gray: 0.84, alpha: 1)); ctx.fill(CGRect(x: 0, y: 0, width: CW, height: CH))
-            }
+            if frame { material(ctx, canvas, canvas, theme) }
+            else { material(ctx, tl(0, H, CW, barH), canvas, theme) }
         } else {
             ctx.setFillColor(CGColor(gray: 0, alpha: 1))
-            ctx.fill(CGRect(x: 0, y: 0, width: CW, height: CH))
+            ctx.fill(canvas)
         }
 
         // photo
         let photoRect = tl(pad, pad, W, H)
-        ctx.draw(photo, in: photoRect)
         if steel && frame {
-            let lw = max(2, min(W, H) * 0.0016)
-            ctx.setStrokeColor(CGColor(gray: 0, alpha: 1)); ctx.setLineWidth(lw)
-            ctx.stroke(photoRect.insetBy(dx: -lw / 2, dy: -lw / 2))
-            ctx.setStrokeColor(CGColor(gray: 1, alpha: 0.7))
-            ctx.stroke(CGRect(x: photoRect.minX - lw, y: photoRect.minY - lw * 2, width: photoRect.width + lw * 2, height: lw))
+            // a rounded window with a glass edge: hard white lip under it, the photo, a black rim, a faint light line round
+            let rr = (min(W, H) * 0.03).rounded(), lw = max(2, min(W, H) * 0.0016)
+            let win = CGPath(roundedRect: photoRect, cornerWidth: rr, cornerHeight: rr, transform: nil)
+            ctx.addPath(CGPath(roundedRect: photoRect.offsetBy(dx: 0, dy: -max(2, lw * 1.6)), cornerWidth: rr, cornerHeight: rr, transform: nil))
+            ctx.setFillColor(CGColor(gray: 1, alpha: 0.62)); ctx.fillPath()
+            ctx.saveGState(); ctx.addPath(win); ctx.clip(); ctx.draw(photo, in: photoRect); ctx.restoreGState()
+            ctx.addPath(CGPath(roundedRect: photoRect.insetBy(dx: lw / 2, dy: lw / 2), cornerWidth: rr - lw / 2, cornerHeight: rr - lw / 2, transform: nil))
+            ctx.setStrokeColor(CGColor(gray: 0, alpha: 0.75)); ctx.setLineWidth(lw); ctx.strokePath()
+            ctx.addPath(CGPath(roundedRect: photoRect.insetBy(dx: -lw * 0.8, dy: -lw * 0.8), cornerWidth: rr + lw * 0.8, cornerHeight: rr + lw * 0.8, transform: nil))
+            ctx.setStrokeColor(CGColor(gray: 1, alpha: 0.22)); ctx.setLineWidth(max(1, lw * 0.6)); ctx.strokePath()
+        } else {
+            ctx.draw(photo, in: photoRect)
         }
 
         // bar content

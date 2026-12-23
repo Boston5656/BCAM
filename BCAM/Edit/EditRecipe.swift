@@ -257,7 +257,7 @@ enum EditEngine {
         if r.fx > 0 { p = mix(p, CameraModel.applyFX(p.cropped(to: e), level: r.fx), Double(r["FXA", 100]) / 100, e) }
 
         let vig = CGFloat(r["VIGNETTE"]) / 100
-        if vig != 0 { p = vignette(p, vig, e) }
+        if vig != 0 { p = vignette(p, vig, CGFloat(r["VIGS"]) / 100, CGFloat(r["VIGF"]) / 100, CGFloat(r["VIGR"]) / 100, e) }
         let gr = CGFloat(r["GRAIN"]) / 100
         if gr > 0 { p = grain(p, gr, CGFloat(r["GRAIN SIZE", 30]) / 100, e) }
         if r.isCircle { p = CircleMask.apply(p.cropped(to: e), background: 0) }
@@ -283,15 +283,51 @@ enum EditEngine {
         return a.applyingFilter("CIDissolveTransition", parameters: [kCIInputTargetImageKey: b, kCIInputTimeKey: t]).cropped(to: e)
     }
 
-    private static func vignette(_ i: CIImage, _ v: CGFloat, _ e: CGRect) -> CIImage {
-        let half = hypot(e.width, e.height) / 2, a = min(1, abs(v)) * (v < 0 ? 0.92 : 0.8), c: CGFloat = v < 0 ? 0 : 1
-        guard let g = CIFilter(name: "CIRadialGradient", parameters: [
-            "inputCenter": CIVector(x: 0, y: 0), "inputRadius0": half * 0.38, "inputRadius1": half * 1.06,
-            "inputColor0": CIColor(red: c, green: c, blue: c, alpha: 0), "inputColor1": CIColor(red: c, green: c, blue: c, alpha: a)])?.outputImage else { return i }
-        // follows the shape of the picture a little
-        let k = sqrt(e.width / e.height)
-        let placed = g.transformed(by: CGAffineTransform(scaleX: sqrt(k), y: 1 / sqrt(k)).concatenating(CGAffineTransform(translationX: e.midX, y: e.midY))).cropped(to: e)
-        return placed.composited(over: i).cropped(to: e)
+    /// The same vignette as Safelight PC: v how deep (− dark, + light); size − thicker band / + starts further out;
+    /// feather − hard / + very soft; shape − round, 0 follows the photo, + towards a rounded rectangle.
+    /// Mixed in display (sRGB) values like the PC does, so both look the same.
+    private static func vignette(_ i: CIImage, _ v: CGFloat, _ size: CGFloat, _ feather: CGFloat, _ shape: CGFloat, _ e: CGRect) -> CIImage {
+        // the mask at a small size (it only changes slowly), then stretched over the picture
+        let long: CGFloat = 640
+        let mw = max(8, Int((e.width >= e.height ? long : long * e.width / e.height).rounded()))
+        let mh = max(8, Int((e.width >= e.height ? long * e.height / e.width : long).rounded()))
+        let Wf = Float(e.width), Hf = Float(e.height)
+        let half = (Wf * Wf + Hf * Hf).squareRoot() / 2
+        let a = Float(min(1, abs(v))) * (v < 0 ? 0.92 : 0.8)
+        var k = (Wf / Hf).squareRoot(); let round = Float(max(0, min(1, -shape)))
+        k = k + (1 - k) * round
+        var sx = k.squareRoot(), sy = 1 / k.squareRoot()
+        let pw = 2 + Float(max(0, shape)) * 6
+        var start = half * max(0.02, min(0.9, 0.38 + Float(size) * 0.3))
+        var width = half * 0.68 * (feather >= 0 ? 1 + Float(feather) * 0.9 : 1 + Float(feather) * 0.88)
+        width = max(half * 0.03, width)
+        if pw > 2.01 {
+            sx = Wf / 2; sy = Hf / 2
+            start = max(0.05, min(0.98, 0.55 + Float(size) * 0.35)); width = max(0.02, 0.5 * (feather >= 0 ? 1 + Float(feather) * 0.9 : 1 + Float(feather) * 0.88))
+        }
+        var px = [UInt8](repeating: 0, count: mw * mh)
+        for yy in 0..<mh {
+            let y = (Float(yy) + 0.5) / Float(mh) * Hf
+            for xx in 0..<mw {
+                let x = (Float(xx) + 0.5) / Float(mw) * Wf
+                let dx = (x - Wf / 2) / sx, dy = (y - Hf / 2) / sy
+                let d = pw > 2.01 ? powf(powf(abs(dx), pw) + powf(abs(dy), pw), 1 / pw) : (dx * dx + dy * dy).squareRoot()
+                let t = max(0, min(1, (d - start) / width)) * a
+                px[yy * mw + xx] = UInt8(max(0, min(255, (t * 255).rounded())))
+            }
+        }
+        guard let prov = CGDataProvider(data: Data(px) as CFData),
+              let cgm = CGImage(width: mw, height: mh, bitsPerComponent: 8, bitsPerPixel: 8, bytesPerRow: mw, space: CGColorSpaceCreateDeviceGray(),
+                                bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.none.rawValue), provider: prov, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
+        else { return i }
+        // rows were filled top first; CoreImage puts row 0 at the top of a CGImage too, so no flip is needed
+        let mask = CIImage(cgImage: cgm)
+            .transformed(by: CGAffineTransform(scaleX: e.width / CGFloat(mw), y: e.height / CGFloat(mh)).concatenating(CGAffineTransform(translationX: e.minX, y: e.minY)))
+            .clampedToExtent().cropped(to: e)
+        let c: CGFloat = v < 0 ? 0 : 1
+        let solid = CIImage(color: CIColor(red: c, green: c, blue: c)).cropped(to: e)
+        let mixed = solid.applyingFilter("CIBlendWithMask", parameters: [kCIInputBackgroundImageKey: gamma(i), kCIInputMaskImageKey: mask])
+        return linear(mixed).cropped(to: e)
     }
 
     private static func grain(_ i: CIImage, _ a: CGFloat, _ size: CGFloat, _ e: CGRect) -> CIImage {
