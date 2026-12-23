@@ -333,9 +333,21 @@ struct EPanel {
         }
         let white = body.ink(Color(white: 0.96))
         // FREE: the points where they are (tap the graph to add one, drag to move, tap twice to take it away)
-        let spots: [(Int, Int, Bool)] = free
-            ? m.recipe.freePoints(md).enumerated().map { (k, q) in (left + Int((q.x * Double(pw - 1)).rounded()), my + Int(((1 - q.y) * top0).rounded()), k == m.freeSel) }
-            : (0..<5).map { i in (left + i * (pw - 1) / 4, my + Int(at(Double(i) / 4).rounded()), i == m.point) }
+        var spots: [(Int, Int, Bool)] = []
+        let wide = Double(pw - 1), sel = m.freeSel, pick = m.point
+        if free {
+            for (k, q) in m.recipe.freePoints(md).enumerated() {
+                let sx: Int = left + Int((Double(q.x) * wide).rounded())
+                let sy: Int = my + Int(((1 - Double(q.y)) * top0).rounded())
+                spots.append((sx, sy, k == sel))
+            }
+        } else {
+            for i in 0..<5 {
+                let sx: Int = left + i * (pw - 1) / 4
+                let sy: Int = my + Int(at(Double(i) / 4).rounded())
+                spots.append((sx, sy, i == pick))
+            }
+        }
         for (cx, cy, on) in spots {
             let R = on ? 7 : 4
             for dy in -(R + 2)...(R + 2) { for dx in -(R + 2)...(R + 2) {
