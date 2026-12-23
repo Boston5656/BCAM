@@ -72,7 +72,7 @@ sealed class Look
     {
         ["GR_Positive"] = "OSMK•G POSI", ["GR_Negative"] = "OSMK•G NEX", ["GR_HighContrast_BW"] = "OSMK•G HC MONO", ["GR_Night"] = "OSMK•G NIGHT", ["PT_Red"] = "OSMK•PT RED", ["PT_Green"] = "OSMK•PT GREEN", ["PT_Blue"] = "OSMK•PT BLUE", ["PT_Yellow"] = "OSMK•PT YELLOW",
         ["HS_Natural"] = "OSMK•H NATURAL", ["HS_Portrait"] = "OSMK•H PORTRAIT", ["HS_Deep"] = "OSMK•H DEEP", ["HS_Mono"] = "OSMK•H MONO",
-        ["DK_Film"] = "OSMK•DK FILM", ["JP_Clear"] = "OSMK•JP CLEAR", ["8BIT_GameBoy"] = "TOYBOY", ["8BIT_Color"] = "TOY 8BIT", ["16BIT_Color"] = "TOY 16BIT",
+        ["DK_Film"] = "OSMK•DK FILM", ["JP_Clear"] = "OSMK•JP CLEAR", ["JP_Moss"] = "OSMK•JP MOSS", ["8BIT_GameBoy"] = "TOYBOY", ["8BIT_Color"] = "TOY 8BIT", ["16BIT_Color"] = "TOY 16BIT",
     };
     static string Pretty(string f) => names.TryGetValue(f, out var n) ? n : f.Replace('_', ' ').ToUpperInvariant();
 
