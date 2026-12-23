@@ -2158,6 +2158,9 @@ sealed class MainForm : Form
         int cols = 3; float gap = S(8f), w = (r.Width - gap * (cols - 1)) / cols, h = w * 0.66f, lab = S(18f);
         lutMax = Math.Max(0, ((looks.Count + cols) / cols) * (h + lab + gap) - r.Height);
         lutScroll = Math.Clamp(lutScroll, 0, lutMax);
+        // the grid scrolls only inside its own box: nothing slides up over the FILTER keys and sliders above it
+        clip = RectangleF.Intersect(new RectangleF(r.X - S(4f), r.Y - S(4f), r.Width + S(8f), r.Height + S(4f)), clip);
+        var keep = g.Save(); g.SetClip(clip, CombineMode.Intersect);
         for (int i = -1; i < looks.Count; i++)
         {
             int k = i + 1;
@@ -2184,6 +2187,7 @@ sealed class MainForm : Form
             var hr = RectangleF.Intersect(new RectangleF(cr.X, cr.Y, w, h + lab), clip);
             if (hr.Height > 0) hits.Add(new Hit { R = hr, Click = () => Step("film" + ((look + 1) % 4), () => recipe.Look = look), Key = "lut" });
         }
+        g.Restore(keep);
     }
 
     // MARK: the LED strip: the menu, as on the phone

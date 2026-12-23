@@ -34,6 +34,7 @@ struct ShotJob {
     var trio = false                // three lenses, one photo each
     var place: CLLocation? = nil    // only with GPS switched on and allowed
     var raw = 0                     // 0 none · 1 RAW (Bayer DNG) · 2 Apple ProRAW — kept next to the HEIF in one Photos item
+    var rawOnly = false             // FILE › RAW / PRORAW: the DNG alone
     var hdr = false                 // keep the camera's HDR gain map, so bright parts shine on HDR screens
 }
 
@@ -61,7 +62,7 @@ final class CameraModel: NSObject, ObservableObject {
     static let ratios: [(Int, Int)] = [(16, 9), (4, 3), (3, 2), (1, 1), (21, 9), (5, 4), (16, 10), (185, 100), (239, 100), (143, 100), (3, 4), (9, 16), (1, 1)]
     static let ratioNames = ["16:9", "4:3", "3:2", "1:1", "21:9", "5:4", "16:10", "1.85:1", "2.39:1", "1.43:1", "3:4", "9:16", "CIRCLE"]
     var isCircle: Bool { ratioIdx == Self.ratios.count - 1 }
-    static let files = ["HEIF", "JPEG", "RAW+HEIF", "PRORAW+HEIF"]
+    static let files = ["HEIF", "JPEG", "RAW+HEIF", "PRORAW+HEIF", "RAW", "PRORAW"]
     static let grids = ["OFF", "3×3", "PHI", "SPIRAL", "SPIRAL R", "DIAG", "CROSS", "4×4"]
     static let isoStops = [25, 32, 40, 50, 64, 80, 100, 125, 160, 200, 250, 320, 400, 500, 640, 800,
                            1000, 1250, 1600, 2000, 2500, 3200, 4000, 5000, 6400, 8000, 10000,
@@ -495,7 +496,7 @@ final class CameraModel: NSObject, ObservableObject {
             photoOut.maxPhotoDimensions = biggest
         }
         if photoOut.maxPhotoQualityPrioritization != .quality { photoOut.maxPhotoQualityPrioritization = .quality }
-        if photoOut.isAppleProRAWSupported, photoOut.isAppleProRAWEnabled != (fileIdx == 3) { photoOut.isAppleProRAWEnabled = fileIdx == 3 }
+        if photoOut.isAppleProRAWSupported, photoOut.isAppleProRAWEnabled != (fileIdx == 3 || fileIdx == 5) { photoOut.isAppleProRAWEnabled = fileIdx == 3 || fileIdx == 5 }
         if pairWanted, photoOut.isVirtualDeviceConstituentPhotoDeliverySupported { photoOut.isVirtualDeviceConstituentPhotoDeliveryEnabled = true }
         applyMirroringLocked(front: front, flip: flipFront)
         applyExposureLocked(dev)        // same exposure + colour on the new lens before its first frame
@@ -1228,7 +1229,7 @@ final class CameraModel: NSObject, ObservableObject {
                           circle: isCircle ? circleBG : nil, stereo: stereoMode, angle: captureAngle,
                           focus: shotFocus(), swap: stereoSwap, cam: stereoCam, mist: mistIdx, trio: trioMode, place: Locator.shared.current)
         job.hdr = hdrOn && fileIdx != 1
-        if !job.stereo && !job.trio { job.raw = fileIdx == 2 ? 1 : (fileIdx == 3 ? 2 : 0) }
+        if !job.stereo && !job.trio { job.raw = [0, 0, 1, 2, 1, 2][max(0, min(5, fileIdx))]; job.rawOnly = fileIdx >= 4 }
         let dims: CMVideoDimensions? = mpValues.indices.contains(mpIdx) ? mpValues[mpIdx] : nil
         let angle = captureAngle
         if job.trio { shootTrio(job); return }
@@ -1242,14 +1243,16 @@ final class CameraModel: NSObject, ObservableObject {
             if job.raw == 2 { rawType = types.first(where: { AVCapturePhotoOutput.isAppleProRAWPixelFormat($0) }) }
             if job.raw == 1 { rawType = types.first(where: { AVCapturePhotoOutput.isBayerRAWPixelFormat($0) }) }
             if job.raw > 0 && rawType == nil {
-                job.raw = 0
+                job.raw = 0; job.rawOnly = false
                 DispatchQueue.main.async { self.toast = "RAW NOT ON THIS LENS · HEIF ONLY"; DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { self.toast = "" } }
             }
             let s: AVCapturePhotoSettings
-            if let rt = rawType, self.photoOut.availablePhotoCodecTypes.contains(.hevc) {
+            if let rt = rawType, job.rawOnly {
+                s = AVCapturePhotoSettings(rawPixelFormatType: rt)
+            } else if let rt = rawType, self.photoOut.availablePhotoCodecTypes.contains(.hevc) {
                 s = AVCapturePhotoSettings(rawPixelFormatType: rt, processedFormat: [AVVideoCodecKey: AVVideoCodecType.hevc])
             } else {
-                if rawType != nil { job.raw = 0 }
+                if rawType != nil { job.raw = 0; job.rawOnly = false }
                 s = self.photoOut.availablePhotoCodecTypes.contains(codec)
                     ? AVCapturePhotoSettings(format: [AVVideoCodecKey: codec]) : AVCapturePhotoSettings()
             }
@@ -1374,9 +1377,14 @@ final class CameraModel: NSObject, ObservableObject {
             }
             req.location = job.place
             newID = req.placeholderForCreatedAsset?.localIdentifier
-        }, completionHandler: { ok, _ in
+        }, completionHandler: { ok, err in
             if ok, let id = newID {
                 GalleryStore.shared.add(ShotRecord(id: id, number: job.number, date: Date(), meta: meta, look: lookName))
+            } else if let r = raw {                                               // Photos refused the pair: keep both, apart
+                PHPhotoLibrary.shared().performChanges({ PHAssetCreationRequest.forAsset().addResource(with: .photo, data: out, options: nil) })
+                self.saveRawOnly(r, job: job)
+            } else if let e = err {
+                DispatchQueue.main.async { self.say("NOT SAVED " + e.localizedDescription.uppercased(), 4) }
             }
         })
         var thumb: UIImage?
@@ -1392,6 +1400,36 @@ final class CameraModel: NSObject, ObservableObject {
         }
         DispatchQueue.main.async {
             self.lastPhoto = thumb
+            self.shots += 1
+            self.save()
+        }
+    }
+
+    /// FILE › RAW / PRORAW: the DNG as the photo itself (no LUT: it is the sensor's own picture, to develop later).
+    func saveRawOnly(_ dng: Data, job: ShotJob) {
+        var newID: String?
+        let name = String(format: "OSMK_%04d.DNG", job.number)
+        PHPhotoLibrary.shared().performChanges({
+            let o = PHAssetResourceCreationOptions(); o.originalFilename = name
+            let req = PHAssetCreationRequest.forAsset()
+            req.addResource(with: .photo, data: dng, options: o)
+            req.location = job.place
+            newID = req.placeholderForCreatedAsset?.localIdentifier
+        }, completionHandler: { ok, err in
+            if ok, let id = newID {
+                GalleryStore.shared.add(ShotRecord(id: id, number: job.number, date: Date(), meta: job.raw == 2 ? "PRORAW" : "RAW", look: "RAW"))
+            } else {
+                DispatchQueue.main.async { self.say("RAW NOT SAVED " + (err?.localizedDescription.uppercased() ?? ""), 4) }
+            }
+        })
+        // a small picture for the thumbnail, from the DNG itself
+        var thumb: UIImage?
+        if let f = CIRAWFilter(imageData: dng, identifierHint: "com.adobe.raw-image") {
+            f.scaleFactor = Float(min(1, 1600 / max(1, Double(max(f.nativeSize.width, f.nativeSize.height)))))
+            if let o = f.outputImage, let cg = ciContext.createCGImage(o, from: o.extent) { thumb = UIImage(cgImage: cg) }
+        }
+        DispatchQueue.main.async {
+            if let t = thumb { self.lastPhoto = t }
             self.shots += 1
             self.save()
         }
@@ -1517,6 +1555,7 @@ extension CameraModel: AVCapturePhotoCaptureDelegate {
             if j.raw > 0 {                                                        // RAW + HEIF: kept until the capture ends
                 var p = rawParts[id] ?? (nil, nil)
                 if error == nil { if photo.isRawPhoto { p.raw = part } else { p.main = part } }
+                else { let m = error?.localizedDescription ?? ""; DispatchQueue.main.async { self.say("RAW ERROR " + m.uppercased(), 4) } }
                 rawParts[id] = p
                 return nil
             }
@@ -1538,6 +1577,8 @@ extension CameraModel: AVCapturePhotoCaptureDelegate {
             self.jobs[id] = nil
             let p = self.rawParts.removeValue(forKey: id)
             if let main = p?.main { self.processQ.async { self.process(main, job: j, raw: p?.raw) } }
+            else if let r = p?.raw { self.processQ.async { self.saveRawOnly(r, job: j) } }               // RAW alone (or the HEIF failed)
+            else { DispatchQueue.main.async { self.say("NOT SAVED · TRY HEIF", 3) } }
         }
     }
 }

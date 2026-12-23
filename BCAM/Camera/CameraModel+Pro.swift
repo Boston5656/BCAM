@@ -29,7 +29,7 @@ extension CameraModel {
 
     /// FILE › PRORAW+HEIF needs ProRAW switched on in the photo output (it changes how the camera works, so only then).
     func applyProRAW() {
-        let want = fileIdx == 3
+        let want = fileIdx == 3 || fileIdx == 5
         sessionQ.async {
             guard self.photoOut.isAppleProRAWSupported, self.photoOut.isAppleProRAWEnabled != want else { return }
             self.session.beginConfiguration()
