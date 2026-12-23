@@ -363,7 +363,7 @@ enum HinataDraw {
             DotType.draw(ctx, "LOADING MAP...", CGPoint(x: 6, y: 12), 1.6, Color(white: 0.5)); return
         }
         let W = Double(s.width), H = Double(s.height)
-        let p = g.province(lon, lat), c = g.country(ofProvince: p)
+        let p = m.homeProvince >= 0 ? m.homeProvince : g.province(lon, lat), c = g.country(ofProvince: p)
         var bb: [Double]
         if !m.zoom2 { bb = c >= 0 ? g.countries[c].box : [lon - 12, lat - 9, lon + 12, lat + 9] }
         else if p >= 0 { let b = g.provinces[p].box, mx = (b[2] - b[0]) * 0.35 + 0.15, my = (b[3] - b[1]) * 0.35 + 0.15; bb = [b[0] - mx, b[1] - my, b[2] + mx, b[3] + my] }

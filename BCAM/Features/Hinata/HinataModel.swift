@@ -17,6 +17,8 @@ final class HinataModel: NSObject, ObservableObject, CLLocationManagerDelegate {
     @Published var zoom2 = false { didSet { appeared() } }
     @Published var geo: HinataGeo?
     @Published var lat: Double?
+    @Published var homeProvince = -1                    // exact, from the outlines; -1 until known
+    private var fix: (lat: Double, lon: Double)?        // the fix as iOS gave it, only in memory, only for the province
     @Published var lon: Double?
     @Published var noFix = false
     @Published var live = true
@@ -59,7 +61,23 @@ final class HinataModel: NSObject, ObservableObject, CLLocationManagerDelegate {
         }
         DispatchQueue.global(qos: .userInitiated).async {
             let g = HinataGeo()
-            DispatchQueue.main.async { self.geo = g; self.appeared() }
+            DispatchQueue.main.async { self.geo = g; self.appeared(); self.findProvince() }
+        }
+    }
+
+    /// Which province the fix is in, from the exact outlines; the name goes to the widgets with the rounded place.
+    func findProvince() {
+        guard let g = geo, let f = fix else { return }
+        DispatchQueue.global(qos: .userInitiated).async {
+            let p = g.exactProvince(f.lon, f.lat)
+            DispatchQueue.main.async {
+                self.homeProvince = p
+                if p >= 0, let la = self.lat, let lo = self.lon {
+                    OSMKShare.savePlace(lat: la, lon: lo, name: g.provinces[p].name.uppercased())
+                    WidgetCenter.shared.reloadAllTimelines()
+                }
+                self.redraw += 1
+            }
         }
     }
 
@@ -80,12 +98,13 @@ final class HinataModel: NSObject, ObservableObject, CLLocationManagerDelegate {
     func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
         guard let l = locations.last else { return }
         // rounded to about a kilometre: enough for the sun, not enough to find a house
+        fix = (l.coordinate.latitude, l.coordinate.longitude)
         lat = (l.coordinate.latitude * 100).rounded() / 100
         lon = (l.coordinate.longitude * 100).rounded() / 100
         noFix = false
         if let la = lat, let lo = lon {                                   // the widgets work out the sun from the same rough place
             OSMKShare.savePlace(lat: la, lon: lo)
-            if let g = geo { let p = g.province(lo, la); if p >= 0 { OSMKShare.savePlace(lat: la, lon: lo, name: g.provinces[p].name.uppercased()) } }
+            findProvince()
             WidgetCenter.shared.reloadAllTimelines()
         }
         if manager.desiredAccuracy == kCLLocationAccuracyKilometer, l.horizontalAccuracy < 3000 { manager.stopUpdatingLocation() }

@@ -35,4 +35,42 @@ final class HinataGeo {
         return Int(grid[y * w + x]) - 1
     }
     @inline(__always) func country(ofProvince p: Int) -> Int { p >= 0 && p < provinceCountry.count ? provinceCountry[p] : -1 }
+
+    /// The province a place is really in, from the province outlines (about 11 m), not the 6 km grid.
+    /// Reads only the outlines whose box holds the place. Falls back to the grid if the outlines are missing.
+    func exactProvince(_ lon: Double, _ lat: Double) -> Int {
+        guard let iu = Bundle.main.url(forResource: "hinata_poly", withExtension: "idx", subdirectory: "Geo"),
+              let bu = Bundle.main.url(forResource: "hinata_poly", withExtension: "bin", subdirectory: "Geo"),
+              let idx = try? Data(contentsOf: iu, options: .alwaysMapped),
+              let bin = try? Data(contentsOf: bu, options: .alwaysMapped) else { return province(lon, lat) }
+        let X = Int32((lon * 1e4).rounded()), Y = Int32((lat * 1e4).rounded()), x = Double(X) + 0.5, y = Double(Y) + 0.5
+        var inside: [Int: Bool] = [:]
+        idx.withUnsafeBytes { ib in bin.withUnsafeBytes { bb in
+            let n = idx.count / 26
+            for r in 0..<n {
+                let o = r * 26
+                func i32(_ k: Int) -> Int32 { ib.loadUnaligned(fromByteOffset: o + k, as: Int32.self) }
+                guard X >= i32(2), Y >= i32(6), X <= i32(10), Y <= i32(14) else { continue }
+                let prov = Int(ib.loadUnaligned(fromByteOffset: o, as: UInt16.self))
+                var at = Int(ib.loadUnaligned(fromByteOffset: o + 18, as: UInt32.self))
+                let count = Int(ib.loadUnaligned(fromByteOffset: o + 22, as: UInt32.self))
+                func next() -> Int64 {
+                    var v: UInt64 = 0, sh: UInt64 = 0
+                    while at < bb.count { let b = bb[at]; at += 1; v |= UInt64(b & 0x7f) << sh; if b < 0x80 { break }; sh += 7 }
+                    return Int64(bitPattern: (v >> 1) ^ (0 &- (v & 1)))
+                }
+                var px: Int64 = 0, py: Int64 = 0, pts: [(Double, Double)] = []
+                pts.reserveCapacity(count)
+                for _ in 0..<count { px += next(); py += next(); pts.append((Double(px), Double(py))) }
+                var odd = false, j = pts.count - 1
+                for i in 0..<pts.count {                                      // even-odd: holes cancel out
+                    let (xi, yi) = pts[i], (xj, yj) = pts[j]
+                    if (yi > y) != (yj > y), x < (xj - xi) * (y - yi) / (yj - yi) + xi { odd.toggle() }
+                    j = i
+                }
+                if odd { inside[prov] = !(inside[prov] ?? false) }
+            }
+        } }
+        return inside.first { $0.value }?.key ?? province(lon, lat)
+    }
 }
