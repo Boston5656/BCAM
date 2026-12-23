@@ -10,6 +10,8 @@ extension CameraModel {
     static let vresNames = ["4K", "1080P"]
     static let fpsValues = [24, 30, 60]
     static let onOff = ["OFF", "ON"]
+    /// What the on-screen dial / scroll strip do while FN is on (OFF = the same as without FN).
+    static let fnTargets = ["OFF", "SHUTTER", "ISO", "EV", "WB", "LOOK", "FX", "MIST", "RATIO", "ZOOM"]
     static let actionTiles: Set<String> = ["HINATA", "GRIP", "LEARN", "LENSTEST", "BACKUP", "LUT+", "3DIMPORT", "GALLERY", "RESET", "ABOUT", "NAME", "WIDGET"]
     static let pillNames = ["DASH", "TEXT", "CLOCK", "SHOTS"]
 
@@ -24,6 +26,17 @@ extension CameraModel {
     }
 
     func closeOptions() { optionMode = nil }
+
+    /// FILE › PRORAW+HEIF needs ProRAW switched on in the photo output (it changes how the camera works, so only then).
+    func applyProRAW() {
+        let want = fileIdx == 3
+        sessionQ.async {
+            guard self.photoOut.isAppleProRAWSupported, self.photoOut.isAppleProRAWEnabled != want else { return }
+            self.session.beginConfiguration()
+            self.photoOut.isAppleProRAWEnabled = want
+            self.session.commitConfiguration()
+        }
+    }
 
     func optionTitle(_ m: String) -> String {
         if m == "KNOB" { return ["", "FN + ", "HALF + "][max(0, min(2, gripSetupLayer))] + knobName(gripKnob) }
@@ -79,7 +92,9 @@ extension CameraModel {
         case "WMARK": return WatermarkStyle.allCases.map { $0.label }
         case "VRES": return Self.vresNames
         case "FPS": return Self.fpsValues.map { "\($0) FPS" }
-        case "KEEP", "FLIP", "SOUND", "FAVONLY", "GPS": return Self.onOff
+        case "KEEP", "FLIP", "SOUND", "FAVONLY", "GPS", "HDR": return Self.onOff
+        case "LUTTURN": return ["ALL", "★ ONLY"]
+        case "FNDIAL", "FNSTRIP": return Self.fnTargets
         default: return []
         }
     }
@@ -128,6 +143,10 @@ extension CameraModel {
         case "SOUND": return Sounds.shared.enabled ? 1 : 0
         case "GPS": return Locator.shared.on && Locator.shared.allowed ? 1 : 0
         case "FAVONLY": return favOnly ? 1 : 0
+        case "HDR": return hdrOn ? 1 : 0
+        case "LUTTURN": return favTurn ? 1 : 0
+        case "FNDIAL": return Self.fnTargets.firstIndex(of: fnDial) ?? 0
+        case "FNSTRIP": return Self.fnTargets.firstIndex(of: fnStrip) ?? 0
         default: return 0
         }
     }
@@ -169,7 +188,7 @@ extension CameraModel {
         case "GRAINAMT": FilmFX.amount = i; objectWillChange.send()
         case "FLASH": flashIdx = i
         case "RATIO": ratioIdx = i
-        case "FILE": fileIdx = i
+        case "FILE": fileIdx = i; applyProRAW()
         case "MP" where trioMode: setTrioBig(i == 1)
         case "MP":
             let label = optionList("MP")[i]
@@ -188,6 +207,10 @@ extension CameraModel {
             Locator.shared.on = i == 1
             if i == 1, !Locator.shared.allowed { if Locator.shared.status == .notDetermined { Locator.shared.ask() } else { permsOpen = true } }
         case "FAVONLY": favOnly = i == 1
+        case "HDR": hdrOn = i == 1
+        case "LUTTURN": favTurn = i == 1
+        case "FNDIAL": fnDial = Self.fnTargets[i]
+        case "FNSTRIP": fnStrip = Self.fnTargets[i]
         default: break
         }
         save()
@@ -215,7 +238,10 @@ extension CameraModel {
     }
 
     func stepLook(_ dir: Int) {
-        let order = lookOrder
+        // turning: ★ ONLY steps through STD + starred looks; ALL through every look (whatever the list shows)
+        let fav = looks.indices.filter { $0 > 0 && favLooks.contains(looks[$0].id) }
+        let rest = looks.indices.filter { $0 > 0 && !favLooks.contains(looks[$0].id) }
+        let order = looks.isEmpty ? [0] : (favTurn && !fav.isEmpty ? [0] + fav : [0] + fav + rest)
         let pos = order.firstIndex(of: lookIdx) ?? 0
         lookIdx = order[((pos + dir) % order.count + order.count) % order.count]
         updatePreviewLook()
@@ -556,7 +582,8 @@ extension CameraModel {
 
     /// Scroll strip: one ridge = one step of its target.
     func stripStep(_ d: Int) {
-        stripUntil = Date().addingTimeInterval(1.2)
+        if fnStrip != "OFF", fnActive() { fnStep(fnStrip, d); Haptics.tick(); return }   // FN on: the strip's second job
+        stripUntil = Date().addingTimeInterval(1.2); stripShown = stripTarget
         if stripTarget == "ZOOM" { setZoom(zoom * pow(1.06, CGFloat(d))) }
         else { stepMode(stripTarget, d); save() }
         Haptics.tick()
@@ -565,7 +592,7 @@ extension CameraModel {
 
     /// Top display: what the strip is changing (for a moment), otherwise the usual readout.
     var topDisplay: String {
-        if Date() < stripUntil { return stripTarget == "ZOOM" ? focalText : label(stripTarget) }
+        if Date() < stripUntil { return stripShown == "ZOOM" ? focalText : label(stripShown) }
         if galleryOpen || settingsOpen || gripSetupOpen || menuOpen { return topText }
         return program + " " + topText          // P / S / M first (swipe the display to change)
     }

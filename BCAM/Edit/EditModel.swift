@@ -494,7 +494,7 @@ final class EditModel: ObservableObject {
         page = .note("SAVING")
         let r = recipe, list = looks, shot = self.shot, id = shot.id, person = self.person
         let name = r.look.flatMap { i in list.first { $0.id == i }?.name } ?? shot.look
-        let number = cam.shots + 1, meta = shot.meta, heif = cam.fileIdx == 0
+        let number = cam.shots + 1, meta = shot.meta, heif = cam.fileIdx != 1
         // big pictures need the memory: full quality context that keeps nothing
         cam.processQ.async {
             let ctx = cam.ciContext

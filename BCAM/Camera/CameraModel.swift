@@ -33,6 +33,8 @@ struct ShotJob {
     var mist = 0
     var trio = false                // three lenses, one photo each
     var place: CLLocation? = nil    // only with GPS switched on and allowed
+    var raw = 0                     // 0 none · 1 RAW (Bayer DNG) · 2 Apple ProRAW — kept next to the HEIF in one Photos item
+    var hdr = false                 // keep the camera's HDR gain map, so bright parts shine on HDR screens
 }
 
 final class CameraModel: NSObject, ObservableObject {
@@ -41,25 +43,25 @@ final class CameraModel: NSObject, ObservableObject {
     /// Setting: eight groups and ABOUT, never more than nine tiles in one.
     static let settingsGroups: [(name: String, hint: String, tiles: [String])] = [
         ("SHOOT", "EXPOSURE · LENS", ["MODE", "EV", "SHUTTER", "ISO", "WB", "ZOOM", "LENS", "FLASH", "TIMER"]),
-        ("LOOK", "LUT · EFFECT · FILTER", ["LOOK", "FX", "MIST", "GRAIN", "GRAINAMT", "FAVONLY", "LUT+"]),
+        ("LOOK", "LUT · EFFECT · FILTER", ["LOOK", "FX", "MIST", "GRAIN", "GRAINAMT", "FAVONLY", "LUTTURN", "LUT+"]),
         ("FRAME", "SHAPE · GRID", ["RATIO", "CIRCLEBG", "GRID", "FLIP"]),
-        ("FILE", "SIZE · MARK · GPS", ["FILE", "MP", "WMARK", "KEEP", "GPS", "GALLERY", "BACKUP", "HINATA"]),
+        ("FILE", "RAW · HDR · MARK · GPS", ["FILE", "HDR", "MP", "WMARK", "KEEP", "GPS", "GALLERY", "BACKUP", "HINATA"]),
         ("VIDEO", "SIZE · SPEED", ["VRES", "FPS"]),
         ("3D", "3DCAM · SPATIAL", ["3DVIEWS", "3DSPEED", "3DOUT", "3DDEPTH", "3DSWAP", "3DIMPORT"]),
-        ("GRIP", "KNOBS · KEYS", ["GRIP", "LEARN", "SLIDER", "QUICK", "PILL"]),
+        ("GRIP", "KNOBS · KEYS · FN", ["GRIP", "LEARN", "SLIDER", "FNSTRIP", "FNDIAL", "QUICK", "PILL"]),
         ("STYLE", "BODY · DOTS · SOUND", ["UI", "BODY", "DOTS", "NAME", "SHUTFX", "SOUND"]),
         ("ABOUT", "ACCESS · RESET · WIDGET", ["ABOUT", "PERMS", "RESET", "WIDGET"])]
     static var version: String { (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "" }
     static let tileTitles = ["HINATA": "HINATA", "EV": "EXPOSURE", "WB": "WHITE BAL", "LOOK": "LOOK / LUT", "WMARK": "WATERMARK", "KEEP": "KEEP ORIGINAL",
-                             "LUT+": "IMPORT LUT", "GRIP": "GRIP", "GALLERY": "GALLERY", "FAVONLY": "LUT LIST", "VRES": "VIDEO RES", "FPS": "VIDEO FPS", "FX": "EFFECT", "MODE": "MODE", "NAME": "LED NAME", "PILL": "— KEY", "BODY": "BODY", "DOTS": "DOT COLOUR", "SLIDER": "SCROLL STRIP", "UI": "UI MODE", "SHUTFX": "SHUTTER FX", "TIMER": "SELF-TIMER", "QUICK": "QUICK MENU", "MIST": "FILTER", "GRAIN": "FILM GRAIN", "GRAINAMT": "GRAIN AMOUNT", "3DVIEWS": "3DCAM VIEWS", "3DDEPTH": "3D TILT", "3DSPEED": "3DCAM SPEED", "3DOUT": "3DCAM FILE", "3DIMPORT": "IMPORT 3D", "3DSWAP": "3D EYES", "CIRCLEBG": "CIRCLE EDGE", "LEARN": "ANOTHER GRIP", "LENSTEST": "LENS TEST", "BACKUP": "OSMK BACKUP", "ABOUT": "VERSION", "PERMS": "PERMISSIONS", "WIDGET": "WIDGET", "GPS": "GPS IN PHOTOS"]
+                             "LUT+": "IMPORT LUT", "GRIP": "GRIP", "GALLERY": "GALLERY", "FAVONLY": "LUT LIST", "VRES": "VIDEO RES", "FPS": "VIDEO FPS", "FX": "EFFECT", "MODE": "MODE", "NAME": "LED NAME", "PILL": "— KEY", "BODY": "BODY", "DOTS": "DOT COLOUR", "SLIDER": "SCROLL STRIP", "UI": "UI MODE", "SHUTFX": "SHUTTER FX", "TIMER": "SELF-TIMER", "QUICK": "QUICK MENU", "MIST": "FILTER", "HDR": "HDR PHOTO", "LUTTURN": "LUT DIAL", "FNDIAL": "FN + DIAL", "FNSTRIP": "FN + STRIP", "GRAIN": "FILM GRAIN", "GRAINAMT": "GRAIN AMOUNT", "3DVIEWS": "3DCAM VIEWS", "3DDEPTH": "3D TILT", "3DSPEED": "3DCAM SPEED", "3DOUT": "3DCAM FILE", "3DIMPORT": "IMPORT 3D", "3DSWAP": "3D EYES", "CIRCLEBG": "CIRCLE EDGE", "LEARN": "ANOTHER GRIP", "LENSTEST": "LENS TEST", "BACKUP": "OSMK BACKUP", "ABOUT": "VERSION", "PERMS": "PERMISSIONS", "WIDGET": "WIDGET", "GPS": "GPS IN PHOTOS"]
     static let tileHints = ["HINATA": "SUN · MAP · AR ›", "EV": "RING", "SHUTTER": "LEFT KNOB", "ISO": "RIGHT KNOB", "LOOK": "ALL LUTS", "GRIP": "WHAT EACH KNOB DOES ›", "LEARN": "CHOOSE · TEACH ›", "LENSTEST": "WHAT THIS PHONE CAN DO ›", "BACKUP": "WI-FI → SAFELIGHT PC ›",
-                            "LUT+": ".CUBE · .PNG", "GALLERY": "PHOTOS ›", "WMARK": "WATERMARK", "KEEP": "SAVE CLEAN COPY", "FAVONLY": "★ ONLY", "FLASH": "LED / SCREEN", "RESET": "EXPOSURE · LOOK · FRAME", "MODE": "PHOTO · VIDEO · 3D · TRIO", "NAME": "BOTTOM BAR", "PILL": "KEY FACE", "BODY": "METAL · CAMERA · LEATHER", "DOTS": "ALL DISPLAYS", "SLIDER": "STRIP CONTROLS", "ABOUT": "LENS · SENSOR", "UI": "CAMERA / PHONE", "SHUTFX": "PHONE KEY", "TIMER": "OFF · 3S · 10S", "FX": "VHS · COMPACT · 8BIT · FILM", "GRAIN": "SIZE FOR FX FILM", "GRAINAMT": "HOW MUCH FOR FX FILM", "QUICK": "CHOOSE ITEMS", "3DDEPTH": "HOW FAR IT MOVES", "3DSPEED": "LOOP", "3DVIEWS": "2 = REAL PHOTOS ONLY", "MIST": "MIST · CHROMIUM", "3DOUT": "VIDEO / GIF", "3DIMPORT": "IPHONE SPATIAL PHOTO", "3DSWAP": "IF DEPTH LOOKS INSIDE OUT", "CIRCLEBG": "RATIO › CIRCLE", "PERMS": "WHAT IOS ALLOWS ›", "WIDGET": "PHOTO · GALLERY · SAFELIGHT ›", "GPS": "PHOTOS MAP", "RATIO": "SHAPE"]
+                            "LUT+": ".CUBE · .PNG", "GALLERY": "PHOTOS ›", "WMARK": "WATERMARK", "KEEP": "SAVE CLEAN COPY", "FAVONLY": "★ ONLY", "FLASH": "LED / SCREEN", "RESET": "EXPOSURE · LOOK · FRAME", "MODE": "PHOTO · VIDEO · 3D · TRIO", "NAME": "BOTTOM BAR", "PILL": "KEY FACE", "BODY": "METAL · CAMERA · LEATHER", "DOTS": "ALL DISPLAYS", "SLIDER": "STRIP CONTROLS", "ABOUT": "LENS · SENSOR", "UI": "CAMERA / PHONE", "SHUTFX": "PHONE KEY", "TIMER": "OFF · 3S · 10S", "FX": "VHS · COMPACT · 8BIT · FILM", "GRAIN": "SIZE FOR FX FILM", "HDR": "BRIGHT HIGHLIGHTS · HEIF", "LUTTURN": "TURN: ALL / ★ ONLY", "FNDIAL": "DIAL WITH FN ON", "FNSTRIP": "STRIP WITH FN ON", "GRAINAMT": "HOW MUCH FOR FX FILM", "QUICK": "CHOOSE ITEMS", "3DDEPTH": "HOW FAR IT MOVES", "3DSPEED": "LOOP", "3DVIEWS": "2 = REAL PHOTOS ONLY", "MIST": "MIST · CHROMIUM", "3DOUT": "VIDEO / GIF", "3DIMPORT": "IPHONE SPATIAL PHOTO", "3DSWAP": "IF DEPTH LOOKS INSIDE OUT", "CIRCLEBG": "RATIO › CIRCLE", "PERMS": "WHAT IOS ALLOWS ›", "WIDGET": "PHOTO · GALLERY · SAFELIGHT ›", "GPS": "PHOTOS MAP", "RATIO": "SHAPE"]
     static let evValues: [Float] = (-9...9).map { Float((Double($0) / 3.0 * 10).rounded() / 10) }
     static let wbValues = [0] + Array(stride(from: 2300, through: 10000, by: 100))
     static let ratios: [(Int, Int)] = [(16, 9), (4, 3), (3, 2), (1, 1), (21, 9), (5, 4), (16, 10), (185, 100), (239, 100), (143, 100), (3, 4), (9, 16), (1, 1)]
     static let ratioNames = ["16:9", "4:3", "3:2", "1:1", "21:9", "5:4", "16:10", "1.85:1", "2.39:1", "1.43:1", "3:4", "9:16", "CIRCLE"]
     var isCircle: Bool { ratioIdx == Self.ratios.count - 1 }
-    static let files = ["HEIF", "JPEG"]
+    static let files = ["HEIF", "JPEG", "RAW+HEIF", "PRORAW+HEIF"]
     static let grids = ["OFF", "3×3", "PHI", "SPIRAL", "SPIRAL R", "DIAG", "CROSS", "4×4"]
     static let isoStops = [25, 32, 40, 50, 64, 80, 100, 125, 160, 200, 250, 320, 400, 500, 640, 800,
                            1000, 1250, 1600, 2000, 2500, 3200, 4000, 5000, 6400, 8000, 10000,
@@ -182,6 +184,7 @@ final class CameraModel: NSObject, ObservableObject {
     @Published var stripTarget = UserDefaults.standard.string(forKey: "bcam.strip") ?? "ZOOM" {
         didSet { UserDefaults.standard.set(stripTarget, forKey: "bcam.strip") } }
     var stripUntil = Date.distantPast
+    var stripShown = "ZOOM"                                      // what the strip changed last (FN can send it elsewhere)
     @Published var modeAnimAt: Date? = nil          // ● key: PHOTO blink / VIDEO run animation
     @Published var ledName = { let s = UserDefaults.standard.string(forKey: "bcam.ledName") ?? "ホ゛ストン"; return s == "B•CAM" ? "OSMK" : s }() {
         didSet { UserDefaults.standard.set(ledName, forKey: "bcam.ledName") } }
@@ -208,6 +211,10 @@ final class CameraModel: NSObject, ObservableObject {
     var fxLevel = 0               // videoQ
     @Published var wmStyle = 0           // WatermarkStyle raw
     @Published var keepOriginal = true
+    @Published var hdrOn = UserDefaults.standard.object(forKey: "bcam.hdr") == nil ? true : UserDefaults.standard.bool(forKey: "bcam.hdr") { didSet { UserDefaults.standard.set(hdrOn, forKey: "bcam.hdr") } }
+    @Published var favTurn = UserDefaults.standard.bool(forKey: "bcam.favTurn") { didSet { UserDefaults.standard.set(favTurn, forKey: "bcam.favTurn") } }
+    @Published var fnDial = UserDefaults.standard.string(forKey: "bcam.fnDial") ?? "OFF" { didSet { UserDefaults.standard.set(fnDial, forKey: "bcam.fnDial") } }
+    @Published var fnStrip = UserDefaults.standard.string(forKey: "bcam.fnStrip") ?? "OFF" { didSet { UserDefaults.standard.set(fnStrip, forKey: "bcam.fnStrip") } }
     @Published var galleryOpen = false { didSet { restCheck() } }
     @Published var galleryFull = false
     @Published var edit: EditModel? { didSet { restCheck() } }      // SAFELIGHT page; the camera is off while it is open
@@ -295,6 +302,7 @@ final class CameraModel: NSObject, ObservableObject {
     var frameCount = 0                  // videoQ only
     var lastShot: CFTimeInterval = 0
     var jobs: [Int64: ShotJob] = [:]    // sessionQ only
+    var rawParts: [Int64: (raw: Data?, main: Data?)] = [:]   // sessionQ only: RAW + HEIF of one press, until both are in
     var poll: Timer?
     var frameAspect: CGFloat = 4.0 / 3.0
     let ciContext = CIContext(options: [.cacheIntermediates: false])
@@ -487,6 +495,7 @@ final class CameraModel: NSObject, ObservableObject {
             photoOut.maxPhotoDimensions = biggest
         }
         if photoOut.maxPhotoQualityPrioritization != .quality { photoOut.maxPhotoQualityPrioritization = .quality }
+        if photoOut.isAppleProRAWSupported, photoOut.isAppleProRAWEnabled != (fileIdx == 3) { photoOut.isAppleProRAWEnabled = fileIdx == 3 }
         if pairWanted, photoOut.isVirtualDeviceConstituentPhotoDeliverySupported { photoOut.isVirtualDeviceConstituentPhotoDeliveryEnabled = true }
         applyMirroringLocked(front: front, flip: flipFront)
         applyExposureLocked(dev)        // same exposure + colour on the new lens before its first frame
@@ -615,6 +624,7 @@ final class CameraModel: NSObject, ObservableObject {
             moveQuick(dir)
             return
         }
+        if fnDial != "OFF", fnActive() { fnStep(fnDial, dir); return }    // FN on: the dial runs its own job
         stepMode(currentMode, dir)
     }
 
@@ -857,6 +867,17 @@ final class CameraModel: NSObject, ObservableObject {
     /// Tap = latch layer 2 on/off (easier one-handed); hold + turn = momentary.
     func fnDown() { menuKeyHeld = true; menuKeyUsed = false; fnDownAt = Date() }
 
+    /// FN latched, or held while something turns (then the tap that lifts it is not a latch).
+    func fnActive() -> Bool {
+        if menuKeyHeld { menuKeyUsed = true; return true }
+        return fnLatched
+    }
+    func fnStep(_ t: String, _ d: Int) {
+        if t == "ZOOM" { setZoom(zoom * pow(1.06, CGFloat(d))) } else { stepMode(t, d) }
+        stripShown = t; stripUntil = Date().addingTimeInterval(1.2)
+        save(); objectWillChange.send()
+    }
+
     func fnUp() {
         menuKeyHeld = false
         if menuKeyUsed { menuKeyUsed = false; return }
@@ -895,7 +916,7 @@ final class CameraModel: NSObject, ObservableObject {
             let n = optionList(m).count
             pick(m, ((currentOption(m) + dir) % n + n) % n)
         case "RATIO": ratioIdx = cyc(ratioIdx, Self.ratios.count)
-        case "FILE": fileIdx = cyc(fileIdx, Self.files.count)
+        case "FILE": fileIdx = cyc(fileIdx, Self.files.count); applyProRAW()
         case "MP": let l = optionList("MP"); if !l.isEmpty { pick("MP", cyc(currentOption("MP"), l.count)) }
         case "GRID": gridIdx = cyc(gridIdx, Self.grids.count)
         case "LENS":
@@ -1020,6 +1041,10 @@ final class CameraModel: NSObject, ObservableObject {
         case "FPS": return "\(Self.fpsValues[max(0, min(2, fpsIdx))]) FPS"
         case "FAVONLY": return favOnly ? "★ ONLY" : "ALL"
         case "KEEP": return keepOriginal ? "ON" : "OFF"
+        case "HDR": return hdrOn ? "ON" : "OFF"
+        case "LUTTURN": return favTurn ? "★ ONLY" : "ALL"
+        case "FNDIAL": return fnDial
+        case "FNSTRIP": return fnStrip
         case "ZOOM": return "ZOOM " + zoomDisplay
         case "FLIP": return flipFront ? "FLIP ON" : "FLIP OFF"
         case "WB": return "WB " + (wbIdx == 0 ? "AUTO" : "\(Self.wbValues[wbIdx])K")
@@ -1196,20 +1221,38 @@ final class CameraModel: NSObject, ObservableObject {
         if screenFlashNeeded { screenFlash(on: true) }
         Haptics.shutter()
         Sounds.shared.playShutter()
-        let job = ShotJob(look: looks.indices.contains(lookIdx) ? looks[lookIdx] : Look.standard,
-                          ratio: Self.ratios[ratioIdx], heif: fileIdx == 0,
+        var job = ShotJob(look: looks.indices.contains(lookIdx) ? looks[lookIdx] : Look.standard,
+                          ratio: Self.ratios[ratioIdx], heif: fileIdx != 1,
                           wm: WatermarkStyle(rawValue: wmStyle) ?? .off, keepOriginal: keepOriginal, number: shots + 1, fx: fxIdx,
                           lens: isFrontLens || stereoMode || trioMode ? nil : lensName, focal: Int(focalNow.rounded()),
                           circle: isCircle ? circleBG : nil, stereo: stereoMode, angle: captureAngle,
                           focus: shotFocus(), swap: stereoSwap, cam: stereoCam, mist: mistIdx, trio: trioMode, place: Locator.shared.current)
+        job.hdr = hdrOn && fileIdx != 1
+        if !job.stereo && !job.trio { job.raw = fileIdx == 2 ? 1 : (fileIdx == 3 ? 2 : 0) }
         let dims: CMVideoDimensions? = mpValues.indices.contains(mpIdx) ? mpValues[mpIdx] : nil
         let angle = captureAngle
         if job.trio { shootTrio(job); return }
         if job.stereo { sessionQ.async { self.captureStereo(job, flash: flashMode) }; return }
         sessionQ.asyncAfter(deadline: .now() + (screenFlashNeeded ? 0.35 : 0)) {
+            var job = job
             let codec: AVVideoCodecType = job.heif ? .hevc : .jpeg
-            let s = self.photoOut.availablePhotoCodecTypes.contains(codec)
-                ? AVCapturePhotoSettings(format: [AVVideoCodecKey: codec]) : AVCapturePhotoSettings()
+            // RAW: the DNG of this lens (ProRAW, or the sensor's own Bayer RAW) plus the finished HEIF, in one press
+            let types = self.photoOut.availableRawPhotoPixelFormatTypes
+            var rawType: OSType?
+            if job.raw == 2 { rawType = types.first(where: { AVCapturePhotoOutput.isAppleProRAWPixelFormat($0) }) }
+            if job.raw == 1 { rawType = types.first(where: { AVCapturePhotoOutput.isBayerRAWPixelFormat($0) }) }
+            if job.raw > 0 && rawType == nil {
+                job.raw = 0
+                DispatchQueue.main.async { self.toast = "RAW NOT ON THIS LENS · HEIF ONLY"; DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { self.toast = "" } }
+            }
+            let s: AVCapturePhotoSettings
+            if let rt = rawType, self.photoOut.availablePhotoCodecTypes.contains(.hevc) {
+                s = AVCapturePhotoSettings(rawPixelFormatType: rt, processedFormat: [AVVideoCodecKey: AVVideoCodecType.hevc])
+            } else {
+                if rawType != nil { job.raw = 0 }
+                s = self.photoOut.availablePhotoCodecTypes.contains(codec)
+                    ? AVCapturePhotoSettings(format: [AVVideoCodecKey: codec]) : AVCapturePhotoSettings()
+            }
             if self.photoOut.isShutterSoundSuppressionSupported { s.isShutterSoundSuppressionEnabled = true }
             // the size asked for must be one the camera's CURRENT format offers (after a lens switch the list
             // can be different: asking for an old size crashed with NSInvalidArgumentException)
@@ -1224,7 +1267,7 @@ final class CameraModel: NSObject, ObservableObject {
                     s.maxPhotoDimensions = fit
                 }
             }
-            s.photoQualityPrioritization = .balanced
+            s.photoQualityPrioritization = job.raw == 1 ? .speed : .balanced
             s.flashMode = flashMode
             if screenFlashNeeded { DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { self.screenFlash(on: false) } }
             if let c = self.photoOut.connection(with: .video), c.isVideoRotationAngleSupported(angle) {
@@ -1259,8 +1302,14 @@ final class CameraModel: NSObject, ObservableObject {
         return img.cropped(to: rect).transformed(by: CGAffineTransform(translationX: -rect.minX, y: -rect.minY))
     }
 
-    func process(_ data: Data, job: ShotJob) {
+    func process(_ data: Data, job: ShotJob, raw: Data? = nil) {
         guard var img = CIImage(data: data, options: [.applyOrientationProperty: true]) else { return }
+        // HDR: the camera's gain map, cut to the same frame, goes back into the HEIF so highlights shine on HDR screens
+        var gain: CIImage?
+        if job.hdr, job.heif, job.circle == nil, job.fx == 0,
+           let g = CIImage(data: data, options: [.auxiliaryHDRGainMap: true, .applyOrientationProperty: true]) {
+            gain = Self.crop(g, ratio: job.ratio)
+        }
         var props = img.properties
         props[kCGImagePropertyOrientation as String] = 1
         if var tiff = props[kCGImagePropertyTIFFDictionary as String] as? [String: Any] {
@@ -1280,10 +1329,12 @@ final class CameraModel: NSObject, ObservableObject {
         if let c = job.circle { img = CircleMask.apply(img, background: c) }
         img = img.settingProperties(props)
         let clear = job.circle == 2 && job.wm == .off
+        var heifOpts: [CIImageRepresentationOption: Any] = [:]
+        if let g = gain { heifOpts[.hdrGainMapImage] = g }
         let cs = CGColorSpace(name: CGColorSpace.displayP3) ?? CGColorSpaceCreateDeviceRGB()
         func encode(_ i: CIImage) -> Data? {
             clear ? ciContext.pngRepresentation(of: i, format: .RGBA8, colorSpace: cs, options: [:]) :
-            job.heif ? ciContext.heifRepresentation(of: i, format: .RGBA8, colorSpace: cs, options: [:])
+            job.heif ? ciContext.heifRepresentation(of: i, format: .RGBA8, colorSpace: cs, options: heifOpts)
                      : ciContext.jpegRepresentation(of: i, colorSpace: cs, options: [:])
         }
 
@@ -1317,6 +1368,10 @@ final class CameraModel: NSObject, ObservableObject {
             }
             let req = PHAssetCreationRequest.forAsset()
             req.addResource(with: .photo, data: out, options: nil)
+            if let r = raw {                                                      // the DNG rides along: Photos shows one item, RAW inside
+                let o = PHAssetResourceCreationOptions(); o.originalFilename = String(format: "OSMK_%04d.DNG", job.number)
+                req.addResource(with: .alternatePhoto, data: r, options: o)
+            }
             req.location = job.place
             newID = req.placeholderForCreatedAsset?.localIdentifier
         }, completionHandler: { ok, _ in
@@ -1456,14 +1511,21 @@ extension CameraModel: AVCapturePhotoCaptureDelegate {
 
     func photoOutput(_ output: AVCapturePhotoOutput, didFinishProcessingPhoto photo: AVCapturePhoto, error: Error?) {
         let id = photo.resolvedSettings.uniqueID
+        let part = photo.fileDataRepresentation()
         let job = sessionQ.sync { () -> ShotJob? in
             guard let j = jobs[id] else { return nil }
+            if j.raw > 0 {                                                        // RAW + HEIF: kept until the capture ends
+                var p = rawParts[id] ?? (nil, nil)
+                if error == nil { if photo.isRawPhoto { p.raw = part } else { p.main = part } }
+                rawParts[id] = p
+                return nil
+            }
             if j.stereo { if error == nil { stereoPart(photo, j) }; return nil }      // comes twice: once per lens
             if j.trio { return error == nil ? trioPart(photo, j) : nil }                // three photos for one press
             jobs[id] = nil
             return j
         }
-        guard error == nil, let data = photo.fileDataRepresentation(), let job = job else { return }
+        guard error == nil, let data = part, let job = job else { return }
         processQ.async { self.process(data, job: job) }
     }
 
@@ -1471,5 +1533,11 @@ extension CameraModel: AVCapturePhotoCaptureDelegate {
         let id = resolvedSettings.uniqueID
         sessionQ.async { if self.jobs[id]?.trio == true { self.trioCaptured(id) } }
         sessionQ.async { if let j = self.jobs[id], j.stereo { self.finishStereo(id, j) } }        // only one lens (or none) delivered
+        sessionQ.async {
+            guard let j = self.jobs[id], j.raw > 0 else { return }
+            self.jobs[id] = nil
+            let p = self.rawParts.removeValue(forKey: id)
+            if let main = p?.main { self.processQ.async { self.process(main, job: j, raw: p?.raw) } }
+        }
     }
 }

@@ -100,7 +100,7 @@ extension CameraModel {
 
     private func wear(_ p: EditRecipe, on l: [ShotRecord]) {
         selecting = false
-        let list = looks, heif = fileIdx == 0
+        let list = looks, heif = fileIdx != 1
         var number = shots
         shots += l.count; save()
         toast = "PRESET 1/\(l.count)"
