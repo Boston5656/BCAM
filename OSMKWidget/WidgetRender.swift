@@ -326,18 +326,14 @@ enum WidgetRender {
         let C = Double(a.cols), R = Double(a.rows), barH = 26.0, ph = R - barH - 8
         photoUnder(P, 4, 4, C - 8, ph, 6)
         P.under.append { ctx, ox, oy, p in
-            // the pill display, as on the camera: a bright metal rim, a black glass, its own dim dot grid
-            let outer = CGRect(x: ox + 4 * p, y: oy + (ph + 7) * p, width: (C - 8) * p, height: (barH - 2) * p)
+            // the pill display, drawn as the app's DotPanel: black glass, 1 pt black border, a hard white lip 1.5 pt below
+            let outer = CGRect(x: ox + 4 * p, y: oy + (ph + 7) * p, width: (C - 8) * p, height: (barH - 3) * p)
             let rr = outer.height / 2
-            ctx.saveGState()
-            ctx.addPath(CGPath(roundedRect: outer, cornerWidth: rr, cornerHeight: rr, transform: nil)); ctx.clip()
-            if let g = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(),
-                                  colors: [CGColor(gray: 0.92, alpha: 1), CGColor(gray: 0.55, alpha: 1), CGColor(gray: 0.78, alpha: 1)] as CFArray,
-                                  locations: [0, 0.55, 1]) {
-                ctx.drawLinearGradient(g, start: CGPoint(x: 0, y: outer.minY), end: CGPoint(x: 0, y: outer.maxY), options: [])
-            }
-            ctx.restoreGState()
-            let glass = outer.insetBy(dx: 1.4, dy: 1.4), gr = glass.height / 2
+            let lip = CGMutablePath()
+            lip.addPath(CGPath(roundedRect: outer.offsetBy(dx: 0, dy: 1.5), cornerWidth: rr, cornerHeight: rr, transform: nil))
+            lip.addPath(CGPath(roundedRect: outer, cornerWidth: rr, cornerHeight: rr, transform: nil))
+            ctx.setFillColor(gray: 1, alpha: 0.7); ctx.addPath(lip); ctx.fillPath(using: .evenOdd)
+            let glass = outer, gr = glass.height / 2
             ctx.setFillColor(gray: 0.0, alpha: 1); ctx.addPath(CGPath(roundedRect: glass, cornerWidth: gr, cornerHeight: gr, transform: nil)); ctx.fillPath()
             ctx.saveGState()
             ctx.addPath(CGPath(roundedRect: glass, cornerWidth: gr, cornerHeight: gr, transform: nil)); ctx.clip()
@@ -348,6 +344,8 @@ enum WidgetRender {
                 ctx.drawLinearGradient(g, start: CGPoint(x: 0, y: glass.minY), end: CGPoint(x: 0, y: glass.minY + glass.height * 0.35), options: [])
             }
             ctx.restoreGState()
+            ctx.setLineWidth(1); ctx.setStrokeColor(gray: 0, alpha: 0.7)
+            ctx.addPath(CGPath(roundedRect: glass.insetBy(dx: 0.5, dy: 0.5), cornerWidth: gr - 0.5, cornerHeight: gr - 0.5, transform: nil)); ctx.strokePath()
         }
         let L = a.layer, cy = ph + 8 + (barH - 4) / 2, i = P.photo?.1 ?? [:]
         L.text("OSUMIKA", 16, cy - 9, P.white); L.text("カメラシステム", 16, cy + 1, P.grey, 1, 0.85)

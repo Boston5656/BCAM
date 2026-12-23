@@ -13,7 +13,7 @@ enum Shell {
         let key = "\(W)x\(H)@\(s)|\(cfg.shell.rawValue)|\(cfg.pattern.rawValue)|\(cfg.shape.rawValue)|\(cfg.flip.rawValue)"
         if let c = cache[key] { return c }
         let file = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?
-            .appendingPathComponent("shell-v2-" + key.replacingOccurrences(of: "|", with: "_").replacingOccurrences(of: "@", with: "_") + ".png")
+            .appendingPathComponent("shell-v3-" + key.replacingOccurrences(of: "|", with: "_").replacingOccurrences(of: "@", with: "_") + ".png")
         if let f = file, let src = CGImageSourceCreateWithURL(f as CFURL, nil), let img = CGImageSourceCreateImageAtIndex(src, 0, nil) {
             cache[key] = img
         if let f = file, let dest = CGImageDestinationCreateWithURL(f as CFURL, "public.png" as CFString, 1, nil) {
@@ -119,12 +119,16 @@ enum Shell {
                                   space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
               let dst = ctx.data else { return nil }
         D.withUnsafeBytes { src in dst.copyMemory(from: src.baseAddress!, byteCount: PW * PH * 4) }
-        // the screen edge, as on the app's own displays: a black rim, light catching the lip under it
+        // the screen edge, exactly as the app's displays draw it: black glass with a 1 pt black border, and a hard white lip
+        // (white at 60 %, shifted 1.5 pt down) showing under the glass — the bright bottom edge that makes it read as glass
         ctx.translateBy(x: 0, y: CGFloat(PH)); ctx.scaleBy(x: CGFloat(s), y: CGFloat(-s))
-        ctx.setLineWidth(1); ctx.setStrokeColor(gray: 1, alpha: 0.5)
-        ctx.addPath(CGPath(roundedRect: CGRect(x: wx0 - 0.5, y: wy0 + 0.4, width: wx1 - wx0 + 1, height: wy1 - wy0 + 0.6), cornerWidth: sr + 0.5, cornerHeight: sr + 0.5, transform: nil)); ctx.strokePath()
-        ctx.setLineWidth(2); ctx.setStrokeColor(gray: 0, alpha: 1)
-        ctx.addPath(CGPath(roundedRect: CGRect(x: wx0 - 0.2, y: wy0 - 0.2, width: wx1 - wx0 + 0.4, height: wy1 - wy0 + 0.4), cornerWidth: sr + 0.2, cornerHeight: sr + 0.2, transform: nil)); ctx.strokePath()
+        let glass = CGRect(x: wx0, y: wy0, width: wx1 - wx0, height: wy1 - wy0)
+        let lip = CGMutablePath()
+        lip.addPath(CGPath(roundedRect: glass.offsetBy(dx: 0, dy: 1.5), cornerWidth: sr, cornerHeight: sr, transform: nil))
+        lip.addPath(CGPath(roundedRect: glass, cornerWidth: sr, cornerHeight: sr, transform: nil))
+        ctx.setFillColor(gray: 1, alpha: 0.6); ctx.addPath(lip); ctx.fillPath(using: .evenOdd)
+        ctx.setLineWidth(1); ctx.setStrokeColor(gray: 0, alpha: 0.7)
+        ctx.addPath(CGPath(roundedRect: glass.insetBy(dx: 0.5, dy: 0.5), cornerWidth: sr - 0.5, cornerHeight: sr - 0.5, transform: nil)); ctx.strokePath()
         // the outer rim, as on the app's panels: a thin line of light just inside the edge, brighter at the top
         let lightShell = COL[0].lum > 0.6
         let rimRect = CGRect(x: 0.75, y: 0.75, width: W - 1.5, height: H - 1.5)
