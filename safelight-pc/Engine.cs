@@ -70,7 +70,7 @@ sealed class Look
 
     static readonly Dictionary<string, string> names = new()
     {
-        ["GR_Positive"] = "OSMK•G POSI", ["GR_Negative"] = "OSMK•G NEX", ["GR_HighContrast_BW"] = "OSMK•G HC MONO", ["GR_Night"] = "OSMK•G NIGHT", ["GR_Red"] = "OSMK•G RED",
+        ["GR_Positive"] = "OSMK•G POSI", ["GR_Negative"] = "OSMK•G NEX", ["GR_HighContrast_BW"] = "OSMK•G HC MONO", ["GR_Night"] = "OSMK•G NIGHT", ["PT_Red"] = "OSMK•PT RED", ["PT_Green"] = "OSMK•PT GREEN", ["PT_Blue"] = "OSMK•PT BLUE", ["PT_Yellow"] = "OSMK•PT YELLOW", ["PT_Orange"] = "OSMK•PT ORANGE",
         ["HS_Natural"] = "OSMK•H NATURAL", ["HS_Portrait"] = "OSMK•H PORTRAIT", ["HS_Deep"] = "OSMK•H DEEP", ["HS_Mono"] = "OSMK•H MONO",
         ["DK_Film"] = "OSMK•DK FILM", ["JP_Clear"] = "OSMK•JP CLEAR", ["8BIT_GameBoy"] = "TOYBOY", ["8BIT_Color"] = "TOY 8BIT", ["16BIT_Color"] = "TOY 16BIT",
     };
