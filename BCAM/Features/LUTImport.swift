@@ -45,11 +45,10 @@ enum LUTImport {
         d.set(Array(done).sorted(), forKey: listKey); d.set(true, forKey: "bcam.lutsSeeded")
     }
 
-    /// The name shown: the OSMK name for a built-in look, KOYO joins the JP family, anything else from its file name.
+    /// The name shown: the OSMK name for a built-in look, anything else from its file name.
     static func displayName(_ base: String) -> String {
         if let n = LUTLoader.own[base] { return n }
         let up = base.replacingOccurrences(of: "_", with: " ").uppercased()
-        if up.hasPrefix("KOYO") { return String(("JP " + up).prefix(14)) }
         return String(up.prefix(12))
     }
 
