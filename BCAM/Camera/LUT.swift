@@ -55,7 +55,7 @@ enum LUTLoader {
     }
 
     /// OSMK COLOR names for the built-in looks (the file names stay, so stars and edits keep pointing at them).
-    static let own = ["GR_Positive": "OSMK•G POSI", "GR_Negative": "OSMK•G NEGA", "GR_HighContrast_BW": "OSMK•G HC MONO", "GR_Night": "OSMK•G NIGHT",
+    static let own = ["GR_Positive": "OSMK•G POSI", "GR_Negative": "OSMK•G NEX", "GR_HighContrast_BW": "OSMK•G HC MONO", "GR_Night": "OSMK•G NIGHT",
                       "HS_Natural": "NATURAL", "HS_Portrait": "PORTRAIT", "HS_Deep": "OSMK•HS DEEP", "HS_Mono": "MONO", "DK_Film": "OSMK•DK FILM",
                       "TOY_Lomo": "LO-FI", "TOY_Holga": "PLASTIC", "8BIT_GameBoy": "TOYBOY", "8BIT_Color": "TOY 8BIT", "16BIT_Color": "TOY 16BIT"]
 
