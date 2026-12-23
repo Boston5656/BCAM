@@ -95,6 +95,10 @@ targets:
       - path: BCAM/Shared/OSMKShare.swift
       - path: BCAM/Geo/hinata_w.grid
         buildPhase: resources
+      - path: BCAM/Skins/skin_carbon.jpg
+        buildPhase: resources
+      - path: BCAM/Skins/skin_cmatte.jpg
+        buildPhase: resources
         optional: true
     entitlements:
       path: OSMKWidget/OSMKWidget.entitlements

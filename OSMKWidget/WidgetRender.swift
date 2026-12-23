@@ -326,6 +326,18 @@ enum WidgetRender {
         let C = Double(a.cols), R = Double(a.rows), barH = 26.0, ph = R - barH - 8
         photoUnder(P, 4, 4, C - 8, ph, 6)
         P.under.append { ctx, ox, oy, p in
+            // the photo in a glass window, as on the STEEL FRAME watermark: hard white lip under it, black rim, faint light line round
+            let win = CGRect(x: ox + 4 * p, y: oy + 4 * p, width: (C - 8) * p, height: ph * p), wr = 6.0
+            let lip = CGMutablePath()
+            lip.addPath(CGPath(roundedRect: win.offsetBy(dx: 0, dy: 1.5), cornerWidth: wr, cornerHeight: wr, transform: nil))
+            lip.addPath(CGPath(roundedRect: win, cornerWidth: wr, cornerHeight: wr, transform: nil))
+            ctx.setFillColor(gray: 1, alpha: 0.6); ctx.addPath(lip); ctx.fillPath(using: .evenOdd)
+            ctx.setLineWidth(0.6); ctx.setStrokeColor(gray: 1, alpha: 0.28)
+            ctx.addPath(CGPath(roundedRect: win.insetBy(dx: -0.3, dy: -0.3), cornerWidth: wr + 0.3, cornerHeight: wr + 0.3, transform: nil)); ctx.strokePath()
+            ctx.setLineWidth(1); ctx.setStrokeColor(gray: 0, alpha: 0.7)
+            ctx.addPath(CGPath(roundedRect: win.insetBy(dx: 0.5, dy: 0.5), cornerWidth: wr - 0.5, cornerHeight: wr - 0.5, transform: nil)); ctx.strokePath()
+        }
+        P.under.append { ctx, ox, oy, p in
             // the pill display, drawn as the app's DotPanel: black glass, 1 pt black border, a hard white lip 1.5 pt below
             let outer = CGRect(x: ox + 4 * p, y: oy + (ph + 7) * p, width: (C - 8) * p, height: (barH - 3) * p)
             let rr = outer.height / 2

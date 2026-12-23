@@ -9,6 +9,21 @@ enum Shell {
     static let R = 21.0                                     // follows the corner iOS gives widgets
     private static var cache: [String: CGImage] = [:]
 
+    /// The carbon weave (the same tiles as the app body), as RGBA bytes.
+    static func tile(_ name: String) -> (bytes: [UInt8], n: Int)? {
+        guard let p = Bundle.main.path(forResource: name, ofType: "jpg"),
+              let src = CGImageSourceCreateWithURL(URL(fileURLWithPath: p) as CFURL, nil),
+              let img = CGImageSourceCreateImageAtIndex(src, 0, nil) else { return nil }
+        let n = min(img.width, img.height)
+        var buf = [UInt8](repeating: 0, count: n * n * 4)
+        let ok: Bool = buf.withUnsafeMutableBytes { raw in
+            guard let c = CGContext(data: raw.baseAddress, width: n, height: n, bitsPerComponent: 8, bytesPerRow: n * 4,
+                                    space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return false }
+            c.draw(img, in: CGRect(x: 0, y: 0, width: n, height: n)); return true
+        }
+        return ok ? (buf, n) : nil
+    }
+
     static func image(W: Double, H: Double, scale s: Double, cfg: OSMKConfig) -> CGImage? {
         let key = "\(W)x\(H)@\(s)|\(cfg.shell.rawValue)|\(cfg.pattern.rawValue)|\(cfg.shape.rawValue)|\(cfg.flip.rawValue)"
         if let c = cache[key] { return c }
@@ -27,7 +42,10 @@ enum Shell {
         let F = WidgetRender.FS, T = WidgetRender.FT, B = WidgetRender.FB, sr = WidgetRender.SR, E = 2.4
         let wx0 = F, wy0 = T, wx1 = W - F, wy1 = H - B
         let pk = [(W * 0.16, W * 0.29), (W * 0.71, W * 0.84)], dp = 4.4, lw = F * 0.42, ly0 = H * 0.17, ly1 = H * 0.83
-        let seam = T + sr * 0.8, twoTone = cfg.shell.colours[0] != cfg.shell.colours[1], mecha = cfg.shape == .mecha, pat = cfg.pattern
+        let seam = T + sr * 0.8, twoTone = cfg.shell.colours[0] != cfg.shell.colours[1], pat = cfg.pattern
+        // CARBON: one smooth moulded piece (no pockets, no colour seams), the weave under a clear coat or satin
+        let carbon = cfg.shell.carbon, mecha = cfg.shape == .mecha && !carbon, matte = cfg.shell == .carbonMatte
+        let weave = carbon ? tile(matte ? "skin_cmatte" : "skin_carbon") : nil
 
         func sdRR(_ px: Double, _ py: Double, _ x0: Double, _ y0: Double, _ x1: Double, _ y1: Double, _ r: Double) -> Double {
             let cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, hw = (x1 - x0) / 2 - r, hh = (y1 - y0) / 2 - r
@@ -104,8 +122,10 @@ enum Shell {
                 let yy = min(py, H - py), xx = min(px, W - px)
                 let inPocket = mecha && pk.contains { min(dp - yy, px - ($0.0 + yy), ($0.1 - yy) - px) > -0.15 }
                 let inLedge = mecha && min(lw - xx, py - (ly0 - (lw - xx)), (ly1 + (lw - xx)) - py) > -0.15
-                let col = pat == .bars && (inPocket || inLedge) ? COL[2] : COL[twoTone ? Int(RG[(j + 2) * GW + i + 2]) : 0]
-                let shade = (0.42 + 0.62 * dif) * (1 - 0.3 * low), gloss = 0.32 * pow(sp, 14) + 0.08 * pow(sp, 3), refl = 0.05 * env + (rnd() - 0.5) * 0.012
+                var col = pat == .bars && (inPocket || inLedge) ? COL[2] : COL[twoTone ? Int(RG[(j + 2) * GW + i + 2]) : 0]
+                if let w = weave { let q = ((j % w.n) * w.n + (i % w.n)) * 4; col = WColour(r: Double(w.bytes[q]) / 255, g: Double(w.bytes[q + 1]) / 255, b: Double(w.bytes[q + 2]) / 255) }
+                let shade = (0.42 + 0.62 * dif) * (1 - 0.3 * low)
+                let gloss = (0.32 * pow(sp, 14) + 0.08 * pow(sp, 3)) * (matte ? 0.12 : 1), refl = (0.05 * env) * (matte ? 0.35 : 1) + (rnd() - 0.5) * (carbon ? 0.004 : 0.012)
                 var r = col.r * shade + gloss + refl, g = col.g * shade + gloss + refl, b = col.b * shade + gloss + refl
                 if col.lum < 0.2 { r += 0.03 * dif; g += 0.03 * dif; b += 0.03 * dif }
                 let dout = -sdRR(px, py, 0, 0, W, H, R), dw = sdRR(px, py, wx0, wy0, wx1, wy1, sr)

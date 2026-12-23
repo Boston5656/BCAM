@@ -4,13 +4,15 @@ import WidgetKit
 // Everything you can pick in Edit Widget (hold the widget → Edit Widget).
 
 enum WShell: String, AppEnum {
-    case black, red, grey, white, blue, triWRB, blkRedOrg, blkYelGry, whtBluYel, gryOrgBlk, nvyRedWht, olvOrgBlk, whtRedGry, blkCynWht
+    case black, red, grey, white, blue, carbonGloss, carbonMatte, triWRB, blkRedOrg, blkYelGry, whtBluYel, gryOrgBlk, nvyRedWht, olvOrgBlk, whtRedGry, blkCynWht
     static var typeDisplayRepresentation: TypeDisplayRepresentation = "Shell colour"
     static var caseDisplayRepresentations: [WShell: DisplayRepresentation] = [
         .black: "Black", .red: "Red", .grey: "Grey", .white: "White", .blue: "Blue",
+        .carbonGloss: "Carbon (gloss)", .carbonMatte: "Carbon (matte)",
         .triWRB: "White · Blue · Red", .blkRedOrg: "Black · Red · Orange", .blkYelGry: "Black · Yellow · Grey",
         .whtBluYel: "White · Blue · Yellow", .gryOrgBlk: "Grey · Orange · Black", .nvyRedWht: "Navy · Red · White",
         .olvOrgBlk: "Olive · Orange · Black", .whtRedGry: "White · Red · Grey", .blkCynWht: "Black · Cyan · White"]
+    var carbon: Bool { self == .carbonGloss || self == .carbonMatte }
     /// A = sides, B = bars, C = cut faces / third colour (hex).
     var colours: [UInt32] {
         switch self {
@@ -19,6 +21,7 @@ enum WShell: String, AppEnum {
         case .grey: return [0x8b9096, 0x8b9096, 0x6f747a]
         case .white: return [0xe8e9eb, 0xe8e9eb, 0xcfd2d6]
         case .blue: return [0x1d4fa6, 0x1d4fa6, 0x173f86]
+        case .carbonGloss, .carbonMatte: return [0x121212, 0x121212, 0x262626]
         case .triWRB: return [0xecedef, 0x1f4aa0, 0xc8262a]
         case .blkRedOrg: return [0x1b1c1f, 0xc62828, 0xff7a1a]
         case .blkYelGry: return [0x1b1c1f, 0xf2c318, 0x7d8288]
