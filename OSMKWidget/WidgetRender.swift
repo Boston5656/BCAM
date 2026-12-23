@@ -95,6 +95,31 @@ final class WPaint {
     }
 }
 
+/// Where a picture got to. If a widget is stopped half-way (a crash or running out of time), the next run sees the
+/// last step written, never runs that part again, and says on screen what it left out.
+final class Probe {
+    static var current: Probe?
+    let dir: URL?, tag: String
+    private(set) var skip: Set<String> = []
+    private(set) var note: String?
+    init(_ tag: String) {
+        self.tag = tag
+        dir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
+        let ver = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "0"
+        let badURL = dir?.appendingPathComponent("probe-\(tag)-\(ver).bad"), stepURL = dir?.appendingPathComponent("probe-\(tag).step")
+        var bad = Set((badURL.flatMap { try? String(contentsOf: $0, encoding: .utf8) } ?? "").split(separator: ",").map(String.init))
+        if let last = stepURL.flatMap({ try? String(contentsOf: $0, encoding: .utf8) }), last != "done", !last.isEmpty {
+            bad.insert(last); if let u = badURL { try? bad.sorted().joined(separator: ",").write(to: u, atomically: true, encoding: .utf8) }
+        }
+        skip = bad
+        if !bad.isEmpty { note = "SKIP " + bad.sorted().joined(separator: " ").uppercased() }
+    }
+    func at(_ step: String) {
+        if let u = dir?.appendingPathComponent("probe-\(tag).step") { try? step.write(to: u, atomically: false, encoding: .utf8) }
+    }
+    func off(_ step: String) -> Bool { skip.contains(step) }
+}
+
 enum WidgetRender {
     static let FT = 13.0, FB = 13.0, FS = 12.0, SR = 8.0                       // frame: top, bottom, sides; screen corner radius
 
@@ -104,6 +129,8 @@ enum WidgetRender {
         guard W > 40, H > 40, let ctx = CGContext(data: nil, width: Int(W * scale), height: Int(H * scale), bitsPerComponent: 8, bytesPerRow: 0,
                                                  space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
         ctx.translateBy(x: 0, y: CGFloat(H * scale)); ctx.scaleBy(x: CGFloat(scale), y: CGFloat(-scale))
+        let probe = Probe(family == .systemLarge ? "L" : family == .systemMedium ? "M" : "S"); Probe.current = probe
+        probe.at("paint")
         let P = WPaint(cfg, date)
         let scr = CGRect(x: FS, y: FT, width: W - FS * 2, height: H - FT - FB)
         ctx.setFillColor(gray: 0, alpha: 1); ctx.fill(CGRect(x: 0, y: 0, width: W, height: H))
@@ -112,12 +139,22 @@ enum WidgetRender {
         ctx.addPath(CGPath(roundedRect: scr, cornerWidth: SR, cornerHeight: SR, transform: nil)); ctx.clip()
         ctx.translateBy(x: scr.minX, y: scr.minY)
         let clockOnly = family == .systemSmall && cfg.left == .clock
-        screen(ctx, Double(scr.width), Double(scr.height), clockOnly ? 1.35 : 1.45, P) { a in content(a, family, P) }
+        if !probe.off("screen") {
+            screen(ctx, Double(scr.width), Double(scr.height), clockOnly ? 1.35 : 1.45, P) { a in
+                content(a, family, P)
+                if let n = probe.note { a.layer.text3(n, 3, Double(a.rows) - 7, P.red) }
+                probe.at("dots")
+            }
+        }
         ctx.restoreGState()
         // the shell over it
-        if let shell = Shell.image(W: W, H: H, scale: scale, cfg: cfg) { drawUp(ctx, shell, CGRect(x: 0, y: 0, width: W, height: H)) }
-        Shell.engrave(ctx, W: W, H: H, cfg: cfg)
-        return ctx.makeImage()
+        probe.at("shell")
+        if !probe.off("shell"), let shell = Shell.image(W: W, H: H, scale: scale, cfg: cfg) { drawUp(ctx, shell, CGRect(x: 0, y: 0, width: W, height: H)) }
+        probe.at("engrave")
+        if !probe.off("engrave") { Shell.engrave(ctx, W: W, H: H, cfg: cfg) }
+        let out = ctx.makeImage()
+        probe.at("done")
+        return out
     }
 
     /// Draws a CGImage the right way up in our y-down context.
@@ -220,8 +257,11 @@ enum WidgetRender {
         default:
             if cfg.base == .photo { largePhoto(a, P); return }
             let top = (R * 0.47).rounded()
-            twoUp(0, top); rule(a.layer, 4, top, C - 4, top, P)
-            earth(a, 2, top + 3, C - 4, R - top - 5, P)
+            let pr = Probe.current
+            pr?.at("top"); if pr?.off("top") != true { twoUp(0, top) }
+            rule(a.layer, 4, top, C - 4, top, P)
+            pr?.at("earth"); if pr?.off("earth") != true { earth(a, 2, top + 3, C - 4, R - top - 5, P) }
+            pr?.at("after")
         }
     }
 
