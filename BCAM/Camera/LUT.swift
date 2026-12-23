@@ -54,10 +54,15 @@ enum LUTLoader {
         return (size, data)
     }
 
-    /// OSMK COLOR names for the built-in looks (the file names stay, so stars and edits keep pointing at them).
+    /// OSMK COLOR names for the built-in looks. The files keep their names, so stars and edits keep pointing at them;
+    /// only the name shown changes. Families: OSMK•G, OSMK•H, OSMK•DK, TOY.
     static let own = ["GR_Positive": "OSMK•G POSI", "GR_Negative": "OSMK•G NEX", "GR_HighContrast_BW": "OSMK•G HC MONO", "GR_Night": "OSMK•G NIGHT",
-                      "HS_Natural": "NATURAL", "HS_Portrait": "PORTRAIT", "HS_Deep": "OSMK•HS DEEP", "HS_Mono": "MONO", "DK_Film": "OSMK•DK FILM",
-                      "TOY_Lomo": "LO-FI", "TOY_Holga": "PLASTIC", "8BIT_GameBoy": "TOYBOY", "8BIT_Color": "TOY 8BIT", "16BIT_Color": "TOY 16BIT"]
+                      "HS_Natural": "OSMK•H NATURAL", "HS_Portrait": "OSMK•H PORTRAIT", "HS_Deep": "OSMK•H DEEP", "HS_Mono": "OSMK•H MONO",
+                      "DK_Film": "OSMK•DK FILM",
+                      "8BIT_GameBoy": "TOYBOY", "8BIT_Color": "TOY 8BIT", "16BIT_Color": "TOY 16BIT"]
+    /// The built-in looks as they were before this list grew (already copied into the LUTs folder on older installs).
+    static let firstSet = ["GR_Positive", "GR_Negative", "GR_HighContrast_BW", "GR_Night", "HS_Natural", "HS_Portrait", "HS_Mono",
+                           "TOY_Lomo", "TOY_Holga", "8BIT_GameBoy", "8BIT_Color", "16BIT_Color"]
 
     static func shortName(_ s: String) -> String {
         if let n = own[s] { return n }

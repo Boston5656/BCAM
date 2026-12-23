@@ -30,19 +30,27 @@ enum LUTImport {
 
     /// First launch: copy the built-in LUTs into Documents/LUTs so they show up in the Files app
     /// (On My iPhone › B•CAM › LUTs) where they can be renamed, sorted into folders or deleted.
+    /// Each built-in look is copied in once, so a new look in an update arrives too, and one you deleted stays deleted.
     static func seedIfNeeded() {
-        let key = "bcam.lutsSeeded"
-        guard !UserDefaults.standard.bool(forKey: key) else { return }
+        let d = UserDefaults.standard, listKey = "bcam.lutsSeededList"
+        var done = Set(d.stringArray(forKey: listKey) ?? (d.bool(forKey: "bcam.lutsSeeded") ? LUTLoader.firstSet : []))
         let urls = Bundle.main.urls(forResourcesWithExtension: "cube", subdirectory: "LUTs") ?? []
         for u in urls {
+            let base = u.deletingPathExtension().lastPathComponent
+            guard !done.contains(base) else { continue }
             let dst = folder.appendingPathComponent(u.lastPathComponent)
             if !FileManager.default.fileExists(atPath: dst.path) { try? FileManager.default.copyItem(at: u, to: dst) }
+            done.insert(base)
         }
-        UserDefaults.standard.set(true, forKey: key)
+        d.set(Array(done).sorted(), forKey: listKey); d.set(true, forKey: "bcam.lutsSeeded")
     }
 
+    /// The name shown: the OSMK name for a built-in look, KOYO joins the JP family, anything else from its file name.
     static func displayName(_ base: String) -> String {
-        String(base.replacingOccurrences(of: "_", with: " ").uppercased().prefix(12))
+        if let n = LUTLoader.own[base] { return n }
+        let up = base.replacingOccurrences(of: "_", with: " ").uppercased()
+        if up.hasPrefix("KOYO") { return String(("JP " + up).prefix(14)) }
+        return String(up.prefix(12))
     }
 
     /// STD + every .cube / .png under Documents/LUTs (sub-folders included), sorted by path.
@@ -54,7 +62,9 @@ enum LUTImport {
         var files: [URL] = []
         for case let u as URL in en where ["cube", "png"].contains(u.pathExtension.lowercased()) { files.append(u) }
         let rootPath = root.standardizedFileURL.path
-        for u in files.sorted(by: { $0.path.localizedStandardCompare($1.path) == .orderedAscending }) {
+        // grouped by folder, then by the name shown, so each family (OSMK•G, OSMK•H, JP, TOY …) sits together
+        func key(_ u: URL) -> String { u.deletingLastPathComponent().path + "/" + displayName(u.deletingPathExtension().lastPathComponent) }
+        for u in files.sorted(by: { key($0).localizedStandardCompare(key($1)) == .orderedAscending }) {
             guard let data = try? Data(contentsOf: u) else { continue }
             let parsed: (Int, Data)? = u.pathExtension.lowercased() == "cube"
                 ? String(data: data, encoding: .utf8).flatMap { LUTLoader.parse($0) }
