@@ -524,7 +524,7 @@ static class Engine
         float gr = r["GRAIN"] / 100f;
         if (gr > 0) Grain(p, gr, r["GRAIN SIZE"] / 100f);
         if (crop && r.Circle) Circle(p);
-        if (crop && mark != null && r.Mark > 0) p = Mark.Render(p, r.Mark, mark, 0.55f + r["MKS"] / 100f * 0.9f);
+        if (crop && mark != null && r.Mark > 0) p = Mark.Render(p, r.Mark, mark, 0.55f + r["MKS"] / 100f * 0.9f, r["MKT"]);
         return p;
     }
 

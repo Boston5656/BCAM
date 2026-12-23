@@ -99,6 +99,8 @@ targets:
         buildPhase: resources
       - path: BCAM/Skins/skin_cmatte.jpg
         buildPhase: resources
+      - path: BCAM/Skins/coat_gloss.png
+        buildPhase: resources
         optional: true
     entitlements:
       path: OSMKWidget/OSMKWidget.entitlements

@@ -147,10 +147,44 @@ static class Tape
 static class Mark
 {
     public sealed class Info { public string Line1 = "", Look = "", Date = ""; }
-    public const string Name = "OSMK・カメラ";
-    public const string Sub = "OSUMIKA カメラシステム";
+    public const string Name = "OSUMIKA";
+    public const string Sub = "カメラシステム";
+    /// STEEL materials, the same as the phone: the camera body's own surfaces.
+    public static readonly string[] Themes = { "CARBON GLOSS", "CARBON MATTE", "BLACK", "WHITE", "METAL RED", "METAL BLUE", "LEATHER BLACK", "LEATHER BROWN" };
+    static readonly string[] Tiles = { "carbon", "cmatte", null, null, "mred", "mblue", "lblack", "lbrown" };
 
-    public static Engine.Pix Render(Engine.Pix photo, int style, Info info, float scale)
+    static Bitmap Load(string file)
+    {
+        try { return new Bitmap(System.IO.Path.Combine(AppContext.BaseDirectory, "Skins", file)); } catch { return null; }
+    }
+
+    static void Material(Graphics g, RectangleF area, int cw, int ch, int theme)
+    {
+        var st = g.Save(); g.SetClip(area);
+        string t = Tiles[Math.Clamp(theme, 0, Tiles.Length - 1)];
+        using var tile = t == null ? null : Load("skin_" + t + ".jpg");
+        if (tile != null)
+        {
+            // the same surface as the camera body, at a size that keeps its grain fine on a big photo
+            float T = Math.Max(64, MathF.Round(Math.Max(cw, ch) * 0.16f));
+            using var tb = new TextureBrush(tile, WrapMode.Tile);
+            tb.ScaleTransform(T / tile.Width, T / tile.Height);
+            g.FillRectangle(tb, area);
+            if (theme == 0) using (var coat = Load("coat_gloss.png")) if (coat != null) { g.InterpolationMode = InterpolationMode.HighQualityBilinear; g.DrawImage(coat, 0, 0, cw, ch); }
+        }
+        else
+        {
+            bool dark = theme == 2;
+            using var lg = new LinearGradientBrush(new PointF(0, 0), new PointF(cw, ch), Color.Black, Color.Black);
+            lg.InterpolationColors = dark
+                ? new ColorBlend { Colors = new[] { Color.FromArgb(33, 33, 33), Color.FromArgb(18, 18, 18), Color.FromArgb(13, 13, 13) }, Positions = new[] { 0f, 0.5f, 1f } }
+                : new ColorBlend { Colors = new[] { Color.FromArgb(242, 242, 242), Color.FromArgb(227, 227, 227), Color.FromArgb(214, 214, 214) }, Positions = new[] { 0f, 0.5f, 1f } };
+            g.FillRectangle(lg, area);
+        }
+        g.Restore(st);
+    }
+
+    public static Engine.Pix Render(Engine.Pix photo, int style, Info info, float scale, int theme = 0)
     {
         float W = photo.W, H = photo.H;
         bool portrait = H > W, frame = style == 2 || style == 4, steel = style == 3 || style == 4;
@@ -164,17 +198,24 @@ static class Mark
             g.SmoothingMode = SmoothingMode.AntiAlias;
             if (steel)
             {
-                using var lg = new LinearGradientBrush(new PointF(0, 0), new PointF(cw, ch), Color.FromArgb(232, 232, 232), Color.FromArgb(219, 219, 219));
-                lg.InterpolationColors = new ColorBlend { Colors = new[] { Color.FromArgb(232, 232, 232), Color.FromArgb(199, 199, 199), Color.FromArgb(219, 219, 219) }, Positions = new[] { 0f, 0.55f, 1f } };
-                g.FillRectangle(lg, 0, 0, cw, ch);
+                if (frame) Material(g, new RectangleF(0, 0, cw, ch), cw, ch, theme);
+                else Material(g, new RectangleF(0, H, cw, barH), cw, ch, theme);
             }
             else g.Clear(Color.Black);
-            g.DrawImage(pic, pad, pad, W, H);
             if (steel && frame)
             {
-                float lw = Math.Max(2, Math.Min(W, H) * 0.0016f);
-                using var pen = new Pen(Color.Black, lw); g.DrawRectangle(pen, pad - lw / 2, pad - lw / 2, W + lw, H + lw);
+                // a rounded window with a glass edge: hard white lip under it, the photo, a black rim, a faint light line round
+                float rr = MathF.Round(Math.Min(W, H) * 0.03f), lw = Math.Max(2, Math.Min(W, H) * 0.0016f);
+                var win = new RectangleF(pad, pad, W, H);
+                using (var lip = Round(new RectangleF(pad, pad + Math.Max(2, lw * 1.6f), W, H), rr)) using (var b = new SolidBrush(Color.FromArgb(158, 255, 255, 255))) g.FillPath(b, lip);
+                using (var wp = Round(win, rr))
+                {
+                    var st = g.Save(); g.SetClip(wp); g.DrawImage(pic, pad, pad, W, H); g.Restore(st);
+                }
+                using (var rim = Round(RectangleF.Inflate(win, -lw / 2, -lw / 2), rr - lw / 2)) using (var pen = new Pen(Color.FromArgb(191, 0, 0, 0), lw)) g.DrawPath(pen, rim);
+                using (var ln = Round(RectangleF.Inflate(win, lw * 0.8f, lw * 0.8f), rr + lw * 0.8f)) using (var pen = new Pen(Color.FromArgb(56, 255, 255, 255), Math.Max(1, lw * 0.6f))) g.DrawPath(pen, ln);
             }
+            else g.DrawImage(pic, pad, pad, W, H);
             float barY = pad + H;
             if (steel)
             {

@@ -1,6 +1,7 @@
 import Foundation
 import CoreGraphics
 import CoreText
+import ImageIO
 import WidgetKit
 
 // The whole widget is drawn here into one picture: the moulded shell (lit pixel by pixel from a height field),
@@ -125,7 +126,7 @@ final class Probe {
 }
 
 enum WidgetRender {
-    static let FT = 13.0, FB = 13.0, FS = 12.0, SR = 8.0                       // frame: top, bottom, sides; screen corner radius
+    static let FT = 12.0, FB = 12.0, FS = 12.0, SR = 9.0                       // frame: the same all round; screen corner = widget corner − frame, so every corner shares one centre
 
     /// One finished picture for a widget of `size` points.
     static func picture(size: CGSize, family: WidgetFamily, cfg: OSMKConfig, date: Date, scale: Double = 2) -> CGImage? {
@@ -136,6 +137,10 @@ enum WidgetRender {
         let probe = Probe(family == .systemLarge ? "L" : family == .systemMedium ? "M" : "S"); Probe.current = probe
         probe.at("paint")
         let P = WPaint(cfg, date)
+        if family == .systemLarge && cfg.base == .photo {
+            probe.at("mark"); stamp(ctx, W, H, scale, P)
+            let out = ctx.makeImage(); probe.at("done"); return out
+        }
         let scr = CGRect(x: FS, y: FT, width: W - FS * 2, height: H - FT - FB)
         ctx.setFillColor(gray: 0, alpha: 1); ctx.fill(CGRect(x: 0, y: 0, width: W, height: H))
         // the screen
@@ -159,6 +164,98 @@ enum WidgetRender {
         let out = ctx.makeImage()
         probe.at("done")
         return out
+    }
+
+    // MARK: 4x4 photo = the STEEL FRAME watermark
+
+    private static func bundled(_ name: String, _ ext: String) -> CGImage? {
+        guard let p = Bundle.main.path(forResource: name, ofType: ext),
+              let src = CGImageSourceCreateWithURL(URL(fileURLWithPath: p) as CFURL, nil) else { return nil }
+        return CGImageSourceCreateImageAtIndex(src, 0, nil)
+    }
+
+    /// The whole widget is the watermark: the shell's material all round, the photo in a glass window, the info pill under it.
+    /// One margin everywhere, and every corner curves round the widget corner's own centre.
+    static func stamp(_ ctx: CGContext, _ W: Double, _ H: Double, _ scale: Double, _ P: WPaint) {
+        let M = 12.0, PILL = 30.0, GAP = 8.0, R = Shell.R
+        let all = CGRect(x: 0, y: 0, width: W, height: H), outer = CGPath(roundedRect: all, cornerWidth: R, cornerHeight: R, transform: nil)
+        ctx.saveGState(); ctx.addPath(outer); ctx.clip()
+        let shell = P.cfg.shell
+        if shell.carbon, let tile = bundled(shell == .carbonMatte ? "skin_cmatte" : "skin_carbon", "jpg") {
+            ctx.saveGState(); ctx.translateBy(x: 0, y: H); ctx.scaleBy(x: 1, y: -1)
+            ctx.draw(tile, in: CGRect(x: 0, y: 0, width: 128, height: 128), byTiling: true)
+            ctx.restoreGState()
+            if shell == .carbonGloss, let coat = bundled("coat_gloss", "png") { ctx.interpolationQuality = .high; drawUp(ctx, coat, all) }
+        } else {
+            let c = WColour(hex: Shell.colours(P.cfg)[0])
+            ctx.setFillColor(red: c.r, green: c.g, blue: c.b, alpha: 1); ctx.fill(all)
+            if let g = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: [CGColor(gray: 1, alpha: 0.10), CGColor(gray: 0, alpha: 0.12)] as CFArray, locations: [0, 1]) {
+                ctx.drawLinearGradient(g, start: .zero, end: CGPoint(x: 0, y: H), options: [])
+            }
+        }
+        ctx.restoreGState()
+        // outer rim: a thin line of light just inside the edge, brighter at the top
+        ctx.saveGState()
+        ctx.addPath(CGPath(roundedRect: all.insetBy(dx: 0.75, dy: 0.75), cornerWidth: R - 0.75, cornerHeight: R - 0.75, transform: nil))
+        ctx.setLineWidth(0.9); ctx.replacePathWithStrokedPath(); ctx.clip()
+        if let g = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: [CGColor(gray: 1, alpha: 0.75), CGColor(gray: 1, alpha: 0.2)] as CFArray, locations: [0, 1]) {
+            ctx.drawLinearGradient(g, start: .zero, end: CGPoint(x: 0, y: H), options: [])
+        }
+        ctx.restoreGState()
+        func glassEdge(_ r: CGRect, _ rad: Double) {
+            let lip = CGMutablePath()
+            lip.addPath(CGPath(roundedRect: r.offsetBy(dx: 0, dy: 1.5), cornerWidth: rad, cornerHeight: rad, transform: nil))
+            lip.addPath(CGPath(roundedRect: r, cornerWidth: rad, cornerHeight: rad, transform: nil))
+            ctx.setFillColor(gray: 1, alpha: 0.62); ctx.addPath(lip); ctx.fillPath(using: .evenOdd)
+            ctx.setLineWidth(0.6); ctx.setStrokeColor(gray: 1, alpha: 0.24)
+            ctx.addPath(CGPath(roundedRect: r.insetBy(dx: -0.5, dy: -0.5), cornerWidth: rad + 0.5, cornerHeight: rad + 0.5, transform: nil)); ctx.strokePath()
+        }
+        // photo window
+        let win = CGRect(x: M, y: M, width: W - 2 * M, height: H - 2 * M - PILL - GAP), wr = R - M
+        glassEdge(win, wr)
+        ctx.saveGState(); ctx.addPath(CGPath(roundedRect: win, cornerWidth: wr, cornerHeight: wr, transform: nil)); ctx.clip()
+        if let img = P.photo?.0 {
+            let iw = Double(img.width), ih = Double(img.height), s = max(Double(win.width) / iw, Double(win.height) / ih)
+            drawUp(ctx, img, CGRect(x: Double(win.midX) - iw * s / 2, y: Double(win.midY) - ih * s / 2, width: iw * s, height: ih * s))
+        } else { ctx.setFillColor(gray: 0.05, alpha: 1); ctx.fill(win) }
+        ctx.restoreGState()
+        ctx.setLineWidth(1); ctx.setStrokeColor(gray: 0, alpha: 0.75)
+        ctx.addPath(CGPath(roundedRect: win.insetBy(dx: 0.5, dy: 0.5), cornerWidth: wr - 0.5, cornerHeight: wr - 0.5, transform: nil)); ctx.strokePath()
+        // info pill: black glass with its dot grid
+        let pill = CGRect(x: M, y: H - M - PILL, width: W - 2 * M, height: PILL), pr = PILL / 2
+        glassEdge(pill, pr)
+        let pp = CGPath(roundedRect: pill, cornerWidth: pr, cornerHeight: pr, transform: nil)
+        ctx.setFillColor(gray: 0, alpha: 1); ctx.addPath(pp); ctx.fillPath()
+        ctx.saveGState(); ctx.addPath(pp); ctx.clip()
+        let dots = CGMutablePath(); var yy = Double(pill.minY) + 0.5
+        while yy < Double(pill.maxY) { var xx = Double(pill.minX) + 0.5; while xx < Double(pill.maxX) { dots.addEllipse(in: CGRect(x: xx - 0.17, y: yy - 0.17, width: 0.34, height: 0.34)); xx += 1 }; yy += 1 }
+        ctx.setFillColor(gray: 0.094, alpha: 1); ctx.addPath(dots); ctx.fillPath()
+        ctx.restoreGState()
+        ctx.setLineWidth(1); ctx.setStrokeColor(gray: 0, alpha: 0.7)
+        ctx.addPath(CGPath(roundedRect: pill.insetBy(dx: 0.5, dy: 0.5), cornerWidth: pr - 0.5, cornerHeight: pr - 0.5, transform: nil)); ctx.strokePath()
+        // writing, in our OSMK Dot type
+        let i = P.photo?.1 ?? [:]
+        func put(_ t: String, _ size: Double, _ c: WColour, _ x: Double, _ base: Double, right: Bool) {
+            let font = CTFontCreateWithName("OSMKDotRoundFlat-Bold" as CFString, size, nil)
+            let attrs: [NSAttributedString.Key: Any] = [NSAttributedString.Key(kCTFontAttributeName as String): font,
+                                                        NSAttributedString.Key(kCTForegroundColorAttributeName as String): CGColor(red: c.r, green: c.g, blue: c.b, alpha: 1)]
+            let line = CTLineCreateWithAttributedString(NSAttributedString(string: t, attributes: attrs))
+            let w = CTLineGetTypographicBounds(line, nil, nil, nil)
+            ctx.saveGState(); ctx.textMatrix = .identity
+            ctx.translateBy(x: right ? x - w : x, y: base); ctx.scaleBy(x: 1, y: -1)
+            CTLineDraw(line, ctx); ctx.restoreGState()
+        }
+        let cy = Double(pill.midY), lx = Double(pill.minX) + 14, rx = Double(pill.maxX) - 14
+        let cream = WColour(r: 246 / 255, g: 236 / 255, b: 214 / 255)
+        put("OSUMIKA", 11, cream, lx, cy - 1, right: false)
+        put("カメラシステム", 7.5, WColour(r: 0.67, g: 0.67, b: 0.67), lx, cy + 9, right: false)
+        if P.photo == nil {
+            put("SHOOT A PHOTO IN OSUMIKA", 8.5, P.grey, rx, cy + 3, right: true)
+        } else {
+            put((i["meta"] ?? "").uppercased(), 8.5, cream, rx, cy - 1, right: true)
+            let look = (i["look"] ?? "").uppercased(), when = ((i["date"] ?? "") + " " + (i["time"] ?? "")).uppercased()
+            put(look.isEmpty ? when : look + " · " + when, 7.5, P.red, rx, cy + 9, right: true)
+        }
     }
 
     /// Draws a CGImage the right way up in our y-down context.

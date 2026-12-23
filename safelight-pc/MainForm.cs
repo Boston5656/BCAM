@@ -1828,6 +1828,11 @@ sealed class MainForm : Form
             case "WATERMARK":
                 Slider(b, ps[0]); b.Y += 2;
                 Flow(b, Engine.MarkNames.Select((n, i) => (n, recipe.Mark == i, (Action)(() => Step("stamp" + (i % 5), () => recipe.Mark = i)))).ToArray());
+                if (recipe.Mark >= 3)
+                {
+                    b.Y += 4;
+                    Flow(b, Mark.Themes.Select((n, i) => (n, recipe["MKT"] == i, (Action)(() => Step("stamp" + (i % 5), () => recipe["MKT"] = i)))).ToArray());
+                }
                 break;
             case "CROP":
             {
