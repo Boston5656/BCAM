@@ -1,0 +1,116 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>ALTAppGroups</key>
+	<array>
+		<string>group.com.boston.bcam</string>
+	</array>
+	<key>CADisableMinimumFrameDurationOnPhone</key>
+	<true/>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>$(DEVELOPMENT_LANGUAGE)</string>
+	<key>CFBundleDisplayName</key>
+	<string>OSUMIKA</string>
+	<key>CFBundleDocumentTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeName</key>
+			<string>3D LUT</string>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>LSHandlerRank</key>
+			<string>Alternate</string>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>com.boston.bcam.cube</string>
+			</array>
+		</dict>
+	</array>
+	<key>CFBundleExecutable</key>
+	<string>$(EXECUTABLE_NAME)</string>
+	<key>CFBundleIdentifier</key>
+	<string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleName</key>
+	<string>$(PRODUCT_NAME)</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>1.12.0</string>
+	<key>CFBundleVersion</key>
+	<string>84</string>
+	<key>LSSupportsOpeningDocumentsInPlace</key>
+	<true/>
+	<key>NSBluetoothAlwaysUsageDescription</key>
+	<string>Connects your camera grip. No grip? You can say no.</string>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_osmk._tcp</string>
+	</array>
+	<key>NSCameraUsageDescription</key>
+	<string>Takes photos and video. The camera is on only while you are shooting.</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Finds Safelight for Windows on your Wi-Fi to back up photos and send edits both ways. Nothing leaves your own network.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>Adds the place to new photos, only while you are shooting. Anyone who gets the file may see it.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Records sound, only while you film.</string>
+	<key>NSMotionUsageDescription</key>
+	<string>Tilting the phone moves the 3D picture.</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>Saves the photos and videos you take.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>Saves, shows, edits and deletes the photos you pick. With full access OSUMIKA can see every photo on this iPhone. You can also allow only some of them.</string>
+	<key>UIAppFonts</key>
+	<array>
+		<string>Doto.ttf</string>
+	</array>
+	<key>UIApplicationSceneManifest</key>
+	<dict>
+		<key>UIApplicationSupportsMultipleScenes</key>
+		<false/>
+	</dict>
+	<key>UIFileSharingEnabled</key>
+	<true/>
+	<key>UILaunchScreen</key>
+	<dict>
+		<key>UIColorName</key>
+		<string>LaunchBlack</string>
+	</dict>
+	<key>UIRequiresFullScreen</key>
+	<true/>
+	<key>UIStatusBarHidden</key>
+	<true/>
+	<key>UISupportedInterfaceOrientations</key>
+	<array>
+		<string>UIInterfaceOrientationLandscapeRight</string>
+		<string>UIInterfaceOrientationPortrait</string>
+	</array>
+	<key>UIViewControllerBasedStatusBarAppearance</key>
+	<false/>
+	<key>UTImportedTypeDeclarations</key>
+	<array>
+		<dict>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.data</string>
+				<string>public.plain-text</string>
+			</array>
+			<key>UTTypeDescription</key>
+			<string>3D LUT (.cube)</string>
+			<key>UTTypeIdentifier</key>
+			<string>com.boston.bcam.cube</string>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>cube</string>
+					<string>CUBE</string>
+				</array>
+			</dict>
+		</dict>
+	</array>
+</dict>
+</plist>

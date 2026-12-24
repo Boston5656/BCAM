@@ -4,3 +4,5 @@ Payload/
 *.ipa
 .DS_Store
 BCAM/Geo/
+Local.xcconfig
+BCAM/Fonts/

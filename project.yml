@@ -10,10 +10,10 @@ settings:
     CLANG_ENABLE_OBJC_ARC: "YES"
     GCC_OPTIMIZATION_LEVEL: "3"
     GCC_WARN_INHIBIT_ALL_WARNINGS: "YES"
-    CODE_SIGNING_ALLOWED: "NO"
-    CODE_SIGNING_REQUIRED: "NO"
-    CODE_SIGN_IDENTITY: ""
-    DEVELOPMENT_TEAM: ""
+# signing lives in Signing.xcconfig: off for CI (AltStore signs the IPA); on with your own Apple ID on your Mac (Local.xcconfig, not in git)
+configFiles:
+  Debug: Signing.xcconfig
+  Release: Signing.xcconfig
 targets:
   BCAM:
     type: application

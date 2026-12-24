@@ -1,0 +1,8 @@
+// Signing. On GitHub (CI) nothing is signed: AltStore signs the IPA.
+// On your Mac, Local.xcconfig (kept out of git) turns signing on with your own Apple ID, so Run in Xcode goes straight to the iPhone.
+CODE_SIGNING_ALLOWED = NO
+CODE_SIGNING_REQUIRED = NO
+CODE_SIGN_IDENTITY =
+DEVELOPMENT_TEAM =
+
+#include? "Local.xcconfig"
