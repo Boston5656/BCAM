@@ -2,7 +2,9 @@ import SwiftUI
 
 /// Fine dot bitmap of the EDIT page (dots 1.5 pt apart). One byte per dot = index into a list of inks.
 struct EPix {
-    static let q: CGFloat = 1.5
+    static let q: CGFloat = Mac.on ? 2.25 : 1.5        // on a Mac (Safelight for Mac) the same dots, half as big again
+    /// How much bigger than on the phone everything drawn in points is (1 on the iPhone).
+    static let k: CGFloat = q / 1.5
     static let none: UInt8 = 0, on: UInt8 = 1, mid: UInt8 = 2, low: UInt8 = 3, hi: UInt8 = 4, fill: UInt8 = 5
     private(set) var cols: Int, rows: Int
     var a: [UInt8]

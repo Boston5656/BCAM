@@ -15,6 +15,38 @@ struct EditScreen: View {
     }
 
     private func page(_ s: CGSize) -> some View {
+        if Mac.on { return AnyView(macPage(s)) }
+        return AnyView(phonePage(s))
+    }
+
+    /// Safelight for Mac, laid out like Safelight PC: the gallery down the left, the big screen (photo + adjusters on the right),
+    /// the tools along the bottom. Keyboard: ⌘Z / ⇧⌘Z, ⌘S save, ← → another photo, Esc close.
+    private func macPage(_ s: CGSize) -> some View {
+        let galW = max(150, min(240, s.width * 0.12)), gap: CGFloat = 12
+        let barH = 28 * EPix.q
+        let x0 = gap + galW + gap
+        let bar = CGRect(x: x0, y: s.height - gap - barH, width: s.width - x0 - gap, height: barH)
+        let screen = CGRect(x: x0, y: gap, width: bar.width, height: bar.minY - 8 - gap)
+        return ZStack(alignment: .topLeading) {
+            MacGallery(m: m)
+                .frame(width: galW, height: s.height - gap * 2)
+                .offset(x: gap, y: gap)
+            EditStage(m: m, size: screen.size, land: true)
+                .frame(width: screen.width, height: screen.height)
+                .background(m.ground.color)
+                .animation(.easeInOut(duration: 0.4), value: m.ground)
+                .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+                .background(RoundedRectangle(cornerRadius: 24, style: .continuous).fill(Color.white.opacity(0.55)).offset(y: 1.5))
+                .offset(x: screen.minX, y: screen.minY)
+            EditBar(m: m, width: bar.width)
+                .frame(width: bar.width, height: bar.height)
+                .offset(x: bar.minX, y: bar.minY)
+            MacKeys(m: m)
+        }
+        .frame(width: s.width, height: s.height, alignment: .topLeading)
+    }
+
+    private func phonePage(_ s: CGSize) -> some View {
         let land = s.width > s.height
         let barH: CGFloat = 42
         let left: CGFloat = land ? max(56, s.width * 0.066) : 10
@@ -56,14 +88,15 @@ private struct EditStage: View {
         if case .tools = m.page { curve = m.group == .curve && showPanel }
         let panel: CGRect
         if land {
-            let w: CGFloat = curve ? min(370, W * 0.48) : 262
+            let w: CGFloat = Mac.on ? (curve ? min(620, W * 0.45) : max(380, min(560, W * 0.3))) : (curve ? min(370, W * 0.48) : 262)
             panel = CGRect(x: W - 20 - w, y: 14, width: w, height: H - 22)
         } else {
             let h: CGFloat = curve ? min(376, H * 0.5) : 174
             panel = CGRect(x: 17, y: H - 12 - h, width: W - 34, height: h)
         }
         let photo: CGRect
-        if land { photo = CGRect(x: 76, y: 7, width: (showPanel ? panel.minX - 12 : W - 12) - 76, height: H - 14) }
+        let px0 = 76 * EPix.k
+        if land { photo = CGRect(x: px0, y: 7, width: (showPanel ? panel.minX - 12 : W - 12) - px0, height: H - 14) }
         else { photo = CGRect(x: 4, y: 88, width: W - 8, height: (showPanel ? panel.minY - 6 : H - 14) - 88) }
         return ZStack(alignment: .topLeading) {
             EditPhoto(m: m, size: photo.size, land: land)
@@ -81,7 +114,7 @@ private struct EditStage: View {
         let u = m.undoStack.isEmpty, r = m.redoStack.isEmpty
         // x (or y) of each key
         let at: [CGPoint] = land
-            ? [0, 1, 2, 3, 4, 5].map { CGPoint(x: 17, y: 6 + CGFloat($0) * (H - 108) / 5.05) }
+            ? [0, 1, 2, 3, 4, 5].map { CGPoint(x: 17, y: 6 + CGFloat($0) * (H - 108 * EPix.k) / 5.05) }
             : [0, 1, 2, 3, 4, 5].map { CGPoint(x: 6 + CGFloat($0) * min(47, (W - 137) / 5), y: 42) }
         return ZStack(alignment: .topLeading) {
             EditKey(icon: EIcon.x, dim: false, skin: ESkin(m.ground), label: "Close") { m.close() }.offset(x: at[0].x, y: at[0].y)
@@ -92,7 +125,7 @@ private struct EditStage: View {
             CompareKey(m: m, land: land)
                 .offset(x: at[5].x, y: at[5].y)
             SaveKey(skin: ESkin(m.ground)) { if m.ready { m.page = .save; m.hidden = false; m.runGlitch("ask"); m.refresh() } }
-                .offset(x: land ? 5 : W - 83, y: land ? H - 52 : 42)
+                .offset(x: land ? 5 : W - 83, y: land ? H - 52 * EPix.k : 42)
         }
     }
 }
@@ -110,9 +143,9 @@ private struct EditKey: View {
         Canvas { ctx, s in
             var px = EPix(9, 9, skin)
             px.icon(icon, 0, 0, dim ? EPix.low : (down ? EPix.hi : EPix.on))
-            px.draw(ctx, at: CGPoint(x: (s.width - 13.5) / 2, y: (s.height - 13.5) / 2))
+            px.draw(ctx, at: CGPoint(x: (s.width - 9 * EPix.q) / 2, y: (s.height - 9 * EPix.q) / 2))
         }
-        .frame(width: 44, height: 44)
+        .frame(width: 44 * EPix.k, height: 44 * EPix.k)
         .contentShape(Rectangle())
         .gesture(DragGesture(minimumDistance: 0)
             .updating($down) { _, s, _ in s = true }
@@ -137,9 +170,9 @@ private struct CompareKey: View {
             var px = EPix(9, 12, ESkin(m.ground))
             px.icon(m.split ? (land ? EIcon.sides : EIcon.stack) : EIcon.compare, 0, 0, on ? EPix.hi : EPix.on)
             if on { for i in 0..<9 { px.set(i, 11, EPix.hi) } }
-            px.draw(ctx, at: CGPoint(x: (s.width - 13.5) / 2, y: (s.height - 13.5) / 2))
+            px.draw(ctx, at: CGPoint(x: (s.width - 9 * EPix.q) / 2, y: (s.height - 9 * EPix.q) / 2))
         }
-        .frame(width: 44, height: 44)
+        .frame(width: 44 * EPix.k, height: 44 * EPix.k)
         .contentShape(Rectangle().inset(by: -2))
         .gesture(DragGesture(minimumDistance: 0)
             .updating($touching) { _, s, _ in s = true }
@@ -177,7 +210,7 @@ private struct GroundKey: View {
             for k in 0..<4 { let c = k == m.ground.rawValue ? EPix.on : EPix.low; px.set(k * 3, 13, c); px.set(k * 3 + 1, 13, c) }
             px.draw(ctx, at: CGPoint(x: (s.width - 16.5) / 2, y: (s.height - 21) / 2))
         }
-        .frame(width: 44, height: 44)
+        .frame(width: 44 * EPix.k, height: 44 * EPix.k)
         .contentShape(Rectangle())
         .onTapGesture { withAnimation(.easeInOut(duration: 0.4)) { m.ground = EditGround(rawValue: (m.ground.rawValue + 1) % 4) ?? .black }; Haptics.tick(); Sounds.shared.safe("bg\(m.ground.rawValue)") }
         .accessibilityLabel("Background colour").accessibilityAddTraits(.isButton)
@@ -192,9 +225,9 @@ private struct SaveKey: View {
             let w = EPix.w("SAVE") + 12
             var px = EPix(w, 15, skin)
             px.pill(0, 0, w, 15); px.text("SAVE", 6, 4, EPix.none)
-            px.draw(ctx, at: CGPoint(x: (s.width - CGFloat(w) * EPix.q) / 2, y: (s.height - 22.5) / 2))
+            px.draw(ctx, at: CGPoint(x: (s.width - CGFloat(w) * EPix.q) / 2, y: (s.height - 15 * EPix.q) / 2))
         }
-        .frame(width: 68, height: 44)
+        .frame(width: 68 * EPix.k, height: 44 * EPix.k)
         .contentShape(Rectangle())
         .onTapGesture { Haptics.tap(); action() }
         .accessibilityLabel("Save").accessibilityAddTraits(.isButton)
@@ -537,9 +570,9 @@ private struct EditBar: View {
                     }
                     px.draw(ctx)
                 }
-                .frame(width: CGFloat(cols) * EPix.q, height: 42)
+                .frame(width: CGFloat(cols) * EPix.q, height: 28 * EPix.q)
                 .background(alignment: .topLeading) {
-                    HStack(spacing: 0) { ForEach(sp, id: \.0) { s in Color.clear.frame(width: CGFloat(s.2) * EPix.q, height: 42).id(s.0) } }.padding(.leading, 3)
+                    HStack(spacing: 0) { ForEach(sp, id: \.0) { s in Color.clear.frame(width: CGFloat(s.2) * EPix.q, height: 28 * EPix.q).id(s.0) } }.padding(.leading, 3)
                 }
                 .contentShape(Rectangle())
                 .onTapGesture { p in
@@ -550,7 +583,7 @@ private struct EditBar: View {
             .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
             .onChange(of: m.group) { _, g in withAnimation(.easeOut(duration: 0.2)) { pr.scrollTo(g, anchor: .center) } }
         }
-        .frame(width: width, height: 42)
+        .frame(width: width, height: 28 * EPix.q)
         .background {
             ZStack {
                 Capsule().fill(Color(white: 0.012))

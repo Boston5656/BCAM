@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
@@ -158,19 +159,47 @@ static class Mark
         try { return new Bitmap(System.IO.Path.Combine(AppContext.BaseDirectory, "Skins", file)); } catch { return null; }
     }
 
-    static void Material(Graphics g, RectangleF area, int cw, int ch, int theme)
+    [System.Runtime.InteropServices.DllImport("osmk_core.dll", CallingConvention = System.Runtime.InteropServices.CallingConvention.Cdecl)]
+    static extern void bc_coat(IntPtr px, int stride, int w, int h, int y0, int y1, float ox, float oy, float ow, float oh, float orad, float[] holes, int n, float u, int gloss);
+
+    /// CARBON as on the draft (and the phone): the surface rolls down at its outline and into the photo window and the display,
+    /// with a gentle dome; GLOSS mirrors a studio in a clear coat. The phone's own C (CoatCore.c).
+    static void Raise(Bitmap o, int theme, RectangleF area, (RectangleF r, float rad)[] holes, float U)
+    {
+        if (theme != 0 && theme != 1) return;
+        var hs = holes.SelectMany(h => new[] { h.r.X, h.r.Y, h.r.Width, h.r.Height, h.rad }).ToArray();
+        var d = o.LockBits(new Rectangle(0, 0, o.Width, o.Height), ImageLockMode.ReadWrite, PixelFormat.Format32bppArgb);
+        try
+        {
+            int bands = 8, h = o.Height;
+            System.Threading.Tasks.Parallel.For(0, bands, i => bc_coat(d.Scan0, d.Stride, o.Width, h, h * i / bands, h * (i + 1) / bands,
+                area.X, area.Y, area.Width, area.Height, 0, hs, holes.Length, U, theme == 0 ? 1 : 0));
+        }
+        catch { }
+        finally { o.UnlockBits(d); }
+    }
+
+    static void Material(Graphics g, RectangleF area, int cw, int ch, int theme, float U)
     {
         var st = g.Save(); g.SetClip(area);
         string t = Tiles[Math.Clamp(theme, 0, Tiles.Length - 1)];
-        using var tile = t == null ? null : Load("skin_" + t + ".jpg");
-        if (tile != null)
+        using var wm = theme == 0 || theme == 1 ? Load(theme == 0 ? "wm_cgloss.jpg" : "wm_cmatte.jpg") : null;
+        using var tile = wm != null || t == null ? null : Load("skin_" + t + ".jpg");
+        if (wm != null)
+        {
+            // carbon as drawn on the draft: its own weave tile, laid at a fine scale; the raised surface comes after (Raise)
+            float T = Math.Max(24, MathF.Round(wm.Width * Math.Max(0.25f, U * 0.06f)));
+            using var tb = new TextureBrush(wm, WrapMode.Tile);
+            tb.ScaleTransform(T / wm.Width, T / wm.Height);
+            g.FillRectangle(tb, area);
+        }
+        else if (tile != null)
         {
             // the same surface as the camera body, at a size that keeps its grain fine on a big photo
             float T = Math.Max(64, MathF.Round(Math.Max(cw, ch) * 0.16f));
             using var tb = new TextureBrush(tile, WrapMode.Tile);
             tb.ScaleTransform(T / tile.Width, T / tile.Height);
             g.FillRectangle(tb, area);
-            if (theme == 0) using (var coat = Load("coat_gloss.png")) if (coat != null) { g.InterpolationMode = InterpolationMode.HighQualityBilinear; g.DrawImage(coat, 0, 0, cw, ch); }
         }
         else
         {
@@ -188,8 +217,10 @@ static class Mark
     {
         float W = photo.W, H = photo.H;
         bool portrait = H > W, frame = style == 2 || style == 4, steel = style == 3 || style == 4;
-        float pad = frame ? MathF.Round(Math.Min(W, H) * 0.028f * Math.Min(1.2f, scale)) : 0;
-        float barH = MathF.Round(W * (portrait ? (steel ? 0.15f : 0.13f) : (steel ? 0.10f : 0.085f)) * scale);
+        float U = Math.Min(W, H) / 100;
+        // STEEL FRAME as on the draft: a frame of 5.5 % and a bar of 16 % of the photo's short side
+        float pad = frame ? MathF.Round((steel ? U * 5.5f : Math.Min(W, H) * 0.028f) * Math.Min(1.2f, scale)) : 0;
+        float barH = MathF.Round(W * (portrait ? (steel ? 0.16f : 0.13f) : (steel ? 0.10f : 0.085f)) * scale);
         int cw = (int)(W + pad * 2), ch = (int)(H + pad + barH);
         using var pic = Engine.ToBitmap(photo);
         using var o = new Bitmap(cw, ch, PixelFormat.Format32bppArgb);
@@ -198,35 +229,44 @@ static class Mark
             g.SmoothingMode = SmoothingMode.AntiAlias;
             if (steel)
             {
-                if (frame) Material(g, new RectangleF(0, 0, cw, ch), cw, ch, theme);
-                else Material(g, new RectangleF(0, H, cw, barH), cw, ch, theme);
+                if (frame) Material(g, new RectangleF(0, 0, cw, ch), cw, ch, theme, U);
+                else Material(g, new RectangleF(0, H, cw, barH), cw, ch, theme, U);
             }
             else g.Clear(Color.Black);
+        }
+        if (steel)
+        {
+            if (frame) Raise(o, theme, new RectangleF(0, 0, cw, ch), new[] { (new RectangleF(pad, pad, W, H), frame ? MathF.Round(U * 3) : 0f), (new RectangleF(frame ? pad : MathF.Round(U * 3), pad + H + MathF.Round(barH * 0.17f), cw - (frame ? pad : MathF.Round(U * 3)) * 2, barH - MathF.Round(barH * 0.17f) * 2), (barH - MathF.Round(barH * 0.17f) * 2) / 2) }, U);
+            else Raise(o, theme, new RectangleF(0, H, cw, barH), new[] { (new RectangleF(MathF.Round(U * 3), pad + H + MathF.Round(barH * 0.17f), cw - MathF.Round(U * 3) * 2, barH - MathF.Round(barH * 0.17f) * 2), (barH - MathF.Round(barH * 0.17f) * 2) / 2) }, U);
+        }
+        using (var g = Graphics.FromImage(o))
+        {
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            float pmx = frame ? pad : MathF.Round(U * 3), pmy = MathF.Round(barH * 0.17f), pcapH = barH - pmy * 2;
+            var cap = new RectangleF(pmx, pad + H + pmy, cw - pmx * 2, pcapH);
+            float rr = frame ? MathF.Round(U * 3) : 0;
+            var win = new RectangleF(pad, pad, W, H);
             if (steel && frame)
             {
-                // a rounded window with a glass edge: hard white lip under it, the photo, a black rim, a faint light line round
-                float rr = MathF.Round(Math.Min(W, H) * 0.03f), lw = Math.Max(2, Math.Min(W, H) * 0.0016f);
-                var win = new RectangleF(pad, pad, W, H);
-                using (var lip = Round(new RectangleF(pad, pad + Math.Max(2, lw * 1.6f), W, H), rr)) using (var b = new SolidBrush(Color.FromArgb(158, 255, 255, 255))) g.FillPath(b, lip);
+                // a rounded window with a glass edge, as on the draft: hard white lip under it, a faint light line round, the photo, a black rim
+                GlassEdge(g, win, rr, U);
                 using (var wp = Round(win, rr))
                 {
                     var st = g.Save(); g.SetClip(wp); g.DrawImage(pic, pad, pad, W, H); g.Restore(st);
                 }
-                using (var rim = Round(RectangleF.Inflate(win, -lw / 2, -lw / 2), rr - lw / 2)) using (var pen = new Pen(Color.FromArgb(191, 0, 0, 0), lw)) g.DrawPath(pen, rim);
-                using (var ln = Round(RectangleF.Inflate(win, lw * 0.8f, lw * 0.8f), rr + lw * 0.8f)) using (var pen = new Pen(Color.FromArgb(56, 255, 255, 255), Math.Max(1, lw * 0.6f))) g.DrawPath(pen, ln);
+                using (var rim = Round(RectangleF.Inflate(win, -0.5f, -0.5f), rr - 0.5f)) using (var pen = new Pen(Color.FromArgb(191, 0, 0, 0), Math.Max(1, U * 0.15f))) g.DrawPath(pen, rim);
             }
             else g.DrawImage(pic, pad, pad, W, H);
             float barY = pad + H;
             if (steel)
             {
-                float mx = frame ? pad : MathF.Round(W * 0.018f), my = MathF.Round(barH * 0.16f), capH = barH - my * 2;
-                var cap = new RectangleF(mx, barY + my, cw - mx * 2, capH);
-                using (var lip = Round(new RectangleF(cap.X, cap.Y + Math.Max(2, capH * 0.03f), cap.Width, cap.Height), capH / 2)) using (var b = new SolidBrush(Color.FromArgb(191, 255, 255, 255))) g.FillPath(b, lip);
+                float mx = pmx, my = pmy, capH = pcapH;
+                GlassEdge(g, cap, capH / 2, U);
                 using (var glass = Round(cap, capH / 2))
                 {
                     using (var b = new SolidBrush(Color.FromArgb(5, 5, 5))) g.FillPath(b, glass);
                     var st = g.Save(); g.SetClip(glass);
-                    Text(g, new RectangleF(mx + capH * 0.5f, barY + my, cw - mx * 2 - capH, capH), info, 0.62f, true);
+                    Text(g, new RectangleF(mx + capH * 0.5f, barY + my, cw - mx * 2 - capH, capH), info, 0.62f, true, cap);
                     g.Restore(st);
                 }
             }
@@ -239,7 +279,15 @@ static class Mark
         return Engine.FromBitmap(o);
     }
 
-    static void Text(Graphics g, RectangleF a, Info info, float frac, bool grid)
+    /// Glass edge as on the camera's displays: a hard white lip under it, a faint light line round.
+    static void GlassEdge(Graphics g, RectangleF r, float rad, float U)
+    {
+        float lip = Math.Max(1.5f, U * 0.25f);
+        using (var p = Round(new RectangleF(r.X, r.Y + lip, r.Width, r.Height), rad)) using (var b = new SolidBrush(Color.FromArgb(158, 255, 255, 255))) g.FillPath(b, p);
+        using (var p = Round(RectangleF.Inflate(r, 0.5f, 0.5f), rad + 0.5f)) using (var pen = new Pen(Color.FromArgb(71, 255, 255, 255), Math.Max(0.8f, U * 0.12f))) g.DrawPath(pen, p);
+    }
+
+    static void Text(Graphics g, RectangleF a, Info info, float frac, bool grid, RectangleF? cap = null)
     {
         string line2 = info.Look + " • " + info.Date;
         float left = Math.Max(Name.Length * 6 * 1.5f, Sub.Length * 6), right = Math.Max(info.Line1.Length, line2.Length) * 6;
@@ -248,9 +296,13 @@ static class Mark
         if (grid)
             using (var b = new SolidBrush(Color.FromArgb(14, 255, 255, 255)))
             {
-                float r = p * 0.18f;
+                float r = p * 0.18f, x0 = cap?.X ?? a.X - a.Height * 0.3f, x1 = cap?.Right ?? a.Right + a.Height * 0.3f;
                 for (float y = a.Y + p / 2; y < a.Bottom; y += p)
-                    for (float x = a.X - a.Height * 0.3f; x < a.Right + a.Height * 0.3f; x += p) g.FillEllipse(b, x - r, y - r, r * 2, r * 2);
+                    for (float x = x0; x < x1; x += p) g.FillEllipse(b, x - r, y - r, r * 2, r * 2);
+                // a shadow along the top of the display (its glass is set in)
+                if (cap is RectangleF c && c.Height > 1)
+                    using (var sh = new LinearGradientBrush(new PointF(0, c.Y - 0.5f), new PointF(0, c.Y + c.Height * 0.35f), Color.FromArgb(153, 0, 0, 0), Color.FromArgb(0, 0, 0, 0)))
+                        g.FillRectangle(sh, c.X, c.Y, c.Width, c.Height * 0.35f);
             }
         var white = Color.FromArgb(242, 242, 242); var grey = Color.FromArgb(140, 140, 140); var red = Color.FromArgb(255, 46, 46);
         float lh = 7 * 1.5f * p + 3 * p + 7 * p, ly = a.Y + (a.Height - lh) / 2;

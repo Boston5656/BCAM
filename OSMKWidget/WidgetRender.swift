@@ -181,11 +181,21 @@ enum WidgetRender {
         let all = CGRect(x: 0, y: 0, width: W, height: H), outer = CGPath(roundedRect: all, cornerWidth: R, cornerHeight: R, transform: nil)
         ctx.saveGState(); ctx.addPath(outer); ctx.clip()
         let shell = P.cfg.shell
-        if shell.carbon, let tile = bundled(shell == .carbonMatte ? "skin_cmatte" : "skin_carbon", "jpg") {
+        // as on the STEEL FRAME watermark draft: U is one hundredth of the photo's side, so the frame (M) is 5.5 U
+        let U = M / 5.5
+        let win = CGRect(x: M, y: M, width: W - 2 * M, height: H - 2 * M - PILL - GAP), wr = R - M
+        let pill = CGRect(x: M, y: H - M - PILL, width: W - 2 * M, height: PILL), pr = PILL / 2
+        if shell.carbon, let tile = bundled(shell == .carbonMatte ? "wm_cmatte" : "wm_cgloss", "jpg") {
+            let T = max(16, Double(tile.width) * max(0.25, U * 0.06))
             ctx.saveGState(); ctx.translateBy(x: 0, y: H); ctx.scaleBy(x: 1, y: -1)
-            ctx.draw(tile, in: CGRect(x: 0, y: 0, width: 128, height: 128), byTiling: true)
+            ctx.draw(tile, in: CGRect(x: 0, y: H - T, width: T, height: T), byTiling: true)
             ctx.restoreGState()
-            if shell == .carbonGloss, let coat = bundled("coat_gloss", "png") { ctx.interpolationQuality = .high; drawUp(ctx, coat, all) }
+            // the raised carbon (CoatCore.c): rolls down at the edge and into the photo window and the pill; gloss mirrors a studio
+            if let base = ctx.data {
+                let k = scale, px = base.assumingMemoryBound(to: UInt8.self), st = Int32(ctx.bytesPerRow), w = Int32(ctx.width), h = Int32(ctx.height)
+                let hs: [Float] = [win.minX, win.minY, win.width, win.height, CGFloat(wr), pill.minX, pill.minY, pill.width, pill.height, CGFloat(pr)].map { Float($0 * k) }
+                bc_coat(px, st, w, h, 0, h, 0, 0, Float(W * k), Float(H * k), Float(R * k), hs, 2, Float(U * k), shell == .carbonGloss ? 1 : 0)
+            }
         } else {
             let c = WColour(hex: Shell.colours(P.cfg)[0])
             ctx.setFillColor(red: c.r, green: c.g, blue: c.b, alpha: 1); ctx.fill(all)
@@ -211,7 +221,6 @@ enum WidgetRender {
             ctx.addPath(CGPath(roundedRect: r.insetBy(dx: -0.5, dy: -0.5), cornerWidth: rad + 0.5, cornerHeight: rad + 0.5, transform: nil)); ctx.strokePath()
         }
         // photo window
-        let win = CGRect(x: M, y: M, width: W - 2 * M, height: H - 2 * M - PILL - GAP), wr = R - M
         glassEdge(win, wr)
         ctx.saveGState(); ctx.addPath(CGPath(roundedRect: win, cornerWidth: wr, cornerHeight: wr, transform: nil)); ctx.clip()
         if let img = P.photo?.0 {
@@ -222,7 +231,6 @@ enum WidgetRender {
         ctx.setLineWidth(1); ctx.setStrokeColor(gray: 0, alpha: 0.75)
         ctx.addPath(CGPath(roundedRect: win.insetBy(dx: 0.5, dy: 0.5), cornerWidth: wr - 0.5, cornerHeight: wr - 0.5, transform: nil)); ctx.strokePath()
         // info pill: black glass with its dot grid
-        let pill = CGRect(x: M, y: H - M - PILL, width: W - 2 * M, height: PILL), pr = PILL / 2
         glassEdge(pill, pr)
         let pp = CGPath(roundedRect: pill, cornerWidth: pr, cornerHeight: pr, transform: nil)
         ctx.setFillColor(gray: 0, alpha: 1); ctx.addPath(pp); ctx.fillPath()
@@ -230,6 +238,10 @@ enum WidgetRender {
         let dots = CGMutablePath(); var yy = Double(pill.minY) + 0.5
         while yy < Double(pill.maxY) { var xx = Double(pill.minX) + 0.5; while xx < Double(pill.maxX) { dots.addEllipse(in: CGRect(x: xx - 0.17, y: yy - 0.17, width: 0.34, height: 0.34)); xx += 1 }; yy += 1 }
         ctx.setFillColor(gray: 0.094, alpha: 1); ctx.addPath(dots); ctx.fillPath()
+        // a shadow along the top of the pill (its glass is set in), as on the draft
+        if let g = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: [CGColor(gray: 0, alpha: 0.6), CGColor(gray: 0, alpha: 0)] as CFArray, locations: [0, 1]) {
+            ctx.drawLinearGradient(g, start: CGPoint(x: 0, y: pill.minY), end: CGPoint(x: 0, y: pill.minY + pill.height * 0.35), options: [])
+        }
         ctx.restoreGState()
         ctx.setLineWidth(1); ctx.setStrokeColor(gray: 0, alpha: 0.7)
         ctx.addPath(CGPath(roundedRect: pill.insetBy(dx: 0.5, dy: 0.5), cornerWidth: pr - 0.5, cornerHeight: pr - 0.5, transform: nil)); ctx.strokePath()
@@ -243,18 +255,23 @@ enum WidgetRender {
             let w = CTLineGetTypographicBounds(line, nil, nil, nil)
             ctx.saveGState(); ctx.textMatrix = .identity
             ctx.translateBy(x: right ? x - w : x, y: base); ctx.scaleBy(x: 1, y: -1)
-            CTLineDraw(line, ctx); ctx.restoreGState()
+            // lit like an LED: a soft glow of its own colour round the dots, then the dots twice so the thin ones read
+            ctx.setShadow(offset: .zero, blur: 2.2, color: CGColor(red: c.r, green: c.g, blue: c.b, alpha: 0.7))
+            CTLineDraw(line, ctx)
+            ctx.setShadow(offset: .zero, blur: 0, color: nil)
+            ctx.textPosition = .zero; CTLineDraw(line, ctx)
+            ctx.restoreGState()
         }
         let cy = Double(pill.midY), lx = Double(pill.minX) + 14, rx = Double(pill.maxX) - 14
-        let cream = WColour(r: 246 / 255, g: 236 / 255, b: 214 / 255)
-        put("OSUMIKA", 11, cream, lx, cy - 1, right: false)
-        put("カメラシステム", 7.5, WColour(r: 0.67, g: 0.67, b: 0.67), lx, cy + 9, right: false)
+        let cream = WColour(r: 1, g: 248 / 255, b: 232 / 255), soft = WColour(r: 0.84, g: 0.84, b: 0.82)
+        put("OSUMIKA", 11.5, cream, lx, cy - 1, right: false)
+        put("カメラシステム", 8, soft, lx, cy + 9, right: false)
         if P.photo == nil {
-            put("SHOOT A PHOTO IN OSUMIKA", 8.5, P.grey, rx, cy + 3, right: true)
+            put("SHOOT A PHOTO IN OSUMIKA", 9, soft, rx, cy + 3, right: true)
         } else {
-            put((i["meta"] ?? "").uppercased(), 8.5, cream, rx, cy - 1, right: true)
+            put((i["meta"] ?? "").uppercased(), 9, cream, rx, cy - 1, right: true)
             let look = (i["look"] ?? "").uppercased(), when = ((i["date"] ?? "") + " " + (i["time"] ?? "")).uppercased()
-            put(look.isEmpty ? when : look + " · " + when, 7.5, P.red, rx, cy + 9, right: true)
+            put(look.isEmpty ? when : look + " · " + when, 8, WColour(r: 1, g: 0.33, b: 0.28), rx, cy + 9, right: true)
         }
     }
 

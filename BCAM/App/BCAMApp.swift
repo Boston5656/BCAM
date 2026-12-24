@@ -40,7 +40,7 @@ struct RootView: View {
     @StateObject private var cam = CameraModel()
     @StateObject private var grip = RetroBar()
     @State private var sound = CameraSound()
-    @State private var asking = !Permit.asked                 // first start: what we need and why, before anything runs
+    @State private var asking = !Permit.asked && !Mac.on      // first start: what we need and why, before anything runs (not on a Mac: no camera)
     @State private var showSplash = true
     @Environment(\.scenePhase) private var phase
     @State private var crash = UserDefaults.standard.string(forKey: "bcam.crash")
@@ -51,6 +51,7 @@ struct RootView: View {
             Group {
                 if cam.restClosed { Color.black }                  // the case is shut: nothing is drawn behind it
                 else if let e = cam.edit { EditScreen(m: e).id(ObjectIdentifier(e)) }
+                else if Mac.on { MacHome(cam: cam) }                // Safelight for Mac: no camera, straight to editing
                 else if cam.uiMode == "PHONE" { PhoneScreen(cam: cam) } else { CameraScreen(cam: cam, grip: grip) }
             }
                 .id(cam.skinTick)                     // rebuild with the new body / dot colours
@@ -106,6 +107,7 @@ struct RootView: View {
     }
 
     private func begin() {
+        if Mac.on { return }                                // a Mac: no camera, no grip, no heat watch
         cam.start()
         grip.start()
         sound.attach(cam)

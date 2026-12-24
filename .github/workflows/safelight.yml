@@ -2,7 +2,7 @@ name: Safelight for Windows
 on:
   push:
     branches: [main]
-    paths: ['safelight-pc/**', 'BCAM/Edit/EditCore.*', 'BCAM/Edit/MaskCore.*', 'BCAM/LUTs/**', 'BCAM/Sounds/**', 'BCAM/Skins/**', '.github/workflows/safelight.yml']
+    paths: ['safelight-pc/**', 'BCAM/Edit/EditCore.*', 'BCAM/Edit/MaskCore.*', 'BCAM/Shared/CoatCore.*', 'BCAM/LUTs/**', 'BCAM/Sounds/**', 'BCAM/Skins/**', '.github/workflows/safelight.yml']
   workflow_dispatch:
 permissions:
   contents: write
@@ -19,7 +19,7 @@ jobs:
           arch: x64
       - name: Colour core (same C as the iPhone)
         shell: cmd
-        run: cl /nologo /O2 /std:c11 /LD BCAM\Edit\EditCore.c BCAM\Edit\MaskCore.c /Fe:osmk_core.dll /link /EXPORT:bc_edit_cube /EXPORT:bc_edit_curve /EXPORT:bc_edit_curve_free /EXPORT:bc_mask /EXPORT:bc_mask_at /EXPORT:bc_snap /EXPORT:bc_range_at /EXPORT:bc_range_cube /EXPORT:bc_range_apply
+        run: cl /nologo /O2 /std:c11 /LD BCAM\Edit\EditCore.c BCAM\Edit\MaskCore.c BCAM\Shared\CoatCore.c /Fe:osmk_core.dll /link /EXPORT:bc_edit_cube /EXPORT:bc_edit_curve /EXPORT:bc_edit_curve_free /EXPORT:bc_mask /EXPORT:bc_mask_at /EXPORT:bc_snap /EXPORT:bc_range_at /EXPORT:bc_range_cube /EXPORT:bc_range_apply /EXPORT:bc_coat
       - name: Build Safelight.exe
         shell: pwsh
         run: |

@@ -13,7 +13,7 @@ struct EHit {
 
 /// Lays out (and draws) the adjusters of the chosen tool: what is where, for drawing and for the finger.
 struct EPanel {
-    static let headH: CGFloat = 30
+    static let headH: CGFloat = 20 * EPix.q
     static let chips: [Color] = [Color(red: 1, green: 0.30, blue: 0.24), Color(red: 1, green: 0.54, blue: 0.12), Color(red: 1, green: 0.82, blue: 0.23), Color(red: 0.24, green: 1, blue: 0.48),
                                  Color(red: 0.24, green: 0.91, blue: 0.88), Color(red: 0.29, green: 0.66, blue: 1), Color(red: 0.66, green: 0.48, blue: 1), Color(red: 1, green: 0.37, blue: 0.77)]
     let m: EditModel
