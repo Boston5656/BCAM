@@ -74,16 +74,16 @@ extension MainView {
         // so CURVE, GRADING, MASK, SETTINGS... have a big screen when there are few knobs
         let n = OscKnobCount()
         var blockH: CGFloat = 0
-        if OscGrading { blockH = rest - S(118) }                   // GRADING: the big wheel knobs take the room
+        if OscPage { blockH = 0 }                                  // GRADING, CURVE: their own page takes all the room
         else if n > 0 {
             let maxCols = max(2, Int(r.width / S(100))), cols = min(n, maxCols), rows = (n + cols - 1) / cols
             let d: CGFloat = min(r.width / CGFloat(cols) * 0.86, S(104))
             blockH = CGFloat(rows) * (d + S(23)) + S(10) * CGFloat(rows - 1) + S(16)
             blockH = min(blockH, rest * 0.62)
         }
-        let modH: CGFloat = max(S(150), rest - blockH)
+        let modH: CGFloat = OscPage ? rest : max(S(150), rest - blockH)
         let module = CGRect(r.minX, menu.maxY + S(14), r.width, modH.rounded())
-        let knobs = CGRect(r.minX, module.maxY + S(8), r.width, bottom.minY - S(8) - module.maxY - S(8))
+        let knobs = CGRect(r.minX, module.maxY + S(8), r.width, max(0, bottom.minY - S(8) - module.maxY - S(8)))
         return OscLayout(run: run, menu: menu, module: module, knobs: knobs, bottom: bottom)
     }
 
@@ -151,6 +151,15 @@ extension MainView {
         for c in row.looks { let kr = row.d / 2 * 0.74; o.append((CGRect(c.x - kr, c.y - kr, kr * 2, kr * 2), kr)) }
         let lay = OscLay(barRect)
         for r in OscRunRects(lay) + OscMenuRects(lay) + OscBottomRects(lay) { o.append((r, r.height / 2)) }
+        // GRADING's wheels and CURVE's keys and graph are set into the body too
+        let pr = OscPageRect(lay)
+        if OscGrading {
+            let w = GradeWheels(pr)
+            for c in w.c { o.append((CGRect(c.x - w.d / 2, c.y - w.d / 2, w.d, w.d), w.d / 2)) }
+        } else if OscCurve {
+            for r in CurveKeys(pr) { o.append((r, r.height / 2)) }
+            o.append((CurveGraph(pr), S(18)))
+        }
         return o
     }
 
@@ -158,8 +167,9 @@ extension MainView {
     func OscBodyImage() -> CGImage? {
         let W = bounds.width, H = bounds.height
         if W < 50 || H < 50 { return oscBody }
-        let key = "\(Int(W))x\(Int(H))|\(px)|\(bodyIdx)|\(screenPct)|\(U)"
+        let key = "\(Int(W))x\(Int(H))|\(px)|\(bodyIdx)|\(screenPct)|\(U)|\(OscGrading ? "G" : OscCurve ? "C" : "-")"
         if key == oscBodyKey || key == oscBodyBusy { return oscBody }
+        if let c = oscBodyCache[key] { oscBody = c; oscBodyKey = key; return c }     // GRADING ↔ CURVE ↔ the rest, at once
         oscBodyBusy = key
         let scale = px, file = MainView.BodyFiles[bodyIdx], top = TitleH
         let gloss = file == "carbon"
@@ -194,6 +204,8 @@ extension MainView {
             out.touched()
             let img = out.image
             DispatchQueue.main.async {
+                if self.oscBodyCache.count > 8 { self.oscBodyCache.removeAll() }
+                if let img { self.oscBodyCache[key] = img }
                 guard self.oscBodyBusy == key else { return }
                 self.oscBody = img; self.oscBodyKey = key; self.oscBodyBusy = ""
                 self.needsDisplay = true
@@ -454,14 +466,12 @@ extension MainView {
             OscKey(g, kr, names[i], on: on, pitch: mp, { self.OpenGroup(gName) })
             if !on && Touched(gName) { g.fillEllipse(Lit, CGRect(kr.maxX - S(10), kr.midY - S(2.5), S(5), S(5))) }
         }
-        // the module screen
-        Bezel(g, lay.module, S(16))
+        // the module screen (GRADING and CURVE draw their own page there)
         knobPs = []
-        if OscGrading {
-            knobPs = []
-            DrawGradeModule(g, lay.module)
-            DrawGradeKnobs(g, lay.knobs)
-        } else if screen == "edit" {
+        if !OscPage { Bezel(g, lay.module, S(16)) }
+        if OscGrading { DrawGradePage(g, OscPageRect(lay)) }
+        else if OscCurve { DrawCurvePage(g, OscPageRect(lay)) }
+        else if screen == "edit" {
             DrawPanel(g, panelRect)
             let k = OscKnobKey, n = page == "tools" ? knobPs.count : 0
             if page == "tools" && (k != oscKnobFor || n != oscKnobN) {
@@ -470,7 +480,7 @@ extension MainView {
             }
         }
         else { DotsAt(g, lib ? "GALLERY • PICK A PHOTO" : "BACKUP", lay.module, 1.25, GColor(150, 150, 150)) }
-        if !OscGrading { DrawKnobs(g, lay.knobs) }
+        if !OscPage { DrawKnobs(g, lay.knobs) }
         // undo, redo, reset, screen size
         let br = OscBottomRects(lay)
         let labels = ["UNDO", "REDO", "RESET", OscNarrow(r) ? "\(screenPct)%" : "SCREEN \(screenPct)%"]
@@ -533,7 +543,16 @@ extension MainView {
         DotsAt(g, "\(files.count)", CGRect(gk.minX, gk.maxY - S(17), gk.width, S(10)), 1, GColor(110, 110, 110))
         hits.append(Hit(gk, click: { self.folderMenu = false; self.ShowScreen("library") }))
 
-        // the four LOOK knobs
+        // the four LOOK knobs (GRADING and CURVE: their own four), and the screen beside them
+        if OscPage {
+            DrawPageKnobs(g, parts)
+            let pk = parts.pk
+            guard pk.width > S(60) else { return }
+            Bezel(g, pk, S(14))
+            let pin = pk.insetBy(dx: S(3), dy: S(3))
+            if OscGrading { DrawGradeValues(g, pin) } else { DrawCurveValues(g, pin) }
+            return
+        }
         let d = parts.d, film = recipe.Look, nl = looks.count
         typealias LookKnob = (String, String, Int, Int, GColor, (Int) -> Void)
         let ks: [LookKnob] = [
@@ -629,6 +648,11 @@ extension MainView {
         guard let pr = down.P else { return }
         let def = down.Zone, mv = dx - dy
         fineAcc += (mv - fineLast) / max(1, down.Len) * CGFloat(pr.Hi - pr.Lo); fineLast = mv
+        if pr.Key.hasPrefix("~") {
+            let n = min(max(v0 + Int(fineAcc.rounded()), pr.Lo), pr.Hi)
+            if n != OscGet(pr.Key) { OscSet(pr.Key, n) }
+            return
+        }
         let n = min(max(v0 + Int(fineAcc.rounded()), pr.Lo), pr.Hi), old2 = recipe[pr.Key]
         if n == old2 { return }
         Keep()
@@ -643,6 +667,15 @@ extension MainView {
     func KnobWheel(_ pr: Param, _ d: CGFloat, _ precise: Bool) {
         knobWheel += precise ? d : d * 8
         let step = max(1, (pr.Hi - pr.Lo) / 100)
+        if pr.Key.hasPrefix("~") {
+            let few = pr.Hi - pr.Lo < 10, size: CGFloat = few ? 30 : 6
+            var n = OscGet(pr.Key)
+            while knobWheel >= size { knobWheel -= size; n += step }
+            while knobWheel <= -size { knobWheel += size; n -= step }
+            n = min(max(n, pr.Lo), pr.Hi)
+            if n != OscGet(pr.Key) { OscSet(pr.Key, n) }
+            return
+        }
         var n = recipe[pr.Key]
         while knobWheel >= 6 { knobWheel -= 6; n += step }
         while knobWheel <= -6 { knobWheel += 6; n -= step }
@@ -651,92 +684,418 @@ extension MainView {
     }
 }
 
-// MARK: - OSCILLO GRADING: two pages of knobs
-// 1 · WHEELS: three big colour-wheel knobs (SHADOW / MID / HIGH, turn = hue), a small SAT knob under each.
-// 2 · LIGHT: four big knobs (SHADOW / MID / HIGH LUM, BLEND), a small BALANCE knob under them.
+// MARK: - OSCILLO GRADING and CURVE: their own pages
+// GRADING: three round dot-matrix colour screens (SHADOW top right, MID left, HIGH bottom right); a tap or a drag inside
+// one picks its colour (angle = hue, out from the middle = amount). The screen under the photo shows the values,
+// the four knobs under the photo are LUM, SAT, BLEND and BALANCE.
+// CURVE: RGB / RED / GREEN / BLUE keys over one big dot-matrix graph; the screen under the photo shows the points,
+// the four knobs are POINT, OUT, CHANNEL and MODE (5 POINTS / FREE).
 extension MainView {
     static let GradeZones = ["SHADOW", "MID", "HIGH"]
 
-    func DrawGradeModule(_ g: Graphics, _ r: CGRect) {
-        let inner = r.insetBy(dx: S(16), dy: S(12))
-        let pages = ["WHEELS", "LIGHT"], kh = S(26)
-        // ‹ page ›
-        let prev = CGRect(inner.minX, inner.minY, S(44), kh), next = CGRect(inner.maxX - S(44), inner.minY, S(44), kh)
-        OscKey(g, prev, "←", { self.gradePage = (self.gradePage + 1) % 2; Sound.Play("tab\(self.gradePage)"); self.Invalidate() })
-        OscKey(g, next, "→", { self.gradePage = (self.gradePage + 1) % 2; Sound.Play("tab\(self.gradePage)"); self.Invalidate() })
-        let title = "GRADING  \(gradePage + 1)/2  " + pages[gradePage]
-        DotsAt(g, title, CGRect(prev.maxX, inner.minY, next.minX - prev.maxX, kh), min(1.6, (next.minX - prev.maxX - S(10)) / max(1, Dots.width(title, 1))), Lit)
-        if GradePro { DotsAt(g, "PRO WHEELS ARE ON • CLASSIC SKIN", CGRect(inner.minX, inner.minY + kh + S(4), inner.width, S(12)), 1, Red) }
-        // the three tones as lit discs, so the look reads at a glance
-        let row = CGRect(inner.minX, inner.minY + kh + S(18), inner.width, inner.maxY - (inner.minY + kh + S(18)))
-        let cw = row.width / 3, dd = min(row.height - S(16), cw * 0.5)
-        for z in 0..<3 {
-            let cx = row.minX + cw * (CGFloat(z) + 0.5), cy = row.minY + dd / 2
-            let hue = Double(recipe["\(z)GH"]) / 360, sat = Double(recipe["\(z)GS"]) / 100
-            let col = sat > 0 ? Wheel.Tone(hue, max(0.15, sat)) : GColor(40, 40, 40)
-            // a disc of dots
-            let path = CGMutablePath(), pitch: CGFloat = max(S(3), dd / 11), rad: CGFloat = dd / 2, dot: CGFloat = pitch * 0.8
-            var y: CGFloat = -rad + pitch / 2
-            while y < rad {
-                var x: CGFloat = -rad + pitch / 2
-                while x < rad {
-                    let d2: CGFloat = x * x + y * y
-                    if d2 <= rad * rad {
-                        let ex: CGFloat = cx + x - dot / 2, ey: CGFloat = cy + y - dot / 2
-                        path.addEllipse(in: CGRect(ex, ey, dot, dot))
-                    }
-                    x += pitch
+    var OscCurve: Bool { screen == "edit" && page == "tools" && group == "CURVE" }
+    /// A menu that draws its own page on the right instead of the module screen and knobs.
+    var OscPage: Bool { OscGrading || OscCurve }
+    var GradeZone: Int { Mode >= 0 && Mode < 3 ? Mode : 0 }
+
+    /// Dot text with its left edge at x, centred on cy.
+    func DotsL(_ g: Graphics, _ t: String, _ x: CGFloat, _ cy: CGFloat, _ k: CGFloat, _ c: GColor) {
+        let w: CGFloat = DotsW(t, k), h: CGFloat = 7 * k
+        DotsAt(g, t, CGRect(x, cy - h / 2, w, h), k, c)
+    }
+    func DotsW(_ t: String, _ k: CGFloat) -> CGFloat { CGFloat(max(0, Dots.points(t).1 - 1)) * k }
+
+    /// The page's room: from under the menu keys to over UNDO / REDO.
+    func OscPageRect(_ lay: OscLayout) -> CGRect { lay.module }
+
+    // MARK: GRADING · the wheels
+
+    /// Centres and diameter of the three wheels in a zigzag, as big as the room allows without touching.
+    func GradeWheels(_ r: CGRect) -> (c: [CGPoint], d: CGFloat) {
+        let gap: CGFloat = S(16), side: CGFloat = S(78)
+        var d: CGFloat = min(r.width - side, r.height)
+        var dy: CGFloat = 0
+        while d > S(60) {
+            let dx: CGFloat = r.width - d - S(10)
+            let reach: CGFloat = d + gap
+            let byGap: CGFloat = reach > dx ? (reach * reach - dx * dx).squareRoot() : 0
+            dy = max(byGap, reach / 2)
+            if 2 * dy + d + S(10) <= r.height { break }
+            d -= 2
+        }
+        let top: CGFloat = r.minY + (r.height - (2 * dy + d)) / 2 + d / 2
+        let xr: CGFloat = r.maxX - d / 2 - S(5), xl: CGFloat = r.minX + d / 2 + S(5)       // room for the lit ring
+        return ([CGPoint(xr, top), CGPoint(xl, top + dy), CGPoint(xr, top + 2 * dy)], d)
+    }
+
+    /// The colour disc of dots, drawn once for a size.
+    func WheelImage(_ d: CGFloat) -> CGImage? {
+        let n = max(8, Int((d * px).rounded()))
+        if let c = wheelImgs[n] { return c }
+        guard let bm = GBitmap(n, n, scale: px) else { return nil }
+        let g = bm.graphics, rr: CGFloat = d / 2, pitch: CGFloat = max(S(3.4), d / 44), dot: CGFloat = pitch * 0.72
+        var y: CGFloat = -rr + pitch / 2
+        while y < rr {
+            var x: CGFloat = -rr + pitch / 2
+            while x < rr {
+                let dist: CGFloat = (x * x + y * y).squareRoot()
+                if dist <= rr - dot / 2 {
+                    var h: Double = atan2(Double(-y), Double(x)) / (2 * .pi)
+                    if h < 0 { h += 1 }
+                    let c0 = Wheel.Tone(h, Double(dist / rr))
+                    g.fillEllipse(GColor(a: 220, c0), CGRect(rr + x - dot / 2, rr + y - dot / 2, dot, dot))
                 }
-                y += pitch
+                x += pitch
             }
-            g.fillPath(col, path)
-            let on = Mode == z
-            DotsAt(g, MainView.GradeZones[z], CGRect(cx - cw / 2, cy + rad + S(2), cw, S(12)), 1, on ? Lit : GColor(150, 150, 150))
-            hits.append(Hit(CGRect(cx - cw / 2, row.minY, cw, row.height), click: { self.mode["GRADING"] = z; Sound.Play("ball\(z)"); self.Invalidate() }))
+            y += pitch
+        }
+        bm.touched()
+        let img = bm.image
+        if wheelImgs.count > 12 { wheelImgs.removeAll() }
+        wheelImgs[n] = img
+        return img
+    }
+
+    func DrawGradePage(_ g: Graphics, _ r: CGRect) {
+        let (cs, d) = GradeWheels(r), R: CGFloat = d / 2, rr: CGFloat = R - S(5), ctx = g.ctx
+        if GradePro { DotsL(g, "PRO WHEELS ON • CLASSIC SKIN", r.minX + S(4), r.minY + S(6), 1, Red) }
+        for z in 0..<3 {
+            let c = cs[z], box = CGRect(c.x - R, c.y - R, d, d), on = z == GradeZone
+            // set into the body: a shadow, the white lip, pure black
+            ctx.saveGState()
+            ctx.setShadow(offset: CGSize(width: 0, height: -S(3) * px), blur: S(8) * px, color: GColor(a: 180, 0, 0, 0).cg)
+            g.fillEllipse(GColor(0, 0, 0), box)
+            ctx.restoreGState()
+            g.fillEllipse(GColor(a: 165, 255, 255, 255), box.offsetBy(dx: 0, dy: S(1.3)))
+            g.fillEllipse(GColor(0, 0, 0), box)
+            g.drawImage(WheelImage(rr * 2), CGRect(c.x - rr, c.y - rr, rr * 2, rr * 2))
+            // the pick
+            let hue: CGFloat = CGFloat(recipe["\(z)GH"]) * .pi / 180, sat: CGFloat = CGFloat(recipe["\(z)GS"]) / 100
+            let mx: CGFloat = c.x + cos(hue) * rr * sat, my: CGFloat = c.y - sin(hue) * rr * sat
+            let tone = Wheel.Tone(Double(recipe["\(z)GH"]) / 360, 1)
+            g.fillEllipse(GColor(0, 0, 0), CGRect(mx - S(9), my - S(9), S(18), S(18)))
+            g.fillEllipse(GColor(245, 245, 245), CGRect(mx - S(7), my - S(7), S(14), S(14)))
+            g.fillEllipse(sat > 0 ? tone : GColor(40, 40, 40), CGRect(mx - S(4.5), my - S(4.5), S(9), S(9)))
+            if on { g.drawEllipse(Lit, S(1.6), box.insetBy(dx: -S(4), dy: -S(4))) }
+            // the name beside the ring, level with its middle: left of the right-hand wheels, right of the middle one
+            let nm = MainView.GradeZones[z], k: CGFloat = S(1.5), nw: CGFloat = DotsW(nm, k)
+            let nx: CGFloat = z == 1 ? box.maxX + S(14) : box.minX - S(14) - nw
+            DotsL(g, nm, nx, c.y, k, on ? Lit : GColor(200, 200, 200))
+            let h = Hit(box, key: "oscwheel", kind: .Wheel)
+            h.Zone = z; h.Len = rr
+            hits.append(h)
+            let zz = z
+            hits.append(Hit(CGRect(nx - S(6), c.y - S(12), nw + S(12), S(24)), click: { self.mode["GRADING"] = zz; Sound.Play("ball\(zz)"); self.Dirty(.Panel) }))
         }
     }
 
-    func DrawGradeKnobs(_ g: Graphics, _ area: CGRect) {
-        let bigH = area.height * 0.64, smallH = area.height - bigH
-        let big = CGRect(area.minX, area.minY, area.width, bigH), small = CGRect(area.minX, big.maxY, area.width, smallH)
-        typealias K = (Param, Int, Bool)        // param, default, colour wheel
-        var bigs: [K] = [], smalls: [K] = []
-        if gradePage == 0 {
-            for z in 0..<3 {
-                bigs.append((Param(MainView.GradeZones[z], "\(z)GH", 0, 360), 0, true))
-                smalls.append((Param("SAT", "\(z)GS", 0, 100), 0, false))
+    /// A tap or a drag inside a wheel: the colour under the pointer (the middle is no colour).
+    func OscWheelAt(_ h: Hit, _ p: CGPoint) {
+        let z = h.Zone, x: Double = Double(p.x - h.R.midX), y: Double = Double(h.R.midY - p.y)
+        let dist: Double = (x * x + y * y).squareRoot() / Double(max(1, h.Len))
+        var sat = Int((min(1, dist) * 100).rounded())
+        if sat < 4 { sat = 0 }
+        let hue = sat == 0 ? 0 : (Int((atan2(y, x) * 180 / .pi).rounded()) + 360) % 360
+        let os = recipe["\(z)GS"], oh = recipe["\(z)GH"]
+        if sat == os && hue == oh { return }
+        if hue / 30 != oh / 30 || sat / 10 != os / 10 { Sound.Play("hue\(min(max(hue * 12 / 360, 0), 11))") }
+        Keep(); recipe["\(z)GS"] = sat; recipe["\(z)GH"] = hue; Changed(true)
+    }
+
+    // MARK: GRADING · under the photo
+
+    func GradeParams() -> [(Param, Int)] {
+        let z = GradeZone, nm = MainView.GradeZones[z]
+        return [(Param(nm + " LUM", "\(z)GL"), 0), (Param(nm + " SAT", "\(z)GS", 0, 100), 0), (Param("BLEND", "BLEND", 0, 100), 50), (Param("BALANCE"), 0)]
+    }
+
+    func DrawGradeValues(_ g: Graphics, _ pin: CGRect) {
+        DotsL(g, "GRADING  •  TAP A WHEEL  •  KNOBS 1-4", pin.minX + S(10), pin.minY + S(10), 1, GColor(160, 160, 160))
+        let x0: CGFloat = pin.minX + S(10), avail: CGFloat = pin.width - S(20)
+        let bw: CGFloat = min(S(130), avail * 0.22), cw: CGFloat = (avail - bw) / 3
+        let top: CGFloat = pin.minY + S(22), hgt: CGFloat = pin.maxY - S(6) - top
+        let k: CGFloat = min(S(1.5), hgt / 30), lk: CGFloat = max(0.75, k * 0.72)
+        for z in 0..<3 {
+            let cx: CGFloat = x0 + cw * CGFloat(z), on = z == GradeZone
+            let hv = recipe["\(z)GH"], sv = recipe["\(z)GS"], lv = recipe["\(z)GL"]
+            let box = CGRect(cx, top, cw - S(8), hgt)
+            if on { g.drawPath(Lit, S(1.2), RoundPath(box, S(8))) }
+            let tx: CGFloat = cx + S(6), rowH: CGFloat = (hgt - k * 9) / 3
+            DotsL(g, MainView.GradeZones[z], tx, top + S(2) + k * 3.5, k, on ? Lit : GColor(230, 230, 230))
+            let rows: [(String, String)] = [("HUE", "\(hv)°"), ("SAT", "\(sv)"), ("LUM", (lv > 0 ? "+" : "") + "\(lv)")]
+            for (q, rw) in rows.enumerated() {
+                let yy: CGFloat = top + k * 9 + rowH * (CGFloat(q) + 0.5)
+                DotsL(g, rw.0, tx, yy, lk, GColor(130, 130, 130))
+                DotsL(g, rw.1, tx + DotsW("HUE ", lk) + S(4), yy, lk * 1.2, on ? Lit : GColor(225, 225, 225))
             }
+            // the colour itself
+            let sw: CGFloat = min(box.width * 0.42, S(72)), sh: CGFloat = min(hgt * 0.45, S(30))
+            let swr = CGRect(box.maxX - sw - S(6), box.midY - sh / 2 + k * 2, sw, sh)
+            let col = sv > 0 ? Wheel.Tone(Double(hv) / 360, max(0.2, Double(sv) / 100)) : GColor(34, 34, 34)
+            if box.width > S(120) { g.fillPath(col, RoundPath(swr, S(6))) }
+            let zz = z
+            hits.append(Hit(box, click: { self.mode["GRADING"] = zz; Sound.Play("ball\(zz)"); self.Dirty(.Panel) }))
+        }
+        let bx: CGFloat = x0 + cw * 3 + S(4)
+        let more: [(String, Int)] = [("BLEND", recipe["BLEND"]), ("BALANCE", recipe["BALANCE"])]
+        for (q, m) in more.enumerated() {
+            let yy: CGFloat = top + hgt * (CGFloat(q) + 0.5) / 2
+            DotsL(g, m.0, bx, yy, lk, GColor(130, 130, 130))
+            DotsL(g, (m.0 == "BALANCE" && m.1 > 0 ? "+" : "") + "\(m.1)", bx + DotsW("BALANCE ", lk) + S(2), yy, lk * 1.2, GColor(225, 225, 225))
+        }
+    }
+
+    // MARK: CURVE · the graph
+
+    var CurveInk: GColor { [Lit, MainView.Chips[0], MainView.Chips[3], MainView.Chips[5]][min(max(Mode, 0), 3)] }
+
+    func CurveKeys(_ r: CGRect) -> [CGRect] {
+        let gap = S(8), w = (r.width - gap * 3) / 4
+        var o: [CGRect] = []
+        for i in 0..<4 { let x: CGFloat = r.minX + CGFloat(i) * (w + gap); o.append(CGRect(x, r.minY, w, S(28))) }
+        return o
+    }
+    func CurveGraph(_ r: CGRect) -> CGRect { CGRect(r.minX, r.minY + S(40), r.width, r.height - S(40)) }
+    func CurvePlot(_ gr: CGRect) -> CGRect { CGRect(gr.minX + S(22), gr.minY + S(44), gr.width - S(44), gr.height - S(44) - S(22)) }
+
+    /// The grid and the histogram as dim dots: drawn once for a size and a histogram.
+    func CurveBack(_ pl: CGRect) -> CGImage? {
+        var sum: Float = 0
+        for (i, v) in hist.enumerated() { sum += v * Float(i + 1) }
+        let key = "\(Int(pl.width))x\(Int(pl.height))|\(px)|\(U)|\(sum)"
+        if key == oscCurveBgKey, let c = oscCurveBg { return c }
+        let pitch: CGFloat = S(4), pad: CGFloat = S(3)
+        guard let bm = GBitmap(Int(((pl.width + pad * 2) * px).rounded()), Int(((pl.height + pad * 2) * px).rounded()), scale: px) else { return nil }
+        let g = bm.graphics
+        let cols = Int(pl.width / pitch), rows = Int(pl.height / pitch)
+        let gridP = CGMutablePath(), histP = CGMutablePath()
+        let gdot: CGFloat = pitch * 0.5, hdot: CGFloat = pitch * 0.62
+        for c in 0...max(1, cols) {
+            let u: CGFloat = CGFloat(c) / CGFloat(max(1, cols))
+            let bb: Double = Double(u) * 63, i = Int(bb), zf = Float(bb - Double(i))
+            let v: Float = hist[min(63, i)] * (1 - zf) + hist[min(63, i + 1)] * zf
+            let hn = Int(CGFloat(v) * CGFloat(rows) * 0.8)
+            let x: CGFloat = pad + pl.width * u
+            for rIdx in 0...max(1, rows) {
+                let y: CGFloat = pad + pl.height * CGFloat(rIdx) / CGFloat(max(1, rows))
+                let onGrid = c % max(1, cols / 4) == 0 || rIdx % max(1, rows / 4) == 0
+                if rows - rIdx <= hn { histP.addEllipse(in: CGRect(x - hdot / 2, y - hdot / 2, hdot, hdot)) }
+                else if onGrid && (c + rIdx) % 2 == 0 { gridP.addEllipse(in: CGRect(x - gdot / 2, y - gdot / 2, gdot, gdot)) }
+            }
+        }
+        g.fillPath(GColor(46, 46, 46), gridP)
+        g.fillPath(GColor(72, 72, 72), histP)
+        bm.touched()
+        oscCurveBg = bm.image; oscCurveBgKey = key
+        return oscCurveBg
+    }
+
+    func DrawCurvePage(_ g: Graphics, _ r: CGRect) {
+        let md = Mode, names = Engine.Modes("CURVE")
+        let inks: [GColor] = [GColor(242, 242, 242), MainView.Chips[0], MainView.Chips[3], MainView.Chips[5]]
+        let kr = CurveKeys(r), kp = names.map { KeyPitch($0, kr[0].size) }.min() ?? 1
+        for i in 0..<4 {
+            let ii = i
+            OscKey(g, kr[i], names[i], on: md == i, fill: inks[i], ink: i == 0 ? nil : inks[i], pitch: kp, { self.mode["CURVE"] = ii; self.Glitch("tab\(ii)") })
+        }
+        let gr = CurveGraph(r), pl = CurvePlot(gr)
+        Bezel(g, gr, S(18))
+        g.drawImage(CurveBack(pl), pl.insetBy(dx: -S(3), dy: -S(3)))
+        // the line in dots, one every few points along its length
+        let free = recipe.IsFree(md), fin = recipe.FreeInput(md)
+        let five = Engine.Points.map { Float(recipe["\(md)C\($0)"]) }
+        func Y(_ u: CGFloat) -> CGFloat {
+            let x = Float(min(max(u, 0), 1))
+            let v: Float = free ? Core.CurveFree(fin, x) : Core.Curve(five, x)
+            return pl.minY + (1 - CGFloat(min(max(v, 0), 1))) * pl.height
+        }
+        let ink = CurveInk, line = CGMutablePath(), pitch: CGFloat = S(4), dot: CGFloat = S(3.8)
+        var lx: CGFloat = pl.minX, ly: CGFloat = Y(0), acc: CGFloat = 0
+        line.addEllipse(in: CGRect(lx - dot / 2, ly - dot / 2, dot, dot))
+        let steps = Int(pl.width * 2)
+        for s in 1...max(2, steps) {
+            let u: CGFloat = CGFloat(s) / CGFloat(max(2, steps))
+            let x: CGFloat = pl.minX + u * pl.width, y: CGFloat = Y(u)
+            acc += ((x - lx) * (x - lx) + (y - ly) * (y - ly)).squareRoot(); lx = x; ly = y
+            if acc >= pitch { acc = 0; line.addEllipse(in: CGRect(x - dot / 2, y - dot / 2, dot, dot)) }
+        }
+        g.fillPath(ink, line)
+        // the points
+        var spots: [(CGPoint, Bool)] = []
+        if free {
+            for (k, q) in recipe.FreePoints(md).enumerated() { spots.append((CGPoint(pl.minX + q.x * pl.width, pl.minY + (1 - q.y) * pl.height), k == freeSel)) }
         } else {
-            for z in 0..<3 { bigs.append((Param(MainView.GradeZones[z] + " LUM", "\(z)GL"), 0, false)) }
-            bigs.append((Param("BLEND", "BLEND", 0, 100), 50, false))
-            smalls.append((Param("BALANCE"), 0, false))
+            for i in 0..<5 { let u: CGFloat = CGFloat(i) / 4; spots.append((CGPoint(pl.minX + u * pl.width, Y(u)), i == point)) }
         }
-        let labH = S(19)
-        func Row(_ ks: [K], _ r: CGRect, _ dMax: CGFloat, cols: Int) {
-            let cw = r.width / CGFloat(cols)
-            let d = max(S(30), min(cw * 0.88, r.height - labH - S(6), dMax))
-            let x0 = r.minX + (r.width - cw * CGFloat(ks.count)) / 2
-            for (i, k) in ks.enumerated() {
-                let (p, def, wheel) = k
-                let cx: CGFloat = x0 + cw * (CGFloat(i) + 0.5)
-                let top: CGFloat = r.minY + (r.height - d - labH) / 2
-                let c = CGPoint(cx, top + d / 2), v = recipe[p.Key]
-                let span: CGFloat = CGFloat(max(1, p.Hi - p.Lo))
-                let frac = CGFloat(v - p.Lo) / span
-                let z = Int(String(p.Key.prefix(1))) ?? -1
-                let sat = z >= 0 ? Double(recipe["\(z)GS"]) / 100 : 0
-                let acc: GColor = wheel ? Wheel.Tone(Double(frac), 1) : Lit
-                let moved = wheel ? sat > 0 : v != def
-                let val = wheel ? "\(v)°" : MainView.ValueText(p, v)
-                DrawKnob(g, c, d, p.Name, val, frac, moved, acc, zero: CGFloat(def - p.Lo) / span, hueRing: wheel)
-                let sel = z >= 0 && z == Mode && gradePage == 0 && wheel
-                NamePill(g, c.x, top + d + S(3), p.Name, sel ? Lit : (moved ? acc : GColor(200, 200, 200)), cw - S(4))
-                let h = Hit(CGRect(c.x - d / 2, c.y - d / 2, d, d), key: p.Key, kind: .Knob)
-                h.P = p; h.Zone = def; h.Len = wheel ? S(320) : S(220)
-                hits.append(h)
+        for (c, on) in spots {
+            if on {
+                g.fillEllipse(GColor(0, 0, 0), CGRect(c.x - S(8), c.y - S(8), S(16), S(16)))
+                g.drawEllipse(GColor(245, 245, 245), S(1.6), CGRect(c.x - S(7), c.y - S(7), S(14), S(14)))
+                g.fillEllipse(GColor(245, 245, 245), CGRect(c.x - S(2.4), c.y - S(2.4), S(4.8), S(4.8)))
+            } else {
+                g.fillEllipse(GColor(0, 0, 0), CGRect(c.x - S(5), c.y - S(5), S(10), S(10)))
+                g.fillEllipse(ink, CGRect(c.x - S(3.6), c.y - S(3.6), S(7.2), S(7.2)))
             }
         }
-        Row(bigs, big, S(150), cols: max(3, bigs.count))
-        Row(smalls, small, S(84), cols: max(3, bigs.count))
+        let gh = Hit(pl.insetBy(dx: -S(12), dy: 0), kind: .Curve)
+        gh.Zone = Int(S(12).rounded()); gh.Len = pl.height
+        hits.append(gh)
+        // over the graph: the point being moved, FREE and RESET
+        let k: CGFloat = S(1.4), hy: CGFloat = gr.minY + S(23)
+        DotsL(g, CurveHead(), gr.minX + S(20), hy, k, Lit)
+        let pk: CGFloat = S(1.3)
+        var xr: CGFloat = gr.maxX - S(18)
+        let pills: [(String, Bool, () -> Void)] = [
+            ("RESET", false, { let m = md; self.Step("zero") { for p in Engine.Points { self.recipe.V.removeValue(forKey: "\(m)C\(p)") }; self.recipe.SetFree(m, []) } }),
+            ("FREE", free, { self.ToggleFree() })]
+        for (t, lit, a) in pills {
+            let w: CGFloat = DotsW(t, pk) + S(18), pr = CGRect(xr - w, hy - S(9), w, S(18))
+            if lit { g.fillPath(Lit, RoundPath(pr, S(9))) } else { g.drawPath(GColor(120, 120, 120), S(1), RoundPath(pr, S(9))) }
+            DotsAt(g, t, pr, pk, lit ? GColor(10, 10, 10) : GColor(220, 220, 220))
+            hits.append(Hit(pr.insetBy(dx: -S(3), dy: -S(4)), click: a))
+            xr = pr.minX - S(8)
+        }
+    }
+
+    /// "MID  128 → 141": the point being moved, in and out of 255.
+    func CurveHead() -> String {
+        let md = Mode
+        if recipe.IsFree(md) {
+            let q = recipe.FreePoints(md)
+            if q.isEmpty { return "FREE" }
+            let i = min(max(freeSel, 0), q.count - 1)
+            return "POINT \(i + 1)  \(Int((q[i].x * 255).rounded())) → \(Int((q[i].y * 255).rounded()))"
+        }
+        let i = min(max(point, 0), 4)
+        return "\(Engine.Points[i])  \(CurveIn(i)) → \(CurveOut(md, i))"
+    }
+    func CurveIn(_ i: Int) -> Int { Int((Double(i) / 4 * 255).rounded()) }
+    func CurveOut(_ md: Int, _ i: Int) -> Int {
+        let five = Engine.Points.map { Float(recipe["\(md)C\($0)"]) }
+        return Int((Double(min(max(Core.Curve(five, Float(i) / 4), 0), 1)) * 255).rounded())
+    }
+
+    // MARK: CURVE · under the photo
+
+    func DrawCurveValues(_ g: Graphics, _ pin: CGRect) {
+        let md = Mode, chan = Engine.Modes("CURVE")[min(max(md, 0), 3)], free = recipe.IsFree(md)
+        DotsL(g, "CURVE  •  " + chan + (free ? "  •  FREE  •  CLICK TO ADD  •  DOUBLE-CLICK TO REMOVE" : "  •  DRAG A POINT  •  KNOBS 1-4"), pin.minX + S(10), pin.minY + S(10), 1, GColor(160, 160, 160))
+        let x0: CGFloat = pin.minX + S(10), avail: CGFloat = pin.width - S(20)
+        let top: CGFloat = pin.minY + S(22), hgt: CGFloat = pin.maxY - S(6) - top
+        let k: CGFloat = min(S(1.5), hgt / 30), lk: CGFloat = max(0.75, k * 0.78)
+        if free {
+            let q = recipe.FreePoints(md), n = q.count
+            let cw: CGFloat = avail / CGFloat(max(5, min(n, 8)))
+            let first = max(0, min(freeSel - 3, n - 8))
+            for j in 0..<min(n, 8) {
+                let i = first + j, on = i == freeSel, cx: CGFloat = x0 + cw * CGFloat(j)
+                let box = CGRect(cx, top, cw - S(8), hgt)
+                if on { g.drawPath(Lit, S(1.2), RoundPath(box, S(8))) }
+                CurveCell(g, box, "POINT \(i + 1)", Int((q[i].x * 255).rounded()), Int((q[i].y * 255).rounded()), on, k, lk)
+                let ii = i
+                hits.append(Hit(box, click: { self.freeSel = ii; Sound.Play("point\(ii % 5)"); self.Dirty(.Panel) }))
+            }
+            return
+        }
+        let cw: CGFloat = avail / 5
+        for i in 0..<5 {
+            let on = i == point, cx: CGFloat = x0 + cw * CGFloat(i)
+            let box = CGRect(cx, top, cw - S(8), hgt)
+            if on { g.drawPath(Lit, S(1.2), RoundPath(box, S(8))) }
+            CurveCell(g, box, Engine.Points[i], CurveIn(i), CurveOut(md, i), on, k, lk)
+            let ii = i
+            hits.append(Hit(box, click: { self.point = ii; Sound.Play("point\(ii)"); self.Dirty(.Panel) }))
+        }
+    }
+
+    func CurveCell(_ g: Graphics, _ box: CGRect, _ name: String, _ vin: Int, _ vout: Int, _ on: Bool, _ k: CGFloat, _ lk: CGFloat) {
+        let tx: CGFloat = box.minX + S(6), rowH: CGFloat = (box.height - k * 9) / 2
+        DotsL(g, name, tx, box.minY + S(2) + k * 3.5, min(k, (box.width - S(10)) / max(1, DotsW(name, 1))), on ? Lit : GColor(230, 230, 230))
+        let rows: [(String, Int)] = [("IN", vin), ("OUT", vout)]
+        for (q, rw) in rows.enumerated() {
+            let yy: CGFloat = box.minY + k * 9 + rowH * (CGFloat(q) + 0.5)
+            DotsL(g, rw.0, tx, yy, lk, GColor(130, 130, 130))
+            DotsL(g, "\(rw.1)", tx + DotsW("OUT ", lk) + S(4), yy, lk * 1.2, on ? Lit : GColor(225, 225, 225))
+        }
+    }
+
+    // MARK: the four knobs under the photo on these pages
+
+    /// Knobs with a key that starts "~" are not in the recipe: they pick (a point, a channel, the mode) or move a FREE point.
+    func CurveKnobs() -> [(Param, Int, String)] {
+        let md = Mode, free = recipe.IsFree(md)
+        let n = free ? max(1, recipe.FreePoints(md).count) : 5
+        let pt: (Param, Int, String) = (Param("POINT", "~CPOINT", 0, max(1, n - 1)), -1, free ? "\(min(freeSel, n - 1) + 1)" : Engine.Points[min(max(point, 0), 4)])
+        let out: (Param, Int, String) = free
+            ? (Param("OUT", "~FREEOUT", 0, 255), -1, "\(OscGet("~FREEOUT"))")
+            : (Param("OUT", "\(md)C\(Engine.Points[min(max(point, 0), 4)])"), 0, "")
+        let ch: (Param, Int, String) = (Param("CHANNEL", "~CCHAN", 0, 3), -1, Engine.Modes("CURVE")[min(max(md, 0), 3)])
+        let mo: (Param, Int, String) = (Param("MODE", "~CMODE", 0, 1), -1, free ? "FREE" : "5 PT")
+        return [pt, out, ch, mo]
+    }
+
+    func DrawPageKnobs(_ g: Graphics, _ parts: (gk: CGRect, pk: CGRect, looks: [CGPoint], d: CGFloat, cw: CGFloat)) {
+        let d = parts.d
+        var ks: [(Param, Int, String)] = []
+        if OscGrading { ks = GradeParams().map { ($0.0, $0.1, "") } } else { ks = CurveKnobs() }
+        for (i, k) in ks.enumerated() where i < parts.looks.count {
+            let (p, def, label) = k, c = parts.looks[i], pseudo = p.Key.hasPrefix("~")
+            let v = pseudo ? OscGet(p.Key) : recipe[p.Key]
+            let span = CGFloat(max(1, p.Hi - p.Lo))
+            let moved = pseudo ? true : v != def
+            let shown = label.isEmpty ? MainView.ValueText(p, v) : label
+            DrawKnob(g, c, d, p.Name, shown, CGFloat(v - p.Lo) / span, moved, Lit, zero: pseudo ? 0 : CGFloat(def - p.Lo) / span)
+            NamePill(g, c.x, c.y + d / 2 + S(2), "\(i + 1) \(p.Name)", moved ? Lit : GColor(200, 200, 200), parts.cw - S(4))
+            let h = Hit(CGRect(c.x - d / 2, c.y - d / 2, d, d), key: p.Key, kind: .Knob)
+            h.P = p; h.Zone = pseudo ? v : def; h.Len = S(220)
+            if pseudo { h.Right = { self.OscBackKnob(p) } }
+            hits.append(h)
+        }
+    }
+
+    func OscGet(_ k: String) -> Int {
+        let md = Mode
+        switch k {
+        case "~CPOINT": return recipe.IsFree(md) ? freeSel : point
+        case "~CCHAN": return md
+        case "~CMODE": return recipe.IsFree(md) ? 1 : 0
+        case "~FREEOUT":
+            let q = recipe.FreePoints(md)
+            if q.isEmpty { return 0 }
+            return Int((q[min(max(freeSel, 0), q.count - 1)].y * 255).rounded())
+        default: return recipe[k]
+        }
+    }
+
+    /// Turns a knob that is not in the recipe.
+    func OscSet(_ k: String, _ n: Int) {
+        let md = Mode
+        switch k {
+        case "~CPOINT":
+            if recipe.IsFree(md) { freeSel = n } else { point = n }
+            Sound.Play("point\(n % 5)"); Dirty(.Panel)
+        case "~CCHAN": mode["CURVE"] = n; Glitch("tab\(n)")
+        case "~CMODE": if n != OscGet(k) { ToggleFree() }
+        case "~FREEOUT":
+            var q = recipe.FreePoints(md)
+            if q.isEmpty { return }
+            let i = min(max(freeSel, 0), q.count - 1)
+            q[i] = CGPoint(x: q[i].x, y: CGFloat(n) / 255)
+            if n % 8 == 0 { Sound.Step(Double(n) / 255) }
+            Keep(); recipe.SetFree(md, q); Changed(true)
+        default: break
+        }
+    }
+
+    /// A click on a picking knob: the next one round.
+    func OscClickKnob(_ p: Param) {
+        if p.Key == "~FREEOUT" { return }
+        let cur = OscGet(p.Key)
+        OscSet(p.Key, cur >= p.Hi ? p.Lo : cur + 1)
+    }
+    func OscBackKnob(_ p: Param) {
+        if p.Key == "~FREEOUT" { return }
+        let cur = OscGet(p.Key)
+        OscSet(p.Key, cur <= p.Lo ? p.Hi : cur - 1)
     }
 }

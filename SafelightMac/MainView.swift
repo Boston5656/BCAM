@@ -34,7 +34,7 @@ final class MainView: NSView, PHPickerViewControllerDelegate {
     // the DYNAMIC intro (Intro.swift)
     var introAt: Date? = Date(), introBm: GBitmap?
     let introLayer = CALayer(), introPour = PourFrame()
-    var oscBody: CGImage?, oscBodyKey = "", oscBodyBusy = "", knobBodies: [Int: CGImage] = [:], oscKnobFor = "", oscKnobN = 6, gradePage = 0
+    var oscBody: CGImage?, oscBodyKey = "", oscBodyBusy = "", knobBodies: [Int: CGImage] = [:], oscBodyCache: [String: CGImage] = [:], wheelImgs: [Int: CGImage] = [:], oscCurveBg: CGImage?, oscCurveBgKey = "", oscKnobFor = "", oscKnobN = 6, gradePage = 0
 
     let store = Store.Load()
     var looks: [Look] = []
@@ -2485,7 +2485,7 @@ final class MainView: NSView, PHPickerViewControllerDelegate {
         scroll0 = h?.Key == "lut" || h?.Key == "hlut" ? lutScroll : h?.Key == "strip" || h?.Key == "hstrip" ? stripTarget : h?.Key == "lib" ? libTarget : panelTarget
         guard let h, !right else { return }
         switch h.Kind {
-        case .Slider, .Knob: v0 = recipe[h.P!.Key]; fineAcc = 0; fineLast = 0; fineNow = 1
+        case .Slider, .Knob: v0 = h.P!.Key.hasPrefix("~") ? OscGet(h.P!.Key) : recipe[h.P!.Key]; fineAcc = 0; fineLast = 0; fineNow = 1
         case .Curve where recipe.IsFree(Mode):
             let side = CGFloat(h.Zone), wdt = h.R.width, plotTop = h.R.minY + (h.R.height - h.Len) / 2
             let u = (p.x - h.R.minX - side) / max(1, wdt - side * 2), w = 1 - (p.y - plotTop) / max(1, h.Len)
@@ -2504,6 +2504,7 @@ final class MainView: NSView, PHPickerViewControllerDelegate {
         case .Wheel:
             if Mode != h.Zone { mode["GRADING"] = h.Zone; Sound.Play("ball\(h.Zone % 3)"); Dirty(.Panel) }
             v0 = recipe["\(h.Zone)GS"]; a0 = recipe["\(h.Zone)GH"]
+            if h.Key == "oscwheel" { OscWheelAt(h, p) }           // OSCILLO: the colour right under the pointer
         case .Crop: CropGrab(p)
         case .Photo:
             pan0 = pan
@@ -2617,6 +2618,7 @@ final class MainView: NSView, PHPickerViewControllerDelegate {
             Keep()
             if n == 0 { Sound.Play("zero") } else if (n + 100) / 5 != (old2 + 100) / 5 { Sound.Play("line\(min(max((n + 100) * 12 / 201, 0), 11))") }
             recipe[k] = n; Changed(true)
+        case .Wheel where down.Key == "oscwheel": OscWheelAt(down, p)
         case .Wheel:
             let z = down.Zone, a = Double(a0) * .pi / 180, rr = Double(v0) / 100
             let x = cos(a) * rr + Double(dx / down.Len), y = sin(a) * rr - Double(dy / down.Len)
@@ -2659,6 +2661,7 @@ final class MainView: NSView, PHPickerViewControllerDelegate {
         switch h.Kind {
         case .Key:
             if let c = h.Click { if h.Key != "head" && h.Key != "bar" && h.Key != "caption" { Sound.Play("tap") }; c() }
+        case .Knob where h.P?.Key.hasPrefix("~") == true: OscClickKnob(h.P!)
         case .Slider, .Knob:
             if let pr = h.P, IsDouble(pr.Key), recipe[pr.Key] != h.Zone { let k = pr.Key, d = h.Zone; Step("zero") { recipe[k] = d } }
         case .Curve where recipe.IsFree(Mode):
