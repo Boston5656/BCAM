@@ -62,6 +62,9 @@ sealed class MainForm : Form
     bool folderMenu;
     int sel = -1;
     float stripScroll, stripTarget, menuScroll;
+    // the photos on the left: 1 or 2 columns, or away (the screen takes the room). G changes it, so does GALLERY in the title bar
+    int stripCols = 1;
+    bool stripShown = true;
     string screen = "edit";                                      // edit | library | backup
     float libScroll, libTarget; int libSize = 1, libHover = -1;
     readonly List<(RectangleF r, int i)> libCells = new();
@@ -219,6 +222,7 @@ sealed class MainForm : Form
         StartPosition = FormStartPosition.CenterScreen;
 
         try { var sk = File.ReadAllText(Path.Combine(Store.ConfigDir, "skin")).Split(','); bodyIdx = int.Parse(sk[0]); dotIdx = int.Parse(sk[1]); } catch { }
+        try { int gv = int.Parse(File.ReadAllText(Path.Combine(Store.ConfigDir, "gallery")).Trim()); stripShown = gv != 0; stripCols = gv == 2 ? 2 : 1; } catch { }
         ApplySkin(bodyIdx, dotIdx, false);
 
         var lutDir = Path.Combine(AppContext.BaseDirectory, "LUTs");
@@ -878,9 +882,9 @@ sealed class MainForm : Form
     {
         float u = Math.Clamp(H * 96f / DeviceDpi / 860f, 1f, 1.6f);
         if (Math.Abs(u - U) > 0.01f) { U = u; cells.Clear(); barGrid?.Dispose(); barGrid = null; foreach (var l in layers.Values) l.Dirty = true; }
-        float m = S(14f), stripW = S(150f), barH = S(42f), top = TitleH + S(12f);
-        stripRect = new RectangleF(m, top, stripW, H - top - m);
-        float x0 = stripRect.Right + S(18f);
+        float m = S(14f), stripW = stripCols == 2 ? S(290f) : S(150f), barH = S(42f), top = TitleH + S(12f);
+        stripRect = stripShown ? new RectangleF(m, top, stripW, H - top - m) : RectangleF.Empty;
+        float x0 = stripShown ? stripRect.Right + S(18f) : m;
         barRect = new RectangleF(x0, H - m - barH, W - m - x0, barH);
         screenRect = new RectangleF(x0, top, W - m - x0, barRect.Y - S(12f) - top);
         var s = screenRect;
@@ -934,7 +938,8 @@ sealed class MainForm : Form
         if (Coat((int)W, (int)H) is Bitmap cb) g.DrawImageUnscaled(cb, 0, 0);
 
         var lt = Layered(L.Title, new RectangleF(0, 0, W, TitleH), DrawTitle, false);
-        var ls = Layered(L.Strip, RectangleF.Inflate(stripRect, S(4f), S(4f)), gg => DrawStrip(gg, stripRect), true);
+        var ls = stripShown ? Layered(L.Strip, RectangleF.Inflate(stripRect, S(4f), S(4f)), gg => DrawStrip(gg, stripRect), true) : null;
+        if (!stripShown) layers[L.Strip].Hits.Clear();
         var lsc = Layered(L.Screen, RectangleF.Inflate(screenRect, S(4f), S(4f)), gg => DrawScreen(gg, screenRect), true);
         bool editing = screen == "edit";
         var lp = editing ? Layered(L.Photo, photoRect, gg => DrawPhoto(gg, photoRect), true) : null;
@@ -943,7 +948,7 @@ sealed class MainForm : Form
         var lb = Layered(L.Bar, RectangleF.Inflate(barRect, S(2f), S(3f)), gg => DrawBar(gg, barRect), true);
 
         int lift = (int)Math.Round((1 - screenIn) * S(38f));     // the screen drops in and settles
-        foreach (var l in new[] { lt, ls, lb }) if (l.Bmp != null) g.DrawImageUnscaled(l.Bmp, l.R.X, l.R.Y);
+        foreach (var l in new[] { lt, ls, lb }) if (l?.Bmp != null) g.DrawImageUnscaled(l.Bmp, l.R.X, l.R.Y);
         if (lsc.Bmp != null) g.DrawImageUnscaled(lsc.Bmp, lsc.R.X, lsc.R.Y + lift);
         var st = g.Save();
         using (var clip = Round(screenRect, S(24f))) g.SetClip(clip);
@@ -1006,7 +1011,8 @@ sealed class MainForm : Form
         right = TitlePill(g, right, cy, Sound.On ? "SOUND ON" : "SOUND OFF", Sound.On, Sound.Toggle, Color.FromArgb(242, 242, 242)).X - S(8f);
         right = TitlePill(g, right, cy, link.Busy ? "↓ BACKUP • " + link.NewFiles : "↓ BACKUP", screen == "backup" || link.Busy, () => ShowScreen("backup"), link.Busy ? Green : Color.FromArgb(242, 242, 242)).X - S(8f);
         right = TitlePill(g, right, cy, "LIBRARY", screen == "library", () => ShowScreen("library"), Color.FromArgb(242, 242, 242)).X - S(8f);
-        right = TitlePill(g, right, cy, "SETTINGS", page == "settings", ToggleSettings, Color.FromArgb(242, 242, 242)).X - S(14f);
+        right = TitlePill(g, right, cy, "SETTINGS", page == "settings", ToggleSettings, Color.FromArgb(242, 242, 242)).X - S(8f);
+        right = TitlePill(g, right, cy, !stripShown ? "GALLERY OFF" : stripCols == 2 ? "GALLERY ×2" : "GALLERY ×1", stripShown, NextGallery, Color.FromArgb(242, 242, 242)).X - S(14f);
         var t = Dots.Fit(info, right - x, P(1.25f));
         Dots.Draw(g, t, x + Math.Max(0, (right - x - Dots.Width(t, P(1.25f))) / 2), cy - Dots.Height(P(1.25f)) / 2, P(1.25f), Color.FromArgb(150, 150, 150));
     }
@@ -2674,6 +2680,21 @@ sealed class MainForm : Form
 
     // MARK: photos on the left
 
+    /// GALLERY ×1 → ×2 → OFF → ×1: one column, two columns, or away so the photo fills more of the window.
+    void NextGallery()
+    {
+        if (!stripShown) { stripShown = true; stripCols = 1; }
+        else if (stripCols == 1) stripCols = 2;
+        else stripShown = false;
+        folderMenu = false;
+        Sound.Play(stripShown ? "unfold" : "fold");
+        try { Directory.CreateDirectory(Store.ConfigDir); File.WriteAllText(Path.Combine(Store.ConfigDir, "gallery"), stripShown ? stripCols.ToString() : "0"); } catch { }
+        // keep the photo being edited in view
+        if (stripShown && sel >= 0) { float th = stripCols == 2 ? S(112f) : S(102f); stripTarget = Math.Max(0, (sel / stripCols) * (th + S(10f)) - S(120f)); stripScroll = stripTarget; }
+        Invalidate();
+        foreach (var l in layers.Values) l.Dirty = true;
+    }
+
     void DrawStrip(Graphics g, RectangleF r)
     {
         float p = P(1.5f), ih = S(38f);
@@ -2692,8 +2713,10 @@ sealed class MainForm : Form
         hits.Add(new Hit { R = imp, Click = PickFiles });
 
         var list = new RectangleF(r.X, head.Bottom + S(12f), r.Width, imp.Y - S(12f) - head.Bottom - S(12f));
-        float th = MathF.Round(r.Width * 0.68f), gap = S(10f);
-        float max = Math.Max(0, files.Count * (th + gap) - gap - list.Height);
+        int cols = stripCols;
+        float gap = S(10f), colW = (r.Width - gap * (cols - 1)) / cols, th = MathF.Round(cols == 2 ? colW * 0.8f : r.Width * 0.68f);
+        int rows = (files.Count + cols - 1) / cols;
+        float max = Math.Max(0, rows * (th + gap) - gap - list.Height);
         stripTarget = Math.Clamp(stripTarget, 0, max); stripScroll = Math.Clamp(stripScroll, 0, max);
         var st = g.Save();
         g.SetClip(RectangleF.Inflate(list, S(4f), S(3f)));
@@ -2702,12 +2725,12 @@ sealed class MainForm : Form
             var lines = store.Root.Length == 0 ? new[] { "PICK THE", "BACKUP FOLDER", "(TOP RIGHT)" } : new[] { "NO PHOTOS", "BACK UP FROM", "THE IPHONE", "OR DROP HERE" };
             for (int i = 0; i < lines.Length; i++) Dots.Draw(g, lines[i], list.X + S(4f), list.Y + i * S(16f), P(1.25f), Color.FromArgb(225, 225, 225));
         }
-        int first = Math.Max(0, (int)(stripScroll / (th + gap)) - 1), last = Math.Min(files.Count - 1, (int)((stripScroll + list.Height) / (th + gap)) + 1);
+        int first = Math.Max(0, ((int)(stripScroll / (th + gap)) - 1) * cols), last = Math.Min(files.Count - 1, ((int)((stripScroll + list.Height) / (th + gap)) + 2) * cols - 1);
         using var rim = new SolidBrush(Rim); using var red = new SolidBrush(Red); using var led = new SolidBrush(Led); using var dark = new SolidBrush(Color.FromArgb(10, 10, 10));
         g.SmoothingMode = SmoothingMode.AntiAlias;
         for (int i = first; i <= last; i++)
         {
-            var cr = new RectangleF(list.X, MathF.Round(list.Y + i * (th + gap) - stripScroll), list.Width, th);
+            var cr = new RectangleF(MathF.Round(list.X + (i % cols) * (colW + gap)), MathF.Round(list.Y + (i / cols) * (th + gap) - stripScroll), MathF.Round(colW), th);
             using (var path = Round(RectangleF.Inflate(cr, i == sel ? S(2.5f) : S(1f), i == sel ? S(2.5f) : S(1f)), S(12f))) g.FillPath(i == sel ? red : rim, path);
             var c = Cell(files[i], (int)cr.Width, (int)cr.Height);
             if (c != null) g.DrawImageUnscaled(c, (int)cr.X, (int)cr.Y);
@@ -3265,6 +3288,7 @@ sealed class MainForm : Form
         else if (e.Control && e.KeyCode == Keys.Z) Undo();
         else if (e.Control && e.KeyCode == Keys.Y) Redo();
         else if (e.Control && e.KeyCode == Keys.S) Export(store.Edits, "SAVED IN EDITS");
+        else if (e.KeyCode == Keys.G && !e.Control) NextGallery();
         else if (e.KeyCode == Keys.Escape)
         {
             bool wasCrop = Cropping;

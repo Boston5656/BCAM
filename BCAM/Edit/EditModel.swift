@@ -100,6 +100,12 @@ final class EditModel: ObservableObject {
     @Published var ground = EditGround(rawValue: UserDefaults.standard.integer(forKey: "bcam.editGround")) ?? .black {
         didSet { UserDefaults.standard.set(ground.rawValue, forKey: "bcam.editGround") } }
     @Published var hidden = false                       // tools folded away, picture large
+    /// GALLERY beside the screen (on its side): 0 away, 1 or 2 columns. The photo key changes it.
+    @Published var galCols = UserDefaults.standard.object(forKey: "osmk.edit.gallery") as? Int ?? 1 {
+        didSet { UserDefaults.standard.set(galCols, forKey: "osmk.edit.gallery") }
+    }
+    /// GALLERY upright: half the screen, from the bottom.
+    @Published var galSheet = false
     @Published var fineNote: String?                    // "FINE 1/4" while a slider is moved finely
     @Published private(set) var before: CGImage?        // the photo without the edit, always ready
     @Published var comparing = false                    // BEFORE instead of the result
@@ -510,6 +516,11 @@ final class EditModel: ObservableObject {
         if dirty { wantsPick = true; page = .leave; hidden = false; runGlitch("warn"); refresh() } else { cam?.pickPhotos(forEdit: true) }
     }
     func stay() { wantsPick = false; wantsShot = nil; page = .tools; Sounds.shared.safe("unfold") }
+    /// The photo key: on its side GALLERY ×1 → ×2 → away; upright the half-screen GALLERY opens.
+    func galleryKey(_ land: Bool) {
+        if land { galCols = galCols == 0 ? 1 : galCols == 1 ? 2 : 0; Sounds.shared.safe(galCols == 0 ? "fold" : "unfold") }
+        else { galSheet.toggle(); Sounds.shared.safe(galSheet ? "unfold" : "fold") }
+    }
     /// GALLERY: go on with another photo of the OSUMIKA gallery, without leaving SAFELIGHT.
     func goTo(_ r: ShotRecord) {
         guard r.id != shot.id else { return }

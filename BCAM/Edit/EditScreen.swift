@@ -49,7 +49,10 @@ struct EditScreen: View {
     private func phonePage(_ s: CGSize) -> some View {
         let land = s.width > s.height
         let barH: CGFloat = 42
-        let left: CGFloat = land ? max(56, s.width * 0.066) : 10
+        let edge: CGFloat = land ? max(56, s.width * 0.066) : 10
+        // on its side: the GALLERY down the left (1 or 2 columns, or away), the big screen next to it
+        let galW: CGFloat = land && m.galCols > 0 ? (m.galCols == 2 ? 196 : 104) : 0
+        let left: CGFloat = land && galW > 0 ? edge + galW + 10 : edge
         let bottom: CGFloat = land ? 8 : 48                         // upright: clear of the home bar and easy for the thumb
         let right: CGFloat = land ? 20 : 10                         // room for the thumb next to the edge of the phone
         let bar = CGRect(x: left, y: s.height - bottom - barH, width: s.width - left - right, height: barH)
@@ -65,8 +68,85 @@ struct EditScreen: View {
             EditBar(m: m, width: bar.width)
                 .frame(width: bar.width, height: bar.height)
                 .offset(x: bar.minX, y: bar.minY)
+            if galW > 0 {
+                EditGallery(m: m, cols: m.galCols, close: nil)
+                    .frame(width: galW, height: s.height - 18)
+                    .offset(x: edge, y: 10)
+                    .transition(.move(edge: .leading).combined(with: .opacity))
+            }
+            if !land && m.galSheet {
+                // upright: half the screen from the bottom, big enough to pick a photo; tap above it to close
+                Color.black.opacity(0.45).ignoresSafeArea()
+                    .onTapGesture { m.galSheet = false; Sounds.shared.safe("fold") }
+                    .transition(.opacity)
+                EditGallery(m: m, cols: 3, close: { m.galSheet = false; Sounds.shared.safe("fold") })
+                    .frame(width: s.width - 16, height: s.height * 0.52)
+                    .offset(x: 8, y: s.height * 0.48 - 26)
+                    .transition(.move(edge: .bottom))
+            }
         }
+        .animation(.spring(response: 0.36, dampingFraction: 0.86), value: m.galCols)
+        .animation(.spring(response: 0.36, dampingFraction: 0.86), value: m.galSheet)
         .frame(width: s.width, height: s.height, alignment: .topLeading)
+    }
+}
+
+/// GALLERY in SAFELIGHT on the iPhone: OSUMIKA's photos (and the ones brought in), newest first; tap one to go on with it.
+/// On its side it stands beside the screen (1 or 2 columns); upright it fills the lower half (3 columns).
+struct EditGallery: View {
+    @ObservedObject var m: EditModel
+    let cols: Int
+    let close: (() -> Void)?
+    @ObservedObject private var store = GalleryStore.shared
+
+    var body: some View {
+        let skin = ESkin(.black), list = MacGallery.shots(store)
+        VStack(spacing: 6) {
+            HStack(spacing: 6) {
+                Text(close == nil && cols == 1 ? "\(list.count)" : "GALLERY • \(list.count)").font(Theme.dot(close == nil ? 11 : 13)).foregroundStyle(skin.on).lineLimit(1)
+                Spacer(minLength: 2)
+                Button { Sounds.shared.safe("tap"); m.galSheet = false; m.choose() } label: {
+                    Text("+").font(Theme.dot(13)).foregroundStyle(.black)
+                        .frame(width: 26, height: 22).background(Capsule().fill(skin.on))
+                }
+                .buttonStyle(.plain).accessibilityLabel("Photos from the library")
+                if let close {
+                    Button(action: close) {
+                        Text("✕").font(Theme.dot(13)).foregroundStyle(skin.on)
+                            .frame(width: 26, height: 22).background(Capsule().strokeBorder(skin.on.opacity(0.6), lineWidth: 1.2))
+                    }
+                    .buttonStyle(.plain).accessibilityLabel("Close the gallery")
+                }
+            }
+            .padding(.horizontal, 10).padding(.top, 10)
+            GeometryReader { g in
+                let gap: CGFloat = 8, w = floor((g.size.width - 16 - gap * CGFloat(cols - 1)) / CGFloat(cols))
+                ScrollViewReader { pr in
+                    ScrollView(.vertical, showsIndicators: false) {
+                        LazyVGrid(columns: Array(repeating: GridItem(.fixed(w), spacing: gap), count: cols), spacing: gap) {
+                            ForEach(list) { r in cell(r, w, skin).id(r.id) }
+                        }
+                        .padding(8)
+                    }
+                    .onAppear { pr.scrollTo(m.shot.id, anchor: .center) }
+                    .onChange(of: m.shot.id) { _, id in withAnimation(.easeOut(duration: 0.2)) { pr.scrollTo(id, anchor: .center) } }
+                }
+            }
+        }
+        .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(Color.black.opacity(0.9)))
+        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(Color.white.opacity(0.55)).offset(y: 1.5))
+    }
+
+    private func cell(_ r: ShotRecord, _ w: CGFloat, _ skin: ESkin) -> some View {
+        let sel = r.id == m.shot.id
+        return AssetThumb(id: r.id, size: 300)
+            .frame(width: w, height: w * (cols == 1 ? 0.75 : 1)).clipShape(RoundedRectangle(cornerRadius: 8))
+            .overlay { if sel { RoundedRectangle(cornerRadius: 10).strokeBorder(skin.on, lineWidth: 2.5).padding(-3) } }
+            .overlay(alignment: .topTrailing) { if r.edit == true { Circle().fill(skin.on).frame(width: 7, height: 7).padding(5) } }
+            .contentShape(Rectangle())
+            .onTapGesture { Haptics.tap(); m.galSheet = false; m.goTo(r) }
+            .accessibilityLabel("Photo \(r.number)")
     }
 }
 
@@ -120,7 +200,7 @@ private struct EditStage: View {
             EditKey(icon: EIcon.x, dim: false, skin: ESkin(m.ground), label: "Close") { m.close() }.offset(x: at[0].x, y: at[0].y)
             EditKey(icon: EIcon.undo, dim: u, skin: ESkin(m.ground), label: "Undo") { m.undo() }.offset(x: at[1].x, y: at[1].y)
             EditKey(icon: EIcon.redo, dim: r, skin: ESkin(m.ground), label: "Redo") { m.redo() }.offset(x: at[2].x, y: at[2].y)
-            EditKey(icon: EIcon.photo, dim: false, skin: ESkin(m.ground), label: "Another photo") { m.choose() }.offset(x: at[3].x, y: at[3].y)
+            EditKey(icon: EIcon.photo, dim: false, skin: ESkin(m.ground), label: "Gallery") { Mac.on ? m.choose() : m.galleryKey(land) }.offset(x: at[3].x, y: at[3].y)
             GroundKey(m: m).offset(x: at[4].x, y: at[4].y)
             CompareKey(m: m, land: land)
                 .offset(x: at[5].x, y: at[5].y)

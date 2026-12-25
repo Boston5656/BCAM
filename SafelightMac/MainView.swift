@@ -154,6 +154,9 @@ final class MainView: NSView, PHPickerViewControllerDelegate {
         wantsLayer = true
         layerContentsRedrawPolicy = .onSetNeedsDisplay
         SetUpLayers()
+        if let gv = try? String(contentsOfFile: (Store.ConfigDir as NSString).appendingPathComponent("gallery"), encoding: .utf8), let n = Int(gv.trimmingCharacters(in: .whitespacesAndNewlines)) {
+            stripShown = n != 0; stripCols = n == 2 ? 2 : 1
+        }
         if let sk = try? String(contentsOfFile: (Store.ConfigDir as NSString).appendingPathComponent("skin"), encoding: .utf8) {
             let p = sk.split(separator: ",").compactMap { Int($0.trimmingCharacters(in: .whitespacesAndNewlines)) }
             if p.count == 2 { bodyIdx = p[0]; dotIdx = p[1] }
@@ -598,9 +601,9 @@ final class MainView: NSView, PHPickerViewControllerDelegate {
     func Arrange(_ W: CGFloat, _ H: CGFloat) {
         let u = min(max(H / 780, 1), 1.6)
         if abs(u - U) > 0.01 { U = u; for l in layers.values { l.Dirty = true } }
-        let m = S(14), stripW = S(150), barH = S(42), top = TitleH + S(12)
-        stripRect = CGRect(m, top, stripW, H - top - m)
-        let x0 = stripRect.maxX + S(18)
+        let m = S(14), stripW = stripCols == 2 ? S(290) : S(150), barH = S(42), top = TitleH + S(12)
+        stripRect = stripShown ? CGRect(m, top, stripW, H - top - m) : .zero
+        let x0 = stripShown ? stripRect.maxX + S(18) : m
         barRect = CGRect(x0, H - m - barH, W - m - x0, barH)
         screenRect = CGRect(x0, top, W - m - x0, barRect.minY - S(12) - top)
         let s = screenRect
@@ -701,7 +704,8 @@ final class MainView: NSView, PHPickerViewControllerDelegate {
         }
 
         let lt = Layered(.Title, CGRect(0, 0, W, TitleH), DrawTitle)
-        let ls = Layered(.Strip, stripRect.inflated(S(4), S(4))) { self.DrawStrip($0, self.stripRect) }
+        var ls: Layer?
+        if stripShown { ls = Layered(.Strip, stripRect.inflated(S(4), S(4))) { self.DrawStrip($0, self.stripRect) } } else { layers[.Strip]!.Hits = [] }
         let lsc = Layered(.Screen, screenRect.inflated(S(4), S(4))) { self.DrawScreen($0, self.screenRect) }
         let editing = screen == "edit"
         var lp: Layer?, lpa: Layer?
@@ -797,7 +801,8 @@ final class MainView: NSView, PHPickerViewControllerDelegate {
         right = TitlePill(g, right, cy, Sound.On ? "SOUND ON" : "SOUND OFF", Sound.On, Sound.Toggle, GColor(242, 242, 242)).minX - S(8)
         right = TitlePill(g, right, cy, link.Busy ? "↓ BACKUP • \(link.NewFiles)" : "↓ BACKUP", screen == "backup" || link.Busy, { self.ShowScreen("backup") }, link.Busy ? Green : GColor(242, 242, 242)).minX - S(8)
         right = TitlePill(g, right, cy, "LIBRARY", screen == "library", { self.ShowScreen("library") }, GColor(242, 242, 242)).minX - S(8)
-        right = TitlePill(g, right, cy, "SETTINGS", page == "settings", ToggleSettings, GColor(242, 242, 242)).minX - S(14)
+        right = TitlePill(g, right, cy, "SETTINGS", page == "settings", ToggleSettings, GColor(242, 242, 242)).minX - S(8)
+        right = TitlePill(g, right, cy, !stripShown ? "GALLERY OFF" : stripCols == 2 ? "GALLERY ×2" : "GALLERY ×1", stripShown, NextGallery, GColor(242, 242, 242)).minX - S(14)
         let t = Dots.fit(info, right - x, P(1.25))
         Dots.draw(g, t, x + max(0, (right - x - Dots.width(t, P(1.25))) / 2), cy - Dots.height(P(1.25)) / 2, P(1.25), GColor(150, 150, 150))
     }
@@ -2318,6 +2323,21 @@ final class MainView: NSView, PHPickerViewControllerDelegate {
 
     // MARK: photos on the left
 
+    // 1 or 2 columns, or away (the screen takes the room). G changes it, so does GALLERY in the title bar
+    var stripCols = 1, stripShown = true
+
+    /// GALLERY ×1 → ×2 → OFF → ×1.
+    func NextGallery() {
+        if !stripShown { stripShown = true; stripCols = 1 } else if stripCols == 1 { stripCols = 2 } else { stripShown = false }
+        folderMenu = false
+        Sound.Play(stripShown ? "unfold" : "fold")
+        try? FileManager.default.createDirectory(atPath: Store.ConfigDir, withIntermediateDirectories: true)
+        try? (stripShown ? "\(stripCols)" : "0").write(toFile: (Store.ConfigDir as NSString).appendingPathComponent("gallery"), atomically: true, encoding: .utf8)
+        // keep the photo being edited in view
+        if stripShown && sel >= 0 { let th = stripCols == 2 ? S(112) : S(102); stripTarget = max(0, CGFloat(sel / stripCols) * (th + S(10)) - S(120)); stripScroll = stripTarget }
+        Invalidate()
+    }
+
     func DrawStrip(_ g: Graphics, _ r: CGRect) {
         let p = P(1.5), ih = S(38)
         let head = CGRect(r.minX, r.minY, r.width, S(32))
@@ -2334,18 +2354,19 @@ final class MainView: NSView, PHPickerViewControllerDelegate {
         hits.append(Hit(imp, click: PickFiles))
 
         let list = CGRect(r.minX, head.maxY + S(12), r.width, imp.minY - S(12) - head.maxY - S(12))
-        let th = (r.width * 0.68).rounded(), gap = S(10)
-        let mx = max(0, CGFloat(files.count) * (th + gap) - gap - list.height)
+        let cols = stripCols, gap = S(10), colW = (r.width - gap * CGFloat(cols - 1)) / CGFloat(cols)
+        let th = (cols == 2 ? colW * 0.8 : r.width * 0.68).rounded(), rows = (files.count + cols - 1) / cols
+        let mx = max(0, CGFloat(rows) * (th + gap) - gap - list.height)
         stripTarget = min(max(stripTarget, 0), mx); stripScroll = min(max(stripScroll, 0), mx)
         g.save(); g.clip(list.inflated(S(4), S(3)))
         if files.isEmpty {
             let lines = ["NO PHOTOS", "DROP THEM ON", "THE WINDOW", "OR + IMPORT"]
             for (i, l) in lines.enumerated() { Dots.draw(g, l, list.minX + S(4), list.minY + CGFloat(i) * S(16), P(1.25), GColor(225, 225, 225)) }
         }
-        let first = max(0, Int(stripScroll / (th + gap)) - 1), last = min(files.count - 1, Int((stripScroll + list.height) / (th + gap)) + 1)
+        let first = max(0, (Int(stripScroll / (th + gap)) - 1) * cols), last = min(files.count - 1, (Int((stripScroll + list.height) / (th + gap)) + 2) * cols - 1)
         if first <= last {
             for i in first...last {
-                let cr = CGRect(list.minX, (list.minY + CGFloat(i) * (th + gap) - stripScroll).rounded(), list.width, th)
+                let cr = CGRect((list.minX + CGFloat(i % cols) * (colW + gap)).rounded(), (list.minY + CGFloat(i / cols) * (th + gap) - stripScroll).rounded(), colW.rounded(), th)
                 g.fillPath(i == sel ? Red : Rim, RoundPath(cr.inflated(i == sel ? S(2.5) : S(1), i == sel ? S(2.5) : S(1)), S(12)))
                 if !Cell(g, files[i], cr) {
                     g.fillPath(GColor(10, 10, 10), RoundPath(cr, S(10)))
@@ -2733,6 +2754,7 @@ final class MainView: NSView, PHPickerViewControllerDelegate {
         if cmd && ch == "y" { Redo(); return }
         if cmd && ch == "s" { if shift { ExportTo() } else { Export(EditsDir, "SAVED IN EDITS") }; return }
         if cmd && ch == "o" { PickFiles(); return }
+        if !cmd && ch == "g" { NextGallery(); return }
         super.keyDown(with: e)
     }
 
