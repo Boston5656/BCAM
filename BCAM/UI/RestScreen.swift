@@ -182,7 +182,7 @@ struct RestScreen: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Camera at rest")
         .accessibilityAction(named: "Camera") { cam.endRest() }
-        .accessibilityAction(named: "Safelight") { cam.restToEdit(show.id) }
+        .accessibilityAction(named: "Beware Safelight") { cam.restToEdit(show.id) }
     }
 
     // MARK: moving

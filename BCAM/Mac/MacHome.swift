@@ -16,7 +16,7 @@ struct MacHome: View {
         ZStack {
             BodyBackground()
             VStack(spacing: 22) {
-                Text("SAFELIGHT")
+                Text("BEWARE SAFELIGHT")
                     .font(.custom("Doto", size: 64).weight(.heavy))
                     .foregroundStyle(Theme.lit)
                     .shadow(color: Theme.lit.opacity(0.6), radius: 8)
@@ -28,7 +28,7 @@ struct MacHome: View {
                     if let last = store.items.first(where: { cam.canEdit($0) }) { key("LAST PHOTO") { cam.openEdit(last) } }
                 }
                 .padding(.top, 10)
-                Text("A PHOTO OPENS IN SAFELIGHT • GALLERY IN THERE SHOWS THE REST")
+                Text("A PHOTO OPENS IN BEWARE SAFELIGHT • GALLERY IN THERE SHOWS THE REST")
                     .font(.custom("Doto", size: 13).weight(.bold))
                     .foregroundStyle(.white.opacity(0.45))
             }

@@ -56,7 +56,7 @@ struct WidgetPhotoPage: View {
                     Spacer().frame(width: 10)
                     key("ALL", filter == 0) { filter = 0 }
                     key("CAMERA", filter == 1) { filter = 1 }
-                    key("SAFELIGHT", filter == 2) { filter = 2 }
+                    key("BEWARE", filter == 2) { filter = 2 }
                 }
                 ScrollView {
                     LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: cols), spacing: 6) {
@@ -74,10 +74,10 @@ struct WidgetPhotoPage: View {
                     }
                 }
                 if list.isEmpty {
-                    Text(filter == 2 ? "No Safelight edits yet. Edit a photo and save it as a new photo." : "No photos yet.")
+                    Text(filter == 2 ? "No Beware Safelight edits yet. Edit a photo and save it as a new photo." : "No photos yet.")
                         .font(.system(size: 12, design: .monospaced)).foregroundStyle(Color(white: 0.6))
                 }
-                Text("NEWEST shows each new shot and each Safelight edit. Tap a photo to keep that one on the widget. The widget gets a small copy; the photo stays in your library.")
+                Text("NEWEST shows each new shot and each Beware Safelight edit. Tap a photo to keep that one on the widget. The widget gets a small copy; the photo stays in your library.")
                     .font(.system(size: 11, design: .monospaced)).foregroundStyle(Color(white: 0.58))
                     .fixedSize(horizontal: false, vertical: true)
             }

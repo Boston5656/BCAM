@@ -33,7 +33,7 @@ enum EditGroup: String, CaseIterable {
         switch self {
         case .curve: return ["RGB", "RED", "GREEN", "BLUE"]
         case .mix: return ["HUE", "SAT", "LUM"]
-        case .gallery: return ["ALL", "CAMERA", "SAFELIGHT"]
+        case .gallery: return ["ALL", "CAMERA", "BEWARE"]
         default: return []
         }
     }

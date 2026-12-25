@@ -211,7 +211,7 @@ sealed class MainForm : Form
 
     public MainForm()
     {
-        Text = "OSMK • SAFELIGHT";
+        Text = "BEWARE SAFELIGHT";
         FormBorderStyle = FormBorderStyle.Sizable;
         try { Icon = new Icon(Path.Combine(AppContext.BaseDirectory, "osmk.ico")); } catch { }
         BackColor = BodyC;
@@ -979,7 +979,7 @@ sealed class MainForm : Form
         var r = new RectangleF(0, 0, ClientSize.Width, TitleH);
         using (var b = new SolidBrush(Color.FromArgb(14, 14, 14))) g.FillRectangle(b, r);
         float p = P(1.6f), y = r.Y + (r.Height - Dots.Height(p)) / 2, x = S(18f), cy = r.Y + r.Height / 2;
-        Dots.Draw(g, "OSMK", x, y, p, Lit); x += Dots.Width("OSMK", p) + S(12f);
+        Dots.Draw(g, "BEWARE", x, y, p, Lit); x += Dots.Width("BEWARE", p) + S(12f);
         using (var b = new SolidBrush(Red)) g.FillEllipse(b, x, cy - S(3.5f), S(7f), S(7f));
         x += S(19f);
         Dots.Draw(g, "SAFELIGHT", x, y, p, Dim); x += Dots.Width("SAFELIGHT ", p);

@@ -154,7 +154,7 @@ struct RestArt {
             func pill(_ q: CGRect) -> CGPath { CGPath(roundedRect: q, cornerWidth: q.height / 2, cornerHeight: q.height / 2, transform: nil) }
             if first { hole(g.opening, 1.2); hole(pill(g.clock)); return }
             hole(pill(g.bar))
-            for (at, name) in zip(g.keys, ["CAMERA", "SAFELIGHT"]) {
+            for (at, name) in zip(g.keys, ["CAMERA", "BEWARE"]) {
                 let R = g.keyR
                 func ring(_ q: CGFloat) -> CGPath { CGPath(ellipseIn: CGRect(x: at.x - q, y: at.y - q, width: q * 2, height: q * 2), transform: nil) }
                 stroke(ring(R + 4.5), 1, dark ? gray(1, 0.12) : gray(0, 0.18))

@@ -157,7 +157,7 @@ static class LiquidIntro
         double te = e - 1.95;
         if (te > 0)
         {
-            const string line = "OSMK • SAFELIGHT";
+            const string line = "OSMK • BEWARE SAFELIGHT";
             float p = MathF.Max(2, MathF.Round(pitch * 0.32f));
             int shown = Math.Min(line.Length, (int)(te / 0.5 * line.Length) + 1);
             double fade = 1 - Math.Clamp((e - 2.95) / 0.35, 0, 1);

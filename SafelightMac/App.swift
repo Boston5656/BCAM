@@ -26,7 +26,7 @@ final class AppMain: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDe
         window.titlebarAppearsTransparent = true
         // we draw our own close / full screen / minimise keys on the right, like the PC
         for b in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] { window.standardWindowButton(b)?.isHidden = true }
-        window.title = "OSMK • SAFELIGHT"
+        window.title = "BEWARE SAFELIGHT"
         window.minSize = NSSize(width: 1000, height: 640)
         window.collectionBehavior = [.fullScreenPrimary]
         window.delegate = self
@@ -76,7 +76,7 @@ final class AppMain: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDe
 
     func StatusItem() {
         status = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-        status.button?.image = NSImage(systemSymbolName: "camera.aperture", accessibilityDescription: "OSMK Safelight")
+        status.button?.image = NSImage(systemSymbolName: "camera.aperture", accessibilityDescription: "Beware Safelight")
         status.button?.imagePosition = .imageLeading
         status.button?.font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .medium)
         let m = NSMenu()
@@ -96,7 +96,7 @@ final class AppMain: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDe
         if !l.Busy, let a = busyActivity { ProcessInfo.processInfo.endActivity(a); busyActivity = nil }
         if wasBusy && !l.Busy && !window.isVisible {
             let c = UNMutableNotificationContent()
-            c.title = "OSMK Safelight"
+            c.title = "BEWARE SAFELIGHT"
             c.body = l.State == "done" ? (l.NewFiles > 0 ? "Backup done • \(l.NewFiles) new" : "Up to date") : l.State == "lost" ? "Backup stopped: the iPhone went away" : "Backup \(l.State)"
             UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: UUID().uuidString, content: c, trigger: nil))
         }
@@ -111,12 +111,12 @@ final class AppMain: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDe
             let i = NSMenuItem(title: line, action: nil, keyEquivalent: ""); i.isEnabled = false; m.addItem(i)
             m.addItem(.separator())
         }
-        m.addItem(withTitle: "Open Safelight", action: #selector(OpenFromMenu), keyEquivalent: "").target = self
+        m.addItem(withTitle: "Open Beware Safelight", action: #selector(OpenFromMenu), keyEquivalent: "").target = self
         let login = NSMenuItem(title: "Open at Login", action: #selector(ToggleLogin), keyEquivalent: "")
         login.target = self; login.state = SMAppService.mainApp.status == .enabled ? .on : .off
         m.addItem(login)
         m.addItem(.separator())
-        m.addItem(withTitle: "Quit Safelight", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        m.addItem(withTitle: "Quit Beware Safelight", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
     }
 
     @objc func OpenFromMenu() { Show() }
@@ -144,10 +144,10 @@ final class AppMain: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDe
         let main = NSMenu()
         let appItem = NSMenuItem(); main.addItem(appItem)
         let am = NSMenu()
-        am.addItem(withTitle: "About OSMK Safelight", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        am.addItem(withTitle: "About Beware Safelight", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
         am.addItem(.separator())
-        am.addItem(withTitle: "Hide Safelight", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
-        am.addItem(withTitle: "Quit Safelight", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        am.addItem(withTitle: "Hide Beware Safelight", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        am.addItem(withTitle: "Quit Beware Safelight", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         appItem.submenu = am
         let winItem = NSMenuItem(); main.addItem(winItem)
         let wm = NSMenu(title: "Window")

@@ -65,14 +65,19 @@ struct EditScreen: View {
                 .clipShape(RoundedRectangle(cornerRadius: land ? 24 : 38, style: .continuous))
                 .background(RoundedRectangle(cornerRadius: land ? 24 : 38, style: .continuous).fill(Color.white.opacity(0.55)).offset(y: 1.5))
                 .offset(x: screen.minX, y: screen.minY)
+                // the photo screen takes its new width at once: resizing it every frame of the spring was the stutter
+                .animation(nil, value: m.galCols)
             EditBar(m: m, width: bar.width)
                 .frame(width: bar.width, height: bar.height)
                 .offset(x: bar.minX, y: bar.minY)
+                .animation(nil, value: m.galCols)
             if galW > 0 {
+                // a new gallery for 1 or 2 columns (no grid reflowing frame by frame): it slides in, the old one fades
                 EditGallery(m: m, cols: m.galCols, close: nil)
                     .frame(width: galW, height: s.height - 18)
                     .offset(x: edge, y: 10)
-                    .transition(.move(edge: .leading).combined(with: .opacity))
+                    .id(m.galCols)
+                    .transition(.asymmetric(insertion: .move(edge: .leading).combined(with: .opacity), removal: .opacity))
             }
             if !land && m.galSheet {
                 // upright: half the screen from the bottom, big enough to pick a photo; tap above it to close
@@ -85,7 +90,7 @@ struct EditScreen: View {
                     .transition(.move(edge: .bottom))
             }
         }
-        .animation(.spring(response: 0.36, dampingFraction: 0.86), value: m.galCols)
+        .animation(.easeOut(duration: 0.22), value: m.galCols)
         .animation(.spring(response: 0.36, dampingFraction: 0.86), value: m.galSheet)
         .frame(width: s.width, height: s.height, alignment: .topLeading)
     }
@@ -687,14 +692,14 @@ struct EditIntro: View {
     static let fade = 0.45
     var body: some View {
         LiquidIntro(line: OSMKLine.safelight) { Sounds.shared.hush("open"); onDone() }
-            .accessibilityLabel("OSMK Safelight photo edit system")
+            .accessibilityLabel("OSMK Beware Safelight photo edit system")
     }
 }
 
 /// One line of tiny dots that runs and locks left → right: OSMK white, • red, the name grey, the Japanese dark grey.
 enum OSMKLine {
     static let camera = Array("OSMK • OSUMIKA カメラシステム")
-    static let safelight = Array("OSMK • SAFELIGHT フォトエディットシステム")
+    static let safelight = Array("OSMK • BEWARE SAFELIGHT フォトエディットシステム")
     static let hinata = Array("OSMK • HINATA ひなたシステム")
 
     static func draw(_ ctx: GraphicsContext, _ size: CGSize, _ e: Double, _ text: [Character], still: Bool) {

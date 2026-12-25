@@ -18,7 +18,7 @@ extension MainView {
         // the small line, letters locking left to right, then fading
         let te = e - 1.95
         if te > 0 {
-            let g = bm.graphics, line = "OSMK • SAFELIGHT", n = line.count
+            let g = bm.graphics, line = "OSMK • BEWARE SAFELIGHT", n = line.count
             let p: CGFloat = max(2, (S(8) * 0.32).rounded())
             let shown = min(n, Int(te / 0.5 * Double(n)) + 1)
             let fade = 1 - min(max((e - 2.95) / 0.35, 0), 1), al = Int(255 * fade)

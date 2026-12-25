@@ -626,7 +626,7 @@ struct BackupPage: View {
             TextField("192.168.1.20", text: $typed).keyboardType(.numbersAndPunctuation).autocorrectionDisabled()
             Button("OK") { UserDefaults.standard.set(typed, forKey: "osmk.link.ip"); pc = LinkFinder.manual(typed) }
             Button("CANCEL", role: .cancel) {}
-        } message: { Text("In Safelight for Windows: SETTINGS › SHOW IP. Keep it to yourself.") }
+        } message: { Text("In BEWARE SAFELIGHT for Windows: SETTINGS › SHOW IP. Keep it to yourself.") }
     }
 
     // MARK: tablet layout: the link on top, what / now / count in a row, the film strip below
@@ -642,7 +642,7 @@ struct BackupPage: View {
                     Text(link.pcName.isEmpty ? p.name : link.pcName).font(Theme.dot(12)).foregroundStyle(Theme.lit).lineLimit(1)
                     Text(linkLine()).font(Theme.dot(10)).foregroundStyle(Theme.accent).lineLimit(1)
                 } else if finder.found.isEmpty {
-                    Text(finder.state == "LOOKING" ? "LOOKING FOR SAFELIGHT ON THIS WI-FI…" : finder.state).font(Theme.dot(10)).foregroundStyle(finder.state == "LOOKING" ? Color(white: 0.6) : Theme.red).lineLimit(1)
+                    Text(finder.state == "LOOKING" ? "LOOKING FOR BEWARE SAFELIGHT ON THIS WI-FI…" : finder.state).font(Theme.dot(10)).foregroundStyle(finder.state == "LOOKING" ? Color(white: 0.6) : Theme.red).lineLimit(1)
                 }
                 ForEach(finder.found.filter { $0.id != pc?.id }) { p in PageKey(text: p.name) { pc = p } }
                 Spacer(minLength: 6)

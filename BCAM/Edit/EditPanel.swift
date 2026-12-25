@@ -671,7 +671,7 @@ private struct GalleryStrip: View {
         if list.isEmpty {
             Canvas { ctx, size in
                 var px = EPix(Int(size.width / EPix.q), 9, skin)
-                let t = (m.mode[.gallery] ?? 0) == 2 ? "NO SAFELIGHT EDITS YET" : "NO PHOTOS YET"
+                let t = (m.mode[.gallery] ?? 0) == 2 ? "NO BEWARE EDITS YET" : "NO PHOTOS YET"
                 px.text(t, (px.cols - EPix.w(t)) / 2, 1, EPix.mid); px.draw(ctx)
             }.frame(height: 20).padding(.top, 10)
         } else if land {

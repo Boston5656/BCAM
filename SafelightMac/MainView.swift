@@ -34,7 +34,7 @@ final class MainView: NSView, PHPickerViewControllerDelegate {
     // the DYNAMIC intro (Intro.swift)
     var introAt: Date? = Date(), introBm: GBitmap?
     let introLayer = CALayer(), introPour = PourFrame()
-    var oscBody: CGImage?, oscBodyKey = "", oscBodyBusy = "", knobBodies: [Int: CGImage] = [:], oscKnobFor = "", oscKnobN = 6
+    var oscBody: CGImage?, oscBodyKey = "", oscBodyBusy = "", knobBodies: [Int: CGImage] = [:], oscKnobFor = "", oscKnobN = 6, gradePage = 0
 
     let store = Store.Load()
     var looks: [Look] = []
@@ -788,7 +788,7 @@ final class MainView: NSView, PHPickerViewControllerDelegate {
         g.fillRect(GColor(14, 14, 14), r)
         let p = P(1.6), y = r.minY + (r.height - Dots.height(p)) / 2, cy = r.midY
         var x = S(18)
-        let brand = oscillo ? "BEWARE" : "OSMK"
+        let brand = "BEWARE"
         Dots.draw(g, brand, x, y, p, oscillo ? Led : Lit); x += Dots.width(brand, p) + S(12)
         g.fillEllipse(Red, x, cy - S(3.5), S(7), S(7))
         x += S(19)
@@ -2142,7 +2142,7 @@ final class MainView: NSView, PHPickerViewControllerDelegate {
             ? recipe.FreePoints(md).enumerated().map { (k, q) in (left + Int((q.x * CGFloat(pw - 1)).rounded()), my + Int(((1 - q.y) * CGFloat(top0)).rounded()), k == freeSel) }
             : (0..<5).map { i in (left + i * (pw - 1) / 4, my + Int(Yc(Double(i) / 4).rounded()), i == point) }
         for (cx, cy, on) in spots {
-            let R = on ? 7 : 4
+            let R = oscillo ? (on ? 4 : 2) : (on ? 7 : 4)          // OSCILLO: finer points on its finer dots
             for dy in -(R + 2)...(R + 2) { for dx in -(R + 2)...(R + 2) {
                 let z = Double(dx * dx + dy * dy).squareRoot(), px = cx + dx, py = cy + dy
                 if px < 0 || py < 0 || px >= n || py >= rows || z > Double(R) + 1.4 { continue }

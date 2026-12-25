@@ -74,7 +74,8 @@ extension MainView {
         // so CURVE, GRADING, MASK, SETTINGS... have a big screen when there are few knobs
         let n = OscKnobCount()
         var blockH: CGFloat = 0
-        if n > 0 {
+        if OscGrading { blockH = rest - S(118) }                   // GRADING: the big wheel knobs take the room
+        else if n > 0 {
             let maxCols = max(2, Int(r.width / S(100))), cols = min(n, maxCols), rows = (n + cols - 1) / cols
             let d: CGFloat = min(r.width / CGFloat(cols) * 0.86, S(104))
             blockH = CGFloat(rows) * (d + S(23)) + S(10) * CGFloat(rows - 1) + S(16)
@@ -88,6 +89,7 @@ extension MainView {
 
     /// How many knobs the open menu has (from its last drawing; a change draws again at once).
     var OscKnobKey: String { "\(group)|\(Mode)|\(maskSel)|\(recipe.Masks.count)|\(maskPick)" }
+    var OscGrading: Bool { screen == "edit" && page == "tools" && group == "GRADING" }
     func OscKnobCount() -> Int {
         if screen != "edit" || page != "tools" { return 0 }
         return oscKnobFor == OscKnobKey ? oscKnobN : 6
@@ -341,7 +343,7 @@ extension MainView {
 
     /// A knob: an LED ring of dots round it (lit from the knob's zero to its value), a soft shadow on the body,
     /// the metal (KnobBody) with a glowing mark on its knurled skirt, and a big round black screen set into the cap.
-    func DrawKnob(_ g: Graphics, _ c: CGPoint, _ d: CGFloat, _ label: String, _ val: String, _ frac: CGFloat, _ moved: Bool, _ acc: GColor, zero: CGFloat = 0) {
+    func DrawKnob(_ g: Graphics, _ c: CGPoint, _ d: CGFloat, _ label: String, _ val: String, _ frac: CGFloat, _ moved: Bool, _ acc: GColor, zero: CGFloat = 0, hueRing: Bool = false) {
         let R = d / 2, kr = R * 0.74, f = min(max(frac, 0), 1), z = min(max(zero, 0), 1), ctx = g.ctx
         func At(_ deg: CGFloat, _ r: CGFloat) -> CGPoint {
             let a: CGFloat = deg * .pi / 180
@@ -364,8 +366,24 @@ extension MainView {
                 off.addEllipse(in: CGRect(p.x - d0, p.y - d0, d0 * 2, d0 * 2))
             }
         }
-        g.fillPath(GColor(a: 150, PrintInk), off)
-        g.fillPath(GColor(a: 85, acc), glow); g.fillPath(acc, on)
+        if hueRing {
+            // a colour wheel round the knob: every LED its own hue, the one under the pointer lit
+            let at = Int((f * CGFloat(n - 1)).rounded())
+            for i in 0..<n {
+                let t: CGFloat = CGFloat(i) / CGFloat(n - 1)
+                let p = At(-135 + 270 * t, R * 0.86), col = Wheel.Tone(Double(t), 1)
+                if i == at {
+                    let g1: CGFloat = R * 0.07
+                    g.fillEllipse(GColor(a: 110, col), CGRect(p.x - g1, p.y - g1, g1 * 2, g1 * 2))
+                    g.fillEllipse(GColor(245, 245, 245), CGRect(p.x - R * 0.04, p.y - R * 0.04, R * 0.08, R * 0.08))
+                } else {
+                    g.fillEllipse(GColor(a: moved ? 200 : 120, col), CGRect(p.x - R * 0.03, p.y - R * 0.03, R * 0.06, R * 0.06))
+                }
+            }
+        } else {
+            g.fillPath(GColor(a: 150, PrintInk), off)
+            g.fillPath(GColor(a: 85, acc), glow); g.fillPath(acc, on)
+        }
         // shadows: a wide soft one and a tight dark one, then the metal
         let body = CGRect(c.x - kr, c.y - kr, kr * 2, kr * 2)
         ctx.saveGState()
@@ -439,7 +457,11 @@ extension MainView {
         // the module screen
         Bezel(g, lay.module, S(16))
         knobPs = []
-        if screen == "edit" {
+        if OscGrading {
+            knobPs = []
+            DrawGradeModule(g, lay.module)
+            DrawGradeKnobs(g, lay.knobs)
+        } else if screen == "edit" {
             DrawPanel(g, panelRect)
             let k = OscKnobKey, n = page == "tools" ? knobPs.count : 0
             if page == "tools" && (k != oscKnobFor || n != oscKnobN) {
@@ -448,7 +470,7 @@ extension MainView {
             }
         }
         else { DotsAt(g, lib ? "GALLERY • PICK A PHOTO" : "BACKUP", lay.module, 1.25, GColor(150, 150, 150)) }
-        DrawKnobs(g, lay.knobs)
+        if !OscGrading { DrawKnobs(g, lay.knobs) }
         // undo, redo, reset, screen size
         let br = OscBottomRects(lay)
         let labels = ["UNDO", "REDO", "RESET", OscNarrow(r) ? "\(screenPct)%" : "SCREEN \(screenPct)%"]
@@ -626,5 +648,95 @@ extension MainView {
         while knobWheel <= -6 { knobWheel += 6; n -= step }
         n = min(max(n, pr.Lo), pr.Hi)
         if n != recipe[pr.Key] { Step(nil) { recipe[pr.Key] = n }; Sound.Step(Double(n - pr.Lo) / Double(pr.Hi - pr.Lo)) }
+    }
+}
+
+// MARK: - OSCILLO GRADING: two pages of knobs
+// 1 · WHEELS: three big colour-wheel knobs (SHADOW / MID / HIGH, turn = hue), a small SAT knob under each.
+// 2 · LIGHT: four big knobs (SHADOW / MID / HIGH LUM, BLEND), a small BALANCE knob under them.
+extension MainView {
+    static let GradeZones = ["SHADOW", "MID", "HIGH"]
+
+    func DrawGradeModule(_ g: Graphics, _ r: CGRect) {
+        let inner = r.insetBy(dx: S(16), dy: S(12))
+        let pages = ["WHEELS", "LIGHT"], kh = S(26)
+        // ‹ page ›
+        let prev = CGRect(inner.minX, inner.minY, S(44), kh), next = CGRect(inner.maxX - S(44), inner.minY, S(44), kh)
+        OscKey(g, prev, "←", { self.gradePage = (self.gradePage + 1) % 2; Sound.Play("tab\(self.gradePage)"); self.Invalidate() })
+        OscKey(g, next, "→", { self.gradePage = (self.gradePage + 1) % 2; Sound.Play("tab\(self.gradePage)"); self.Invalidate() })
+        let title = "GRADING  \(gradePage + 1)/2  " + pages[gradePage]
+        DotsAt(g, title, CGRect(prev.maxX, inner.minY, next.minX - prev.maxX, kh), min(1.6, (next.minX - prev.maxX - S(10)) / max(1, Dots.width(title, 1))), Lit)
+        if GradePro { DotsAt(g, "PRO WHEELS ARE ON • CLASSIC SKIN", CGRect(inner.minX, inner.minY + kh + S(4), inner.width, S(12)), 1, Red) }
+        // the three tones as lit discs, so the look reads at a glance
+        let row = CGRect(inner.minX, inner.minY + kh + S(18), inner.width, inner.maxY - (inner.minY + kh + S(18)))
+        let cw = row.width / 3, dd = min(row.height - S(16), cw * 0.5)
+        for z in 0..<3 {
+            let cx = row.minX + cw * (CGFloat(z) + 0.5), cy = row.minY + dd / 2
+            let hue = Double(recipe["\(z)GH"]) / 360, sat = Double(recipe["\(z)GS"]) / 100
+            let col = sat > 0 ? Wheel.Tone(hue, max(0.15, sat)) : GColor(40, 40, 40)
+            // a disc of dots
+            let path = CGMutablePath(), pitch: CGFloat = max(S(3), dd / 11), rad: CGFloat = dd / 2, dot: CGFloat = pitch * 0.8
+            var y: CGFloat = -rad + pitch / 2
+            while y < rad {
+                var x: CGFloat = -rad + pitch / 2
+                while x < rad {
+                    let d2: CGFloat = x * x + y * y
+                    if d2 <= rad * rad {
+                        let ex: CGFloat = cx + x - dot / 2, ey: CGFloat = cy + y - dot / 2
+                        path.addEllipse(in: CGRect(ex, ey, dot, dot))
+                    }
+                    x += pitch
+                }
+                y += pitch
+            }
+            g.fillPath(col, path)
+            let on = Mode == z
+            DotsAt(g, MainView.GradeZones[z], CGRect(cx - cw / 2, cy + rad + S(2), cw, S(12)), 1, on ? Lit : GColor(150, 150, 150))
+            hits.append(Hit(CGRect(cx - cw / 2, row.minY, cw, row.height), click: { self.mode["GRADING"] = z; Sound.Play("ball\(z)"); self.Invalidate() }))
+        }
+    }
+
+    func DrawGradeKnobs(_ g: Graphics, _ area: CGRect) {
+        let bigH = area.height * 0.64, smallH = area.height - bigH
+        let big = CGRect(area.minX, area.minY, area.width, bigH), small = CGRect(area.minX, big.maxY, area.width, smallH)
+        typealias K = (Param, Int, Bool)        // param, default, colour wheel
+        var bigs: [K] = [], smalls: [K] = []
+        if gradePage == 0 {
+            for z in 0..<3 {
+                bigs.append((Param(MainView.GradeZones[z], "\(z)GH", 0, 360), 0, true))
+                smalls.append((Param("SAT", "\(z)GS", 0, 100), 0, false))
+            }
+        } else {
+            for z in 0..<3 { bigs.append((Param(MainView.GradeZones[z] + " LUM", "\(z)GL"), 0, false)) }
+            bigs.append((Param("BLEND", "BLEND", 0, 100), 50, false))
+            smalls.append((Param("BALANCE"), 0, false))
+        }
+        let labH = S(19)
+        func Row(_ ks: [K], _ r: CGRect, _ dMax: CGFloat, cols: Int) {
+            let cw = r.width / CGFloat(cols)
+            let d = max(S(30), min(cw * 0.88, r.height - labH - S(6), dMax))
+            let x0 = r.minX + (r.width - cw * CGFloat(ks.count)) / 2
+            for (i, k) in ks.enumerated() {
+                let (p, def, wheel) = k
+                let cx: CGFloat = x0 + cw * (CGFloat(i) + 0.5)
+                let top: CGFloat = r.minY + (r.height - d - labH) / 2
+                let c = CGPoint(cx, top + d / 2), v = recipe[p.Key]
+                let span: CGFloat = CGFloat(max(1, p.Hi - p.Lo))
+                let frac = CGFloat(v - p.Lo) / span
+                let z = Int(String(p.Key.prefix(1))) ?? -1
+                let sat = z >= 0 ? Double(recipe["\(z)GS"]) / 100 : 0
+                let acc: GColor = wheel ? Wheel.Tone(Double(frac), 1) : Lit
+                let moved = wheel ? sat > 0 : v != def
+                let val = wheel ? "\(v)°" : MainView.ValueText(p, v)
+                DrawKnob(g, c, d, p.Name, val, frac, moved, acc, zero: CGFloat(def - p.Lo) / span, hueRing: wheel)
+                let sel = z >= 0 && z == Mode && gradePage == 0 && wheel
+                NamePill(g, c.x, top + d + S(3), p.Name, sel ? Lit : (moved ? acc : GColor(200, 200, 200)), cw - S(4))
+                let h = Hit(CGRect(c.x - d / 2, c.y - d / 2, d, d), key: p.Key, kind: .Knob)
+                h.P = p; h.Zone = def; h.Len = wheel ? S(320) : S(220)
+                hits.append(h)
+            }
+        }
+        Row(bigs, big, S(150), cols: max(3, bigs.count))
+        Row(smalls, small, S(84), cols: max(3, bigs.count))
     }
 }
