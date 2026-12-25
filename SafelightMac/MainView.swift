@@ -131,7 +131,7 @@ final class MainView: NSView, PHPickerViewControllerDelegate {
     func S(_ x: CGFloat) -> CGFloat { x * U }
     func Snap(_ v: CGFloat) -> CGFloat { (v * px).rounded() / px }
     func P(_ logical: CGFloat) -> CGFloat { max(1, Snap(S(logical))) }
-    var Q: CGFloat { max(2, Snap(S(1.75))) }
+    var Q: CGFloat { max(2, Snap(S(oscillo ? 1.4 : 1.75))) }
     var Mode: Int { mode[group] ?? 0 }
     var Sk: Skin { Skin.Of(ground) }
     var InkOn: GColor { ground >= 2 ? GColor(8, 8, 8) : Lit }
@@ -810,7 +810,7 @@ final class MainView: NSView, PHPickerViewControllerDelegate {
         right = TitlePill(g, right, cy, "LIBRARY", screen == "library", { self.ShowScreen("library") }, GColor(242, 242, 242)).minX - S(8)
         right = TitlePill(g, right, cy, "SETTINGS", page == "settings", ToggleSettings, GColor(242, 242, 242)).minX - S(8)
         if !oscillo { right = TitlePill(g, right, cy, !stripShown ? "GALLERY OFF" : stripCols == 2 ? "GALLERY ×2" : "GALLERY ×1", stripShown, NextGallery, GColor(242, 242, 242)).minX - S(8) }
-        right = TitlePill(g, right, cy, oscillo ? "SKIN • OSCILLO" : "SKIN • CLASSIC", oscillo, ToggleToy, Led).minX - S(14)
+        right -= S(6)
         let t = Dots.fit(info, right - x, P(1.25))
         Dots.draw(g, t, x + max(0, (right - x - Dots.width(t, P(1.25))) / 2), cy - Dots.height(P(1.25)) / 2, P(1.25), GColor(150, 150, 150))
     }
@@ -1449,6 +1449,12 @@ final class MainView: NSView, PHPickerViewControllerDelegate {
         b.Y += 3
         Flow(b, [("CHANGE", store.Root.isEmpty, ChooseFolder),
                  ("OPEN", false, { if !self.store.Root.isEmpty { NSWorkspace.shared.open(URL(fileURLWithPath: self.store.Root)) } })])
+        Sect("TOY SKIN")
+        Flow(b, [("CLASSIC", !oscillo, { if self.oscillo { self.ToggleToy() } }), ("OSCILLO", oscillo, { if !self.oscillo { self.ToggleToy(); self.page = "settings" } })])
+        if oscillo {
+            b.Body.Text("SCREEN", 0, b.Y, EPix.Mid); b.Y += 12
+            Flow(b, MainView.ScreenSizes.map { n in ("\(n)%", screenPct == n, { self.screenPct = n; self.SaveToy(); Sound.Play("tab1"); self.Invalidate() }) })
+        }
         Sect("LOOK")
         b.Body.Text("BODY", 0, b.Y, EPix.Mid); b.Y += 12
         Flow(b, MainView.BodyNames.enumerated().map { (i, n) in (n, bodyIdx == i, { self.ApplySkin(i, self.dotIdx); Sound.Play("tab\(i % 4)") }) })
