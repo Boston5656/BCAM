@@ -66,7 +66,7 @@ final class LinkServer: NSObject, NetServiceDelegate {
         var a = sockaddr_in()
         a.sin_len = UInt8(MemoryLayout<sockaddr_in>.size); a.sin_family = sa_family_t(AF_INET)
         a.sin_port = LinkServer.Port.bigEndian; a.sin_addr.s_addr = in_addr_t(0)
-        let ok = withUnsafePointer(to: &a) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) } }
+        let ok = withUnsafePointer(to: &a) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { Darwin.bind(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) } }
         if ok != 0 || listen(fd, 8) != 0 { close(fd); throw NSError(domain: "LINK", code: 2, userInfo: [NSLocalizedDescriptionKey: "port \(LinkServer.Port) busy"]) }
         listenFd = fd; Running = true
         Thread.detachNewThread { [weak self] in self?.Accept() }
