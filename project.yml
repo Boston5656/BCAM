@@ -83,6 +83,8 @@ targets:
             LSHandlerRank: Alternate
             LSItemContentTypes: [com.boston.bcam.cube]
         NSBluetoothAlwaysUsageDescription: "Connects your camera grip. No grip? You can say no."
+        UIBackgroundModes: [processing]
+        BGTaskSchedulerPermittedIdentifiers: ["com.boston.bcam.backup.*"]   # BACKUP goes on after you leave the app (iOS 26)
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.boston.bcam

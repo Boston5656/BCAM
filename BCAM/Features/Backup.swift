@@ -1,3 +1,4 @@
+import BackgroundTasks
 import Foundation
 import Network
 import Photos
@@ -11,6 +12,60 @@ import SwiftUI
 //   phone → PC  {"t":"have","id":"…","name":"…","date":…}      PC → phone {"t":"skip"} | {"t":"send"}
 //   phone → PC  {"t":"data","size":N}  + N bytes                PC → phone {"t":"done"}
 //   phone → PC  {"t":"end"}
+
+/// Keeps a backup going after you leave OSUMIKA. iOS 26+: a continued background task, so iOS shows its progress
+/// (on the Lock Screen and in the Dynamic Island) and lets it run to the end, unless the system needs the power.
+/// Older iOS: the usual short grace period (about half a minute), then it pauses and RESUME goes on from the same photo.
+final class KeepGoing {
+    static let shared = KeepGoing()
+    private var task: AnyObject?                         // BGContinuedProcessingTask (iOS 26)
+    private var grace: UIBackgroundTaskIdentifier = .invalid
+    private var expire: (() -> Void)?
+
+    func begin(_ title: String, _ subtitle: String, expire: @escaping () -> Void) {
+        end(true)
+        self.expire = expire
+        grace = UIApplication.shared.beginBackgroundTask(withName: "OSMK BACKUP") { [weak self] in
+            // the short grace ran out (no iOS 26 task): pause cleanly, RESUME goes on later
+            guard let self else { return }
+            if self.task == nil { self.expire?() }
+            self.endGrace()
+        }
+        if #available(iOS 26.0, *) {
+            let id = "com.boston.bcam.backup." + String(UUID().uuidString.prefix(8))
+            BGTaskScheduler.shared.register(forTaskWithIdentifier: id, using: .main) { [weak self] t in
+                guard let self, let t = t as? BGContinuedProcessingTask else { t.setTaskCompleted(success: false); return }
+                self.task = t
+                t.progress.totalUnitCount = 1
+                t.expirationHandler = { [weak self] in DispatchQueue.main.async { self?.expire?(); self?.end(false) } }
+            }
+            let r = BGContinuedProcessingTaskRequest(identifier: id, title: title, subtitle: subtitle)
+            r.strategy = .fail                                   // start now, while the app is open, or not at all
+            try? BGTaskScheduler.shared.submit(r)
+        }
+    }
+
+    func update(_ done: Int, _ total: Int, _ subtitle: String) {
+        if #available(iOS 26.0, *), let t = task as? BGContinuedProcessingTask {
+            t.progress.totalUnitCount = Int64(max(1, total))
+            t.progress.completedUnitCount = Int64(min(done, max(1, total)))
+            t.updateTitle(t.title, subtitle: subtitle)
+        }
+    }
+
+    func end(_ ok: Bool) {
+        if #available(iOS 26.0, *), let t = task as? BGContinuedProcessingTask {
+            t.progress.completedUnitCount = t.progress.totalUnitCount
+            t.setTaskCompleted(success: ok)
+        }
+        task = nil; expire = nil
+        endGrace()
+    }
+
+    private func endGrace() {
+        if grace != .invalid { UIApplication.shared.endBackgroundTask(grace); grace = .invalid }
+    }
+}
 
 /// A Safelight for Windows that answered on the network.
 struct LinkPC: Identifiable, Hashable {
@@ -235,9 +290,11 @@ final class BackupJob: ObservableObject {
         tick = (Date(), 0)
         line = "CONNECTING"
         UserDefaults.standard.set(true, forKey: "osmk.backup.unfinished")
-        UIApplication.shared.isIdleTimerDisabled = true           // iOS only lets the app work while it is open
+        UIApplication.shared.isIdleTimerDisabled = true           // while open, the screen stays on
+        // leaving the app: iOS 26 keeps the backup going (its progress shows outside the app); before that, it pauses
+        KeepGoing.shared.begin("OSMK BACKUP", "TO " + pc.name.uppercased()) { [weak self] in self?.pause() }
         Task {
-            defer { UIApplication.shared.isIdleTimerDisabled = false; running = false }
+            defer { UIApplication.shared.isIdleTimerDisabled = false; running = false; KeepGoing.shared.end(!self.stopAsked || self.pauseAsked) }
             var tries = 0
             while true {
                 let wire = LinkWire(pc.endpoint)
@@ -328,6 +385,7 @@ final class BackupJob: ObservableObject {
                     sent = true
                 }
                 index = n
+                KeepGoing.shared.update(n, total, "\(n) / \(total) • \(done + (sent ? 1 : 0)) NEW → " + pcName)
                 if sent { done += 1; recent.append(a.localIdentifier); if recent.count > 12 { recent.removeFirst() } } else { skipped += 1 }
             }
         }
