@@ -31,7 +31,7 @@ final class MainView: NSView, PHPickerViewControllerDelegate {
     var bodyTile: CGImage?
     // TOY SKIN · OSCILLO (Oscillo.swift)
     var oscillo = false, screenPct = 66, knobPs: [(Param, Int)] = [], knobWheel: CGFloat = 0
-    var oscBody: CGImage?, oscBodyKey = "", oscBodyBusy = "", knobBodies: [Int: CGImage] = [:]
+    var oscBody: CGImage?, oscBodyKey = "", oscBodyBusy = "", knobBodies: [Int: CGImage] = [:], oscKnobFor = "", oscKnobN = 6
 
     let store = Store.Load()
     var looks: [Look] = []

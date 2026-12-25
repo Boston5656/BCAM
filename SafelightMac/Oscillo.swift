@@ -69,10 +69,28 @@ extension MainView {
         let run = CGRect(r.minX, r.minY, r.width, runH)
         let menu = CGRect(r.minX, run.maxY + S(12), r.width, cellH * menuRows + gap * (menuRows - 1))
         let bottom = CGRect(r.minX, r.maxY - S(30), r.width, S(30))
-        let rest = bottom.minY - S(12) - (menu.maxY + S(14))
-        let module = CGRect(r.minX, menu.maxY + S(14), r.width, (rest * (narrow ? 0.42 : 0.47)).rounded())
+        let rest: CGFloat = bottom.minY - S(12) - (menu.maxY + S(14))
+        // the knobs get the room they need (one block, up to about 104 points each); the module screen gets the rest,
+        // so CURVE, GRADING, MASK, SETTINGS... have a big screen when there are few knobs
+        let n = OscKnobCount()
+        var blockH: CGFloat = 0
+        if n > 0 {
+            let maxCols = max(2, Int(r.width / S(100))), cols = min(n, maxCols), rows = (n + cols - 1) / cols
+            let d: CGFloat = min(r.width / CGFloat(cols) * 0.86, S(104))
+            blockH = CGFloat(rows) * (d + S(23)) + S(10) * CGFloat(rows - 1) + S(16)
+            blockH = min(blockH, rest * 0.62)
+        }
+        let modH: CGFloat = max(S(150), rest - blockH)
+        let module = CGRect(r.minX, menu.maxY + S(14), r.width, modH.rounded())
         let knobs = CGRect(r.minX, module.maxY + S(8), r.width, bottom.minY - S(8) - module.maxY - S(8))
         return OscLayout(run: run, menu: menu, module: module, knobs: knobs, bottom: bottom)
+    }
+
+    /// How many knobs the open menu has (from its last drawing; a change draws again at once).
+    var OscKnobKey: String { "\(group)|\(Mode)|\(maskSel)|\(recipe.Masks.count)|\(maskPick)" }
+    func OscKnobCount() -> Int {
+        if screen != "edit" || page != "tools" { return 0 }
+        return oscKnobFor == OscKnobKey ? oscKnobN : 6
     }
 
     func OscRunRects(_ lay: OscLayout) -> [CGRect] {
@@ -131,7 +149,6 @@ extension MainView {
         for c in row.looks { let kr = row.d / 2 * 0.74; o.append((CGRect(c.x - kr, c.y - kr, kr * 2, kr * 2), kr)) }
         let lay = OscLay(barRect)
         for r in OscRunRects(lay) + OscMenuRects(lay) + OscBottomRects(lay) { o.append((r, r.height / 2)) }
-        o.append((lay.module, S(16)))
         return o
     }
 
@@ -145,10 +162,12 @@ extension MainView {
         let scale = px, file = MainView.BodyFiles[bodyIdx], top = TitleH
         let gloss = file == "carbon"
         let tile: CGImage? = file == "carbon" ? Res.image("Skins/wm_cgloss.jpg") : file == "cmatte" ? Res.image("Skins/wm_cmatte.jpg") : bodyTile
-        let T = file == "carbon" || file == "cmatte" ? S(200) : S(256), fill = BodyC, u = S(2.2)     // a tight roll: each screen keeps its own edge
+        let T = file == "carbon" || file == "cmatte" ? S(200) : S(256), fill = BodyC, u = S(2.6)     // a tight roll: each screen keeps its own edge
         let holes = OscHoles()
         DispatchQueue.global(qos: .userInitiated).async {
-            guard let bm = GBitmap(Int(W * scale), Int(H * scale), scale: scale) else { return }
+            // worked at twice the screen's pixels, then brought down: the rolls and their edges come out smooth
+            let ss: CGFloat = scale * 2
+            guard let bm = GBitmap(Int(W * ss), Int(H * ss), scale: ss) else { return }
             let g = bm.graphics
             g.fillRect(fill, CGRect(0, 0, W, H))
             if let tile { g.tile(tile, CGRect(0, 0, W, H), size: T) }
@@ -156,19 +175,22 @@ extension MainView {
                 var hs: [Float] = []
                 for (hr, hrad) in holes {
                     let rr: CGFloat = min(hrad, hr.width / 2, hr.height / 2)
-                    hs.append(Float(hr.minX * scale)); hs.append(Float(hr.minY * scale))
-                    hs.append(Float(hr.width * scale)); hs.append(Float(hr.height * scale)); hs.append(Float(rr * scale))
+                    hs.append(Float(hr.minX * ss)); hs.append(Float(hr.minY * ss))
+                    hs.append(Float(hr.width * ss)); hs.append(Float(hr.height * ss)); hs.append(Float(rr * ss))
                 }
                 let pxl = base.assumingMemoryBound(to: UInt8.self), st = Int32(bm.ctx.bytesPerRow), w = Int32(bm.width), h = Int32(bm.height), n = Int32(holes.count)
                 let bands = 8
-                let oy = Float(top * scale), ow = Float(W * scale), oh = Float((H - top) * scale), uu = Float(u * scale), gl: Int32 = gloss ? 1 : 0
+                let oy = Float(top * ss), ow = Float(W * ss), oh = Float((H - top) * ss), uu = Float(u * ss), gl: Int32 = gloss ? 1 : 0
                 DispatchQueue.concurrentPerform(iterations: bands) { i in
                     let b32 = Int32(bands), y0: Int32 = h * Int32(i) / b32, y1: Int32 = h * Int32(i + 1) / b32
                     bc_coat(pxl, st, w, h, y0, y1, 0, oy, ow, oh, 0, hs, n, uu, gl)
                 }
             }
             bm.touched()
-            let img = bm.image
+            guard let big = bm.image, let out = GBitmap(Int(W * scale), Int(H * scale), scale: scale) else { return }
+            out.graphics.drawImage(big, CGRect(0, 0, W, H), quality: .high)
+            out.touched()
+            let img = out.image
             DispatchQueue.main.async {
                 guard self.oscBodyBusy == key else { return }
                 self.oscBody = img; self.oscBodyKey = key; self.oscBodyBusy = ""
@@ -371,15 +393,11 @@ extension MainView {
         g.fillEllipse(GColor(0, 0, 0), lcd)
         let w: CGFloat = lr * 1.45, x0: CGFloat = c.x - w / 2
         let lw: CGFloat = max(1, Dots.width(label, 1)), vw: CGFloat = max(1, Dots.width(val, 1))
-        let lk: CGFloat = min(lr * 0.055, w / lw), vk: CGFloat = min(lr * 0.08, w / vw)
+        let lk: CGFloat = min(lr * 0.055, w / lw), vk: CGFloat = min(lr * 0.11, w / vw)
         let vc: GColor = moved ? acc : GColor(235, 235, 235)
-        if lr > S(13) {
-            let ly: CGFloat = c.y - lr * 0.48, vy: CGFloat = c.y - lr * 0.1
-            DotsAt(g, label, CGRect(x0, ly, w, lr * 0.4), lk, GColor(140, 140, 140))
-            DotsAt(g, val, CGRect(x0, vy, w, lr * 0.6), vk, vc)
-        } else {
-            DotsAt(g, val, lcd, vk, vc)
-        }
+        // the value alone, big (the name is on the plate under the knob)
+        _ = lk; _ = x0
+        DotsAt(g, val, lcd, vk, vc)
     }
 
     func NamePill(_ g: Graphics, _ cx: CGFloat, _ y: CGFloat, _ t: String, _ c: GColor, _ maxW: CGFloat) {
@@ -421,7 +439,14 @@ extension MainView {
         // the module screen
         Bezel(g, lay.module, S(16))
         knobPs = []
-        if screen == "edit" { DrawPanel(g, panelRect) }
+        if screen == "edit" {
+            DrawPanel(g, panelRect)
+            let k = OscKnobKey, n = page == "tools" ? knobPs.count : 0
+            if page == "tools" && (k != oscKnobFor || n != oscKnobN) {
+                oscKnobFor = k; oscKnobN = n
+                DispatchQueue.main.async { self.Invalidate() }      // lay the screen and the knobs out for this count
+            }
+        }
         else { DotsAt(g, lib ? "GALLERY • PICK A PHOTO" : "BACKUP", lay.module, 1.25, GColor(150, 150, 150)) }
         DrawKnobs(g, lay.knobs)
         // undo, redo, reset, screen size
