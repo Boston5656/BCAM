@@ -29,6 +29,8 @@ final class MainView: NSView, PHPickerViewControllerDelegate {
     var Led: GColor { MainView.Led }
     var bodyIdx = 0, dotIdx = 0
     var bodyTile: CGImage?
+    // TOY SKIN · OSCILLO (Oscillo.swift)
+    var oscillo = false, screenPct = 66, knobPs: [(Param, Int)] = [], oscGrid: CGImage?, oscGridKey = "", knobWheel: CGFloat = 0
 
     let store = Store.Load()
     var looks: [Look] = []
@@ -108,7 +110,7 @@ final class MainView: NSView, PHPickerViewControllerDelegate {
     var overlay: [Hit] = []
     var hits: [Hit] = []                                    // the list being filled while drawing (moved into the layer after)
 
-    enum Kind { case Key, Slider, Curve, Wheel, Photo, Crop }
+    enum Kind { case Key, Slider, Curve, Wheel, Photo, Crop, Knob }
     final class Hit {
         var R: CGRect; var Click: (() -> Void)?; var Right: (() -> Void)?; var Key: String?; var Kind: MainView.Kind = .Key
         var P: Param?; var Len: CGFloat = 0; var Zone = 0
@@ -143,7 +145,7 @@ final class MainView: NSView, PHPickerViewControllerDelegate {
     override var acceptsFirstResponder: Bool { true }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
-    func Dirty(_ ls: L...) { for l in ls { layers[l]!.Dirty = true }; needsDisplay = true }
+    func Dirty(_ ls: L...) { for l in ls { layers[l]!.Dirty = true; if oscillo && l == .Panel { layers[.Bar]!.Dirty = true } }; needsDisplay = true }
     func Invalidate() { for l in layers.values { l.Dirty = true }; menuL.Dirty = true; popL.Dirty = true; needsDisplay = true }
     func Glitch(_ sound: String? = nil) { if let sound { Sound.Play(sound) }; glitch = EPix.RunFrames; glitchAt = Date(); Dirty(.Panel, .Bar) }
     func Tell(_ s: String, _ sound: String?) { note = s; noteAt = Date(); if let sound { Sound.Play(sound) }; Dirty(.Photo) }
@@ -162,6 +164,7 @@ final class MainView: NSView, PHPickerViewControllerDelegate {
             if p.count == 2 { bodyIdx = p[0]; dotIdx = p[1] }
         }
         ApplySkin(bodyIdx, dotIdx, false)
+        LoadToy()
         if let dir = Res.url("LUTs"), let fs = try? FileManager.default.contentsOfDirectory(atPath: dir.path) {
             for f in fs.filter({ $0.lowercased().hasSuffix(".cube") }).sorted() { if let l = Look.Load(dir.appendingPathComponent(f).path) { looks.append(l) } }
         }
@@ -219,6 +222,7 @@ final class MainView: NSView, PHPickerViewControllerDelegate {
         if i < 0 || i >= files.count { return }
         if i != sel { Sound.Play("page") }
         sel = i
+        OscShowSel()
         let p = files[i]
         recipe = saved[p]?.Copy() ?? Recipe()
         undo.removeAll(); redo.removeAll()
@@ -554,7 +558,7 @@ final class MainView: NSView, PHPickerViewControllerDelegate {
     func OpenGroup(_ g: String) {
         let wasCrop = Cropping
         if screen != "edit" && page == "tools" && g == group { screen = "edit"; panelHidden = false; Glitch("unfold") }
-        else if page == "tools" && g == group { panelHidden = !panelHidden; if panelHidden { Sound.Play("fold") } else { Glitch("unfold") } }
+        else if page == "tools" && g == group && !oscillo { panelHidden = !panelHidden; if panelHidden { Sound.Play("fold") } else { Glitch("unfold") } }
         else {
             screen = "edit"
             group = g; panelHidden = false; page = "tools"; panelScroll = 0; panelTarget = 0; lutScroll = 0
@@ -562,6 +566,7 @@ final class MainView: NSView, PHPickerViewControllerDelegate {
             if g == "TONE FX" { LutThumbs() }
             if g == "MASK" { maskPick = recipe.Masks.isEmpty; maskArm = -1; maskSel = min(max(maskSel, 0), max(0, recipe.Masks.count - 1)) }
         }
+        if oscillo { panelHidden = false; page = "tools" }
         if Cropping != wasCrop { zoom = 1; pan = .zero; Render() }
         Invalidate()
     }
@@ -599,6 +604,7 @@ final class MainView: NSView, PHPickerViewControllerDelegate {
     // MARK: layout + layers
 
     func Arrange(_ W: CGFloat, _ H: CGFloat) {
+        if oscillo { ArrangeOscillo(W, H); return }
         let u = min(max(H / 780, 1), 1.6)
         if abs(u - U) > 0.01 { U = u; for l in layers.values { l.Dirty = true } }
         let m = S(14), stripW = stripCols == 2 ? S(290) : S(150), barH = S(42), top = TitleH + S(12)
@@ -705,13 +711,13 @@ final class MainView: NSView, PHPickerViewControllerDelegate {
 
         let lt = Layered(.Title, CGRect(0, 0, W, TitleH), DrawTitle)
         var ls: Layer?
-        if stripShown { ls = Layered(.Strip, stripRect.inflated(S(4), S(4))) { self.DrawStrip($0, self.stripRect) } } else { layers[.Strip]!.Hits = [] }
+        if stripShown || oscillo { ls = Layered(.Strip, stripRect.inflated(S(4), S(4))) { self.oscillo ? self.DrawOscRow($0, self.stripRect) : self.DrawStrip($0, self.stripRect) } } else { layers[.Strip]!.Hits = [] }
         let lsc = Layered(.Screen, screenRect.inflated(S(4), S(4))) { self.DrawScreen($0, self.screenRect) }
         let editing = screen == "edit"
         var lp: Layer?, lpa: Layer?
         if editing { lp = Layered(.Photo, photoRect, { self.DrawPhoto($0, self.photoRect) }) }
-        if editing && panelIn > 0.01 { lpa = Layered(.Panel, panelRect.inflated(S(6), 0), { self.DrawPanel($0, self.panelRect) }) }
-        let lb = Layered(.Bar, barRect.inflated(S(2), S(3))) { self.DrawBar($0, self.barRect) }
+        if oscillo { layers[.Panel]!.Hits = [] } else if editing && panelIn > 0.01 { lpa = Layered(.Panel, panelRect.inflated(S(6), 0), { self.DrawPanel($0, self.panelRect) }) }
+        let lb = Layered(.Bar, barRect.inflated(S(2), oscillo ? S(6) : S(3))) { self.oscillo ? self.DrawOscRight($0, self.barRect) : self.DrawBar($0, self.barRect) }
 
         let lift = ((1 - screenIn) * S(38)).rounded()
         Put(.Title, lt); Put(.Strip, ls); Put(.Bar, lb); Put(.Screen, lsc, CGPoint(0, lift))
@@ -728,7 +734,7 @@ final class MainView: NSView, PHPickerViewControllerDelegate {
         }
         Put(.Photo, lp, o); Put(.Panel, lpa, o)
         if folderMenu {
-            let mr = CGRect(stripRect.minX - S(6), stripRect.minY, S(318), stripRect.height)
+            let ma = MenuAnchor, mr = CGRect(ma.minX - S(6), ma.minY, S(318), ma.height)
             Layered(menuL, mr) { self.DrawMenu($0) }
             if menuL.Fresh, let b = menuL.Bmp { menuLayer.contents = b.image; menuLayer.contentsScale = b.scale; menuL.Fresh = false }
             menuLayer.frame = menuL.R; menuLayer.isHidden = false
@@ -767,7 +773,8 @@ final class MainView: NSView, PHPickerViewControllerDelegate {
         g.fillRect(GColor(14, 14, 14), r)
         let p = P(1.6), y = r.minY + (r.height - Dots.height(p)) / 2, cy = r.midY
         var x = S(18)
-        Dots.draw(g, "OSMK", x, y, p, Lit); x += Dots.width("OSMK", p) + S(12)
+        let brand = oscillo ? "BEWARE" : "OSMK"
+        Dots.draw(g, brand, x, y, p, oscillo ? Led : Lit); x += Dots.width(brand, p) + S(12)
         g.fillEllipse(Red, x, cy - S(3.5), S(7), S(7))
         x += S(19)
         Dots.draw(g, "SAFELIGHT", x, y, p, Dim); x += Dots.width("SAFELIGHT ", p)
@@ -802,7 +809,8 @@ final class MainView: NSView, PHPickerViewControllerDelegate {
         right = TitlePill(g, right, cy, link.Busy ? "↓ BACKUP • \(link.NewFiles)" : "↓ BACKUP", screen == "backup" || link.Busy, { self.ShowScreen("backup") }, link.Busy ? Green : GColor(242, 242, 242)).minX - S(8)
         right = TitlePill(g, right, cy, "LIBRARY", screen == "library", { self.ShowScreen("library") }, GColor(242, 242, 242)).minX - S(8)
         right = TitlePill(g, right, cy, "SETTINGS", page == "settings", ToggleSettings, GColor(242, 242, 242)).minX - S(8)
-        right = TitlePill(g, right, cy, !stripShown ? "GALLERY OFF" : stripCols == 2 ? "GALLERY ×2" : "GALLERY ×1", stripShown, NextGallery, GColor(242, 242, 242)).minX - S(14)
+        if !oscillo { right = TitlePill(g, right, cy, !stripShown ? "GALLERY OFF" : stripCols == 2 ? "GALLERY ×2" : "GALLERY ×1", stripShown, NextGallery, GColor(242, 242, 242)).minX - S(8) }
+        right = TitlePill(g, right, cy, oscillo ? "SKIN • OSCILLO" : "SKIN • CLASSIC", oscillo, ToggleToy, Led).minX - S(14)
         let t = Dots.fit(info, right - x, P(1.25))
         Dots.draw(g, t, x + max(0, (right - x - Dots.width(t, P(1.25))) / 2), cy - Dots.height(P(1.25)) / 2, P(1.25), GColor(150, 150, 150))
     }
@@ -812,7 +820,7 @@ final class MainView: NSView, PHPickerViewControllerDelegate {
     func DrawScreen(_ g: Graphics, _ s: CGRect) {
         ScreenBox(g, s, S(24), GroundC, 1.5)
         g.save(); g.clip(RoundPath(s, S(24)))
-        if screen == "library" { DrawLibrary(g, s) } else if screen == "backup" { DrawBackup(g, s) } else { DrawKeys(g, s) }
+        if screen == "library" { DrawLibrary(g, s) } else if screen == "backup" { DrawBackup(g, s) } else if !oscillo { DrawKeys(g, s) }
         g.restore()
     }
 
@@ -1586,6 +1594,7 @@ final class MainView: NSView, PHPickerViewControllerDelegate {
         if def0 != Int.min { def = def0 }
         else if p.Key.hasPrefix("@"), let c = p.Key.firstIndex(of: ":") { def = Recipe.MaskDef(String(p.Key[p.Key.index(after: c)...])) }
         else { def = Recipe.Def(p.Key) }
+        if oscillo { knobPs.append((p, def)); return }             // OSCILLO: a knob, not a bar
         let v = recipe[p.Key], o = b.Y + row / 2
         var x = 0
         let tint = p.Hue >= 0 ? b.Body.Ink(MainView.Chips[p.Hue]) : EPix.On
@@ -2382,7 +2391,7 @@ final class MainView: NSView, PHPickerViewControllerDelegate {
     }
 
     func DrawMenu(_ g: Graphics) {
-        let head = CGRect(stripRect.minX, stripRect.minY, stripRect.width, S(32))
+        let ma = MenuAnchor, head = CGRect(ma.minX, ma.minY, ma.width, S(32))
         let p = P(1.5)
         var items: [(String, () -> Void, Bool)] = [("ALL PHOTOS", { self.ShowFolder(nil) }, view == nil)]
         for d in store.Folders() {
@@ -2394,7 +2403,7 @@ final class MainView: NSView, PHPickerViewControllerDelegate {
         items.append(("OTHER FOLDER…", BrowseOther, outside))
         items.append(("BACKUP FOLDER…", ChooseFolder, false))
         let row = S(30)
-        let menu = CGRect(head.minX, head.maxY + S(8), S(300), min(CGFloat(items.count) * row + S(12), stripRect.height - S(60)))
+        let menu = CGRect(head.minX, oscillo ? head.minY : head.maxY + S(8), S(300), min(CGFloat(items.count) * row + S(12), ma.height - S(60)))
         ScreenBox(g, menu, S(12), GColor(10, 10, 10))
         hits.append(Hit(menu, key: "menu"))
         g.save(); g.clip(menu)
@@ -2451,10 +2460,10 @@ final class MainView: NSView, PHPickerViewControllerDelegate {
         }
         down = h; downAt = p; rightButton = right; axis = 0; kept = false; knob = nil
         if let h, h.Click != nil, h.R.width < S(320), h.R.height < S(120) { Pulse(h.R) }
-        scroll0 = h?.Key == "lut" ? lutScroll : h?.Key == "strip" ? stripTarget : h?.Key == "lib" ? libTarget : panelTarget
+        scroll0 = h?.Key == "lut" ? lutScroll : h?.Key == "strip" || h?.Key == "hstrip" ? stripTarget : h?.Key == "lib" ? libTarget : panelTarget
         guard let h, !right else { return }
         switch h.Kind {
-        case .Slider: v0 = recipe[h.P!.Key]; fineAcc = 0; fineLast = 0; fineNow = 1
+        case .Slider, .Knob: v0 = recipe[h.P!.Key]; fineAcc = 0; fineLast = 0; fineNow = 1
         case .Curve where recipe.IsFree(Mode):
             let side = CGFloat(h.Zone), wdt = h.R.width, plotTop = h.R.minY + (h.R.height - h.Len) / 2
             let u = (p.x - h.R.minX - side) / max(1, wdt - side * 2), w = 1 - (p.y - plotTop) / max(1, h.Len)
@@ -2534,7 +2543,7 @@ final class MainView: NSView, PHPickerViewControllerDelegate {
         if axis == 0 {
             if (dx * dx + dy * dy).squareRoot() < 4 { return }
             switch down.Kind {
-            case .Curve, .Wheel, .Crop, .Photo: axis = 1
+            case .Curve, .Wheel, .Crop, .Photo, .Knob: axis = 1
             case .Slider: axis = abs(dx) >= abs(dy) ? 1 : 2
             default: axis = 2
             }
@@ -2543,12 +2552,14 @@ final class MainView: NSView, PHPickerViewControllerDelegate {
             switch down.Key ?? "" {
             case "lut": lutScroll = min(max(scroll0 - dy, 0), lutMax); Dirty(.Panel)
             case "strip": stripTarget = scroll0 - dy; stripScroll = stripTarget; Dirty(.Strip)
+            case "hstrip": stripTarget = scroll0 - (abs(dx) >= abs(dy) ? dx : dy); stripScroll = stripTarget; Dirty(.Strip)
             case "lib": libTarget = scroll0 - dy; libScroll = libTarget; Dirty(.Screen)
             default: panelTarget = scroll0 - dy; panelScroll = panelTarget; Dirty(.Panel)
             }
             return
         }
         switch down.Kind {
+        case .Knob: KnobDrag(down, dx, dy)
         case .Slider:
             guard let pr = down.P else { return }
             let def = down.Zone
@@ -2625,7 +2636,7 @@ final class MainView: NSView, PHPickerViewControllerDelegate {
         switch h.Kind {
         case .Key:
             if let c = h.Click { if h.Key != "head" && h.Key != "bar" && h.Key != "caption" { Sound.Play("tap") }; c() }
-        case .Slider:
+        case .Slider, .Knob:
             if let pr = h.P, IsDouble(pr.Key), recipe[pr.Key] != h.Zone { let k = pr.Key, d = h.Zone; Step("zero") { recipe[k] = d } }
         case .Curve where recipe.IsFree(Mode):
             let md = Mode; var pts = recipe.FreePoints(md)
@@ -2706,7 +2717,9 @@ final class MainView: NSView, PHPickerViewControllerDelegate {
             return
         }
         if h?.Key == "lut" { lutScroll = min(max(lutScroll - dy, 0), lutMax); Dirty(.Panel); return }
-        if h?.Key == "strip" || stripRect.contains(p) { stripTarget -= dy; if e.hasPreciseScrollingDeltas { stripScroll = stripTarget }; Dirty(.Strip); return }
+        if h?.Kind == .Knob, let pr = h?.P { KnobWheel(pr, abs(dx) > abs(dy) ? -dx : dy, e.hasPreciseScrollingDeltas); return }
+        if oscillo && h?.Key == "hstrip" { stripTarget -= abs(dx) > abs(dy) ? dx : dy; if e.hasPreciseScrollingDeltas { stripScroll = stripTarget }; Dirty(.Strip); return }
+        if !oscillo && (h?.Key == "strip" || stripRect.contains(p)) { stripTarget -= dy; if e.hasPreciseScrollingDeltas { stripScroll = stripTarget }; Dirty(.Strip); return }
         if !e.hasPreciseScrollingDeltas, h?.Kind == .Slider, let pr = h?.P, pb == nil || CGFloat(pb!.Y) * Q <= panelRect.height - CGFloat(HeadRows) * Q {
             let step = max(1, (pr.Hi - pr.Lo) / 100), n = min(max(recipe[pr.Key] + (dy > 0 ? step : -step), pr.Lo), pr.Hi)
             if n != recipe[pr.Key] { Step(nil) { recipe[pr.Key] = n }; Sound.Step(Double(n - pr.Lo) / Double(pr.Hi - pr.Lo)) }
@@ -2742,7 +2755,7 @@ final class MainView: NSView, PHPickerViewControllerDelegate {
             if pairAnswer != nil { Answer(false); return }
             if ipAsk || qrShow { ipAsk = false; qrShow = false; Sound.Play("fold"); Invalidate(); return }
             if lassoOpen { CloseLasso(); return }
-            if folderMenu { folderMenu = false } else if page != "tools" { page = "tools" } else { panelHidden = true }
+            if folderMenu { folderMenu = false } else if page != "tools" { page = "tools" } else if !oscillo { panelHidden = true }
             if wasCrop != Cropping { zoom = 1; pan = .zero; Render() }
             Invalidate(); return
         case 48:                                                              // tab
@@ -2754,7 +2767,7 @@ final class MainView: NSView, PHPickerViewControllerDelegate {
         if cmd && ch == "y" { Redo(); return }
         if cmd && ch == "s" { if shift { ExportTo() } else { Export(EditsDir, "SAVED IN EDITS") }; return }
         if cmd && ch == "o" { PickFiles(); return }
-        if !cmd && ch == "g" { NextGallery(); return }
+        if !cmd && ch == "g" { if oscillo { folderMenu = false; ShowScreen("library") } else { NextGallery() }; return }
         super.keyDown(with: e)
     }
 
