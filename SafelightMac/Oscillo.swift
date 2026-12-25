@@ -145,7 +145,7 @@ extension MainView {
         let scale = px, file = MainView.BodyFiles[bodyIdx], top = TitleH
         let gloss = file == "carbon"
         let tile: CGImage? = file == "carbon" ? Res.image("Skins/wm_cgloss.jpg") : file == "cmatte" ? Res.image("Skins/wm_cmatte.jpg") : bodyTile
-        let T = file == "carbon" || file == "cmatte" ? S(200) : S(256), fill = BodyC, u = S(5)
+        let T = file == "carbon" || file == "cmatte" ? S(200) : S(256), fill = BodyC, u = S(2.2)     // a tight roll: each screen keeps its own edge
         let holes = OscHoles()
         DispatchQueue.global(qos: .userInitiated).async {
             guard let bm = GBitmap(Int(W * scale), Int(H * scale), scale: scale) else { return }
@@ -342,7 +342,7 @@ extension MainView {
                 off.addEllipse(in: CGRect(p.x - d0, p.y - d0, d0 * 2, d0 * 2))
             }
         }
-        g.fillPath(GColor(a: 80, PrintInk), off)
+        g.fillPath(GColor(a: 150, PrintInk), off)
         g.fillPath(GColor(a: 85, acc), glow); g.fillPath(acc, on)
         // shadows: a wide soft one and a tight dark one, then the metal
         let body = CGRect(c.x - kr, c.y - kr, kr * 2, kr * 2)
@@ -369,7 +369,7 @@ extension MainView {
         g.fillEllipse(GColor(120, 120, 120), lcd.insetBy(dx: -S(2.2), dy: -S(2.2)).offsetBy(dx: 0, dy: S(0.6)))
         g.fillEllipse(GColor(0, 0, 0), lcd.insetBy(dx: -S(2.2), dy: -S(2.2)).offsetBy(dx: 0, dy: -S(0.4)))
         g.fillEllipse(GColor(0, 0, 0), lcd)
-        let w: CGFloat = lr * 1.6, x0: CGFloat = c.x - w / 2
+        let w: CGFloat = lr * 1.45, x0: CGFloat = c.x - w / 2
         let lw: CGFloat = max(1, Dots.width(label, 1)), vw: CGFloat = max(1, Dots.width(val, 1))
         let lk: CGFloat = min(lr * 0.055, w / lw), vk: CGFloat = min(lr * 0.08, w / vw)
         let vc: GColor = moved ? acc : GColor(235, 235, 235)
@@ -437,20 +437,34 @@ extension MainView {
     func DrawKnobs(_ g: Graphics, _ area: CGRect) {
         let ks = knobPs, n = ks.count
         if n == 0 { return }
-        let want = n <= 3 ? n : n <= 6 ? 3 : n <= 12 ? 4 : 5
-        let cols = max(1, min(want, Int(area.width / S(92))))
+        // the number of columns that gives the biggest knobs; the rows sit together as one block in the middle
+        let labH = S(19), rowGap = S(10)
+        var cols = 1, d: CGFloat = 0
+        for c in 1...min(n, 6) {
+            let rows = (n + c - 1) / c
+            let cw: CGFloat = area.width / CGFloat(c)
+            let ch: CGFloat = (area.height - rowGap * CGFloat(rows - 1)) / CGFloat(rows)
+            let dc: CGFloat = min(cw * 0.86, ch - labH - S(4), S(120))
+            if dc > d + 0.5 { d = dc; cols = c }
+        }
+        d = max(S(30), d)
         let rows = (n + cols - 1) / cols
-        let cw = area.width / CGFloat(cols), ch = area.height / CGFloat(rows), labH = S(19)
-        let d = max(S(44), min(cw * 0.9, ch - labH - S(4), S(140)))
+        let cw: CGFloat = area.width / CGFloat(cols), rowH: CGFloat = d + labH + S(4)
+        let blockH: CGFloat = rowH * CGFloat(rows) + rowGap * CGFloat(rows - 1)
+        let y0: CGFloat = area.minY + max(0, (area.height - blockH) / 2)
         for (i, (p, def)) in ks.enumerated() {
-            let cell = CGRect(area.minX + CGFloat(i % cols) * cw, area.minY + CGFloat(i / cols) * ch, cw, ch)
-            let top = cell.minY + (ch - d - labH) / 2 + S(2)
-            let c = CGPoint(cell.midX, top + d / 2)
+            let row = i / cols, col = i % cols
+            // a short last row is centred
+            let inRow = row == rows - 1 ? n - row * cols : cols
+            let x0: CGFloat = area.minX + (area.width - cw * CGFloat(inRow)) / 2
+            let cx: CGFloat = x0 + cw * (CGFloat(col) + 0.5)
+            let top: CGFloat = y0 + CGFloat(row) * (rowH + rowGap)
+            let c = CGPoint(cx, top + d / 2)
             let v = recipe[p.Key]
             let acc = p.Hue >= 0 ? MainView.Chips[p.Hue] : Lit
             let span = CGFloat(max(1, p.Hi - p.Lo))
             DrawKnob(g, c, d, p.Name, MainView.ValueText(p, v), CGFloat(v - p.Lo) / span, v != def, acc, zero: CGFloat(def - p.Lo) / span)
-            NamePill(g, c.x, top + d + S(2), p.Name, v != def ? acc : GColor(200, 200, 200), cw - S(4))
+            NamePill(g, c.x, top + d + S(3), p.Name, v != def ? acc : GColor(200, 200, 200), cw - S(4))
             let h = Hit(CGRect(c.x - d / 2, c.y - d / 2, d, d), key: p.Key, kind: .Knob)
             h.P = p; h.Zone = def; h.Len = S(220)
             hits.append(h)
