@@ -79,21 +79,32 @@ extension MainView {
         let gap = S(8), r = lay.run
         if OscNarrow(barRect) {
             let w = (r.width - gap) / 2, h = (r.height - S(7)) / 2
-            return (0..<4).map { CGRect(r.minX + CGFloat($0 % 2) * (w + gap), r.minY + CGFloat($0 / 2) * (h + S(7)), w, h) }
+            var o: [CGRect] = []
+            for i in 0..<4 { let x: CGFloat = r.minX + CGFloat(i % 2) * (w + gap), y: CGFloat = r.minY + CGFloat(i / 2) * (h + S(7)); o.append(CGRect(x, y, w, h)) }
+            return o
         }
         let w = (r.width - gap * 3) / 4
-        return (0..<4).map { CGRect(r.minX + CGFloat($0) * (w + gap), r.minY, w, r.height) }
+        var o: [CGRect] = []
+        for i in 0..<4 { let x: CGFloat = r.minX + CGFloat(i) * (w + gap); o.append(CGRect(x, r.minY, w, r.height)) }
+        return o
     }
 
     func OscMenuRects(_ lay: OscLayout) -> [CGRect] {
         let gap = S(8), r = lay.menu, cols = OscNarrow(barRect) ? 3 : 4, rows = (Engine.Groups.count + cols - 1) / cols
         let w = (r.width - gap * CGFloat(cols - 1)) / CGFloat(cols), h = (r.height - S(7) * CGFloat(rows - 1)) / CGFloat(rows)
-        return Engine.Groups.indices.map { CGRect(r.minX + CGFloat($0 % cols) * (w + gap), r.minY + CGFloat($0 / cols) * (h + S(7)), w, h) }
+        var o: [CGRect] = []
+        for i in Engine.Groups.indices {
+            let x: CGFloat = r.minX + CGFloat(i % cols) * (w + gap), y: CGFloat = r.minY + CGFloat(i / cols) * (h + S(7))
+            o.append(CGRect(x, y, w, h))
+        }
+        return o
     }
 
     func OscBottomRects(_ lay: OscLayout) -> [CGRect] {
         let gap = S(8), b = lay.bottom, w = (b.width - gap * 3) / 4
-        return (0..<4).map { CGRect(b.minX + CGFloat($0) * (w + gap), b.minY, w, b.height) }
+        var o: [CGRect] = []
+        for i in 0..<4 { let x: CGFloat = b.minX + CGFloat(i) * (w + gap); o.append(CGRect(x, b.minY, w, b.height)) }
+        return o
     }
 
     /// Under the screen: the GALLERY key, the picker, the four LOOK knobs (centres and size).
@@ -101,7 +112,8 @@ extension MainView {
         let gk = CGRect(r.minX, r.minY + S(6), S(82), r.height - S(12))
         let cw = S(90), la = CGRect(r.maxX - cw * 4, r.minY, cw * 4, r.height)
         let d = min(S(80), r.height - S(16)), top = r.minY + (r.height - d - S(17)) / 2 - S(2)
-        let looks = (0..<4).map { CGPoint(la.minX + cw * (CGFloat($0) + 0.5), top + d / 2) }
+        var looks: [CGPoint] = []
+        for i in 0..<4 { let x: CGFloat = la.minX + cw * (CGFloat(i) + 0.5); looks.append(CGPoint(x, top + d / 2)) }
         let pk = CGRect(gk.maxX + S(14), r.minY + S(6), la.minX - S(10) - (gk.maxX + S(14)), r.height - S(12))
         return (gk, pk, looks, d, cw)
     }
@@ -141,12 +153,18 @@ extension MainView {
             g.fillRect(fill, CGRect(0, 0, W, H))
             if let tile { g.tile(tile, CGRect(0, 0, W, H), size: T) }
             if let base = bm.ctx.data {
-                let hs: [Float] = holes.flatMap { [Float($0.0.minX * scale), Float($0.0.minY * scale), Float($0.0.width * scale), Float($0.0.height * scale), Float(min($0.1, $0.0.width / 2, $0.0.height / 2) * scale)] }
+                var hs: [Float] = []
+                for (hr, hrad) in holes {
+                    let rr: CGFloat = min(hrad, hr.width / 2, hr.height / 2)
+                    hs.append(Float(hr.minX * scale)); hs.append(Float(hr.minY * scale))
+                    hs.append(Float(hr.width * scale)); hs.append(Float(hr.height * scale)); hs.append(Float(rr * scale))
+                }
                 let pxl = base.assumingMemoryBound(to: UInt8.self), st = Int32(bm.ctx.bytesPerRow), w = Int32(bm.width), h = Int32(bm.height), n = Int32(holes.count)
                 let bands = 8
+                let oy = Float(top * scale), ow = Float(W * scale), oh = Float((H - top) * scale), uu = Float(u * scale), gl: Int32 = gloss ? 1 : 0
                 DispatchQueue.concurrentPerform(iterations: bands) { i in
-                    bc_coat(pxl, st, w, h, h * Int32(i) / Int32(bands), h * Int32(i + 1) / Int32(bands),
-                            0, Float(top * scale), Float(W * scale), Float((H - top) * scale), 0, hs, n, Float(u * scale), gloss ? 1 : 0)
+                    let b32 = Int32(bands), y0: Int32 = h * Int32(i) / b32, y1: Int32 = h * Int32(i + 1) / b32
+                    bc_coat(pxl, st, w, h, y0, y1, 0, oy, ow, oh, 0, hs, n, uu, gl)
                 }
             }
             bm.touched()
@@ -168,13 +186,17 @@ extension MainView {
     /// Dot-matrix text at any pitch: every dot a round LED with a gap around it, as on the phone's screens
     /// (the dots snap to the screen's pixels so they stay sharp).
     func DotsAt(_ g: Graphics, _ t: String, _ r: CGRect, _ k0: CGFloat, _ c: GColor) {
-        let k = max(0.75, (k0 * px).rounded() / px)
+        let k: CGFloat = max(0.75, (k0 * px).rounded() / px)
         let (pts, w0) = Dots.points(t)
-        let w = CGFloat(max(0, w0 - 1)) * k, h = 7 * k
-        let x0 = ((r.minX + (r.width - w) / 2) * px).rounded() / px, y0 = ((r.minY + (r.height - h) / 2) * px).rounded() / px
-        let dd = max(1 / px, k * 0.8), off = (k - dd) / 2
+        let w: CGFloat = CGFloat(max(0, w0 - 1)) * k, h: CGFloat = 7 * k
+        let ax: CGFloat = r.minX + (r.width - w) / 2, ay: CGFloat = r.minY + (r.height - h) / 2
+        let x0: CGFloat = (ax * px).rounded() / px, y0: CGFloat = (ay * px).rounded() / px
+        let dd: CGFloat = max(1 / px, k * 0.8), off: CGFloat = (k - dd) / 2
         let path = CGMutablePath()
-        for (x, y) in pts { path.addEllipse(in: CGRect(x0 + CGFloat(x) * k + off, y0 + CGFloat(y) * k + off, dd, dd)) }
+        for (x, y) in pts {
+            let ex: CGFloat = x0 + CGFloat(x) * k + off, ey: CGFloat = y0 + CGFloat(y) * k + off
+            path.addEllipse(in: CGRect(ex, ey, dd, dd))
+        }
         g.fillPath(c, path)
     }
 
@@ -224,42 +246,64 @@ extension MainView {
         var buf = [UInt8](repeating: 0, count: n * n * 4)
         let c = Float(n) / 2, teeth: Float = 72
         func nrm(_ v: (Float, Float, Float)) -> (Float, Float, Float) { let l = (v.0 * v.0 + v.1 * v.1 + v.2 * v.2).squareRoot(); return (v.0 / l, v.1 / l, v.2 / l) }
-        let L = nrm((0, -0.55, 0.84)), Hh = nrm((L.0, L.1, L.2 + 1))
+        let L = nrm((0, -0.55, 0.84)), Hh = nrm((L.0, L.1, L.2 + Float(1)))
         var seed: UInt32 = 12345
         for y in 0..<n {
             for x in 0..<n {
-                let dx = (Float(x) + 0.5 - c) / c, dy = (Float(y) + 0.5 - c) / c
-                let r = (dx * dx + dy * dy).squareRoot() + 1e-6
-                let a = min(max((1 - r) * c + 0.5, 0), 1)
+                let fx: Float = Float(x) + 0.5 - c, fy: Float = Float(y) + 0.5 - c
+                let dx: Float = fx / c, dy: Float = fy / c
+                let r: Float = (dx * dx + dy * dy).squareRoot() + 1e-6
+                let edge: Float = (1 - r) * c + 0.5
+                let a: Float = min(max(edge, 0), 1)
                 if a <= 0 { continue }
-                let th = atan2f(dy, dx), ux = dx / r, uy = dy / r, tx = -uy, ty = ux
+                let th: Float = atan2f(dy, dx)
+                let ux: Float = dx / r, uy: Float = dy / r
+                let tx: Float = -uy, ty: Float = ux
                 var nx: Float = 0, ny: Float = 0, base: Float = 0.055, sk: Float = 0.5, shin: Float = 40
                 let skirt = r > 0.80, cap = r <= 0.73
                 if skirt {
-                    let t = min(max((r - 0.8) / 0.2, 0), 1), tilt = 0.35 + 0.9 * powf(t, 1.5), rid = sinf(th * teeth)
-                    let at = 0.55 * (rid < 0 ? -1 : 1) * powf(abs(rid), 0.6)
-                    nx = ux * tilt + tx * at; ny = uy * tilt + ty * at
-                    base = 0.035 + (rid > 0 ? 0.02 : 0); sk = 0.6; shin = 25
+                    let t: Float = min(max((r - 0.8) / 0.2, 0), 1)
+                    let tilt: Float = 0.35 + 0.9 * powf(t, 1.5)
+                    let rid: Float = sinf(th * teeth)
+                    let sg: Float = rid < 0 ? -1 : 1
+                    let at: Float = 0.55 * sg * powf(abs(rid), 0.6)
+                    nx = ux * tilt + tx * at
+                    ny = uy * tilt + ty * at
+                    base = rid > 0 ? 0.055 : 0.035
+                    sk = 0.6; shin = 25
                 } else if !cap {
-                    let tb = (r - 0.73) / 0.07
-                    nx = ux * tb * 1.2; ny = uy * tb * 1.2; sk = 0.9; shin = 60
+                    let tb: Float = (r - 0.73) / 0.07 * 1.2
+                    nx = ux * tb; ny = uy * tb; sk = 0.9; shin = 60
                 }
                 if r > 0.795 && r < 0.815 { base = 0; sk = 0.05 }
                 let nn = nrm((nx, ny, 1))
-                let diff = max(0, nn.0 * L.0 + nn.1 * L.1 + nn.2 * L.2)
-                let spec = powf(max(0, nn.0 * Hh.0 + nn.1 * Hh.1 + nn.2 * Hh.2), shin)
+                let dl: Float = nn.0 * L.0 + nn.1 * L.1 + nn.2 * L.2
+                let dh: Float = nn.0 * Hh.0 + nn.1 * Hh.1 + nn.2 * Hh.2
+                let diff: Float = max(0, dl)
+                let spec: Float = powf(max(0, dh), shin)
                 var col: Float
                 if cap {
-                    let tH = tx * Hh.0 + ty * Hh.1, sinTH = max(0, 1 - tH * tH).squareRoot()
+                    let tH: Float = tx * Hh.0 + ty * Hh.1
+                    let sinTH: Float = max(0, 1 - tH * tH).squareRoot()
                     seed = seed &* 1664525 &+ 1013904223
-                    let noise = (sinf(r * Float(n) * 1.7) * 0.5 + 0.5) * 0.025 + Float(seed >> 8) / 16777216 * 0.015
-                    col = 0.018 + 0.02 * diff + 0.16 * powf(sinTH, 90) * (0.6 + 0.4 * min(max(-dy + 0.3, 0), 1)) + noise * 0.5
+                    let rnd: Float = Float(seed >> 8) / 16777216
+                    let wave: Float = sinf(r * Float(n) * 1.7) * 0.5 + 0.5
+                    let noise: Float = wave * 0.025 + rnd * 0.015
+                    let tilt: Float = 0.6 + 0.4 * min(max(0.3 - dy, 0), 1)
+                    let streak: Float = 0.16 * powf(sinTH, 90) * tilt
+                    col = 0.018 + 0.02 * diff + streak + noise * 0.5
                 } else {
-                    let shade = min(max(0.5 - 0.5 * dy, 0), 1)
-                    col = base * (0.4 + 1.2 * diff) + sk * spec * 0.5 * (0.3 + 0.9 * shade)
-                    if skirt { col += 0.10 * powf(max(0, -nn.1), 4) - 0.03 * max(0, dy) }
+                    let shade: Float = min(max(0.5 - 0.5 * dy, 0), 1)
+                    let lit: Float = base * (0.4 + 1.2 * diff)
+                    let gl: Float = sk * spec * 0.5 * (0.3 + 0.9 * shade)
+                    col = lit + gl
+                    if skirt {
+                        let top: Float = 0.10 * powf(max(0, -nn.1), 4)
+                        col += top - 0.03 * max(0, dy)
+                    }
                 }
-                let v = UInt8(min(max(powf(min(max(col, 0), 1), 1 / 2.2) * 255 * a, 0), 255))
+                let g: Float = powf(min(max(col, 0), 1), 1 / 2.2) * 255 * a
+                let v = UInt8(min(max(g, 0), 255))
                 let i = (y * n + x) * 4
                 buf[i] = v; buf[i + 1] = v; buf[i + 2] = v; buf[i + 3] = UInt8(a * 255)
             }
@@ -277,16 +321,26 @@ extension MainView {
     /// the metal (KnobBody) with a glowing mark on its knurled skirt, and a big round black screen set into the cap.
     func DrawKnob(_ g: Graphics, _ c: CGPoint, _ d: CGFloat, _ label: String, _ val: String, _ frac: CGFloat, _ moved: Bool, _ acc: GColor, zero: CGFloat = 0) {
         let R = d / 2, kr = R * 0.74, f = min(max(frac, 0), 1), z = min(max(zero, 0), 1), ctx = g.ctx
-        func At(_ deg: CGFloat, _ r: CGFloat) -> CGPoint { let a = deg * .pi / 180; return CGPoint(c.x + sin(a) * r, c.y - cos(a) * r) }
+        func At(_ deg: CGFloat, _ r: CGFloat) -> CGPoint {
+            let a: CGFloat = deg * .pi / 180
+            let x: CGFloat = c.x + sin(a) * r, y: CGFloat = c.y - cos(a) * r
+            return CGPoint(x, y)
+        }
         // the LED ring
         let n = 31, lo = min(f, z), hi = max(f, z)
         let off = CGMutablePath(), on = CGMutablePath(), glow = CGMutablePath()
         for i in 0..<n {
-            let t = CGFloat(i) / CGFloat(n - 1), p = At(-135 + 270 * t, R * 0.86)
-            if moved && t >= lo - 0.001 && t <= hi + 0.001 {
-                glow.addEllipse(in: CGRect(p.x - R * 0.05, p.y - R * 0.05, R * 0.1, R * 0.1))
-                on.addEllipse(in: CGRect(p.x - R * 0.028, p.y - R * 0.028, R * 0.056, R * 0.056))
-            } else { off.addEllipse(in: CGRect(p.x - R * 0.026, p.y - R * 0.026, R * 0.052, R * 0.052)) }
+            let t: CGFloat = CGFloat(i) / CGFloat(n - 1)
+            let p = At(-135 + 270 * t, R * 0.86)
+            let lit = moved && t >= lo - 0.001 && t <= hi + 0.001
+            if lit {
+                let g1: CGFloat = R * 0.05, d1: CGFloat = R * 0.028
+                glow.addEllipse(in: CGRect(p.x - g1, p.y - g1, g1 * 2, g1 * 2))
+                on.addEllipse(in: CGRect(p.x - d1, p.y - d1, d1 * 2, d1 * 2))
+            } else {
+                let d0: CGFloat = R * 0.026
+                off.addEllipse(in: CGRect(p.x - d0, p.y - d0, d0 * 2, d0 * 2))
+            }
         }
         g.fillPath(GColor(a: 80, PrintInk), off)
         g.fillPath(GColor(a: 85, acc), glow); g.fillPath(acc, on)
@@ -302,7 +356,8 @@ extension MainView {
         ctx.restoreGState()
         g.drawImage(KnobBody(max(8, Int((kr * 2 * px).rounded()))), body)
         // the mark on the skirt, glowing
-        let deg = -135 + 270 * f, m0 = At(deg, kr * 0.84), m1 = At(deg, kr * 0.97)
+        let deg: CGFloat = -135 + 270 * f
+        let m0 = At(deg, kr * 0.84), m1 = At(deg, kr * 0.97)
         let mc = moved ? acc : GColor(235, 235, 235)
         ctx.saveGState()
         ctx.setShadow(offset: .zero, blur: kr * 0.12 * px, color: GColor(a: 200, mc).cg)
@@ -314,12 +369,16 @@ extension MainView {
         g.fillEllipse(GColor(120, 120, 120), lcd.insetBy(dx: -S(2.2), dy: -S(2.2)).offsetBy(dx: 0, dy: S(0.6)))
         g.fillEllipse(GColor(0, 0, 0), lcd.insetBy(dx: -S(2.2), dy: -S(2.2)).offsetBy(dx: 0, dy: -S(0.4)))
         g.fillEllipse(GColor(0, 0, 0), lcd)
-        let w = lr * 1.6
+        let w: CGFloat = lr * 1.6, x0: CGFloat = c.x - w / 2
+        let lw: CGFloat = max(1, Dots.width(label, 1)), vw: CGFloat = max(1, Dots.width(val, 1))
+        let lk: CGFloat = min(lr * 0.055, w / lw), vk: CGFloat = min(lr * 0.08, w / vw)
+        let vc: GColor = moved ? acc : GColor(235, 235, 235)
         if lr > S(13) {
-            DotsAt(g, label, CGRect(c.x - w / 2, c.y - lr * 0.28 - lr * 0.2, w, lr * 0.4), min(lr * 0.055, w / max(1, Dots.width(label, 1))), GColor(140, 140, 140))
-            DotsAt(g, val, CGRect(c.x - w / 2, c.y + lr * 0.2 - lr * 0.3, w, lr * 0.6), min(lr * 0.08, w / max(1, Dots.width(val, 1))), moved ? acc : GColor(235, 235, 235))
+            let ly: CGFloat = c.y - lr * 0.48, vy: CGFloat = c.y - lr * 0.1
+            DotsAt(g, label, CGRect(x0, ly, w, lr * 0.4), lk, GColor(140, 140, 140))
+            DotsAt(g, val, CGRect(x0, vy, w, lr * 0.6), vk, vc)
         } else {
-            DotsAt(g, val, lcd, min(lr * 0.08, w / max(1, Dots.width(val, 1))), moved ? acc : GColor(235, 235, 235))
+            DotsAt(g, val, lcd, vk, vc)
         }
     }
 
