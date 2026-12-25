@@ -30,7 +30,8 @@ final class MainView: NSView, PHPickerViewControllerDelegate {
     var bodyIdx = 0, dotIdx = 0
     var bodyTile: CGImage?
     // TOY SKIN · OSCILLO (Oscillo.swift)
-    var oscillo = false, screenPct = 66, knobPs: [(Param, Int)] = [], oscGrid: CGImage?, oscGridKey = "", knobWheel: CGFloat = 0
+    var oscillo = false, screenPct = 66, knobPs: [(Param, Int)] = [], knobWheel: CGFloat = 0
+    var oscBody: CGImage?, oscBodyKey = "", oscBodyBusy = "", knobBodies: [Int: CGImage] = [:]
 
     let store = Store.Load()
     var looks: [Look] = []
@@ -145,7 +146,7 @@ final class MainView: NSView, PHPickerViewControllerDelegate {
     override var acceptsFirstResponder: Bool { true }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
-    func Dirty(_ ls: L...) { for l in ls { layers[l]!.Dirty = true; if oscillo && l == .Panel { layers[.Bar]!.Dirty = true } }; needsDisplay = true }
+    func Dirty(_ ls: L...) { for l in ls { layers[l]!.Dirty = true; if oscillo && l == .Panel { layers[.Bar]!.Dirty = true; layers[.Strip]!.Dirty = true } }; needsDisplay = true }
     func Invalidate() { for l in layers.values { l.Dirty = true }; menuL.Dirty = true; popL.Dirty = true; needsDisplay = true }
     func Glitch(_ sound: String? = nil) { if let sound { Sound.Play(sound) }; glitch = EPix.RunFrames; glitchAt = Date(); Dirty(.Panel, .Bar) }
     func Tell(_ s: String, _ sound: String?) { note = s; noteAt = Date(); if let sound { Sound.Play(sound) }; Dirty(.Photo) }
@@ -699,8 +700,14 @@ final class MainView: NSView, PHPickerViewControllerDelegate {
         Arrange(W, H)
         // the body: its surface tile (as a pattern, drawn by the system), then (CARBON) the clear coat's reflection
         bodyLayer.frame = bounds; coatLayer.frame = bounds
+        if oscillo {
+            // OSCILLO: the body is one picture, raised round every screen and key (Oscillo.swift)
+            patternFor = ""; coatLayer.isHidden = true
+            bodyLayer.backgroundColor = BodyC.cg
+            if let img = OscBodyImage(), (bodyLayer.contents as AnyObject?) !== img { bodyLayer.contents = img }
+        } else if bodyLayer.contents != nil { bodyLayer.contents = nil; patternFor = "" }
         let key = "\(bodyIdx)|\(U)|\(BodyC.R)"
-        if key != patternFor {
+        if !oscillo && key != patternFor {
             patternFor = key
             if let t = bodyTile { bodyLayer.backgroundColor = NSColor(patternImage: NSImage(cgImage: t, size: NSSize(width: S(256), height: S(256)))).cgColor }
             else { bodyLayer.backgroundColor = BodyC.cg }
@@ -1545,7 +1552,7 @@ final class MainView: NSView, PHPickerViewControllerDelegate {
             Flow(b, Engine.MistNames.enumerated().map { (i, n) in (n, recipe.Mist == i, { self.Step("glass\(i % 4)") { self.recipe.Mist = i } }) })
             b.Y += 6
             Slider(b, ps[1])
-            b.ThumbsTop = CGFloat(b.Y) * Q + S(4)
+            if !oscillo { b.ThumbsTop = CGFloat(b.Y) * Q + S(4) }    // OSCILLO: the films are on the screen under the photo
         case "STYLE":
             Slider(b, ps[0]); b.Y += 2
             Flow(b, Engine.FxNames.enumerated().map { (i, n) in (n, recipe.Fx == i, { self.Step("bit\(i % 5)") { self.recipe.Fx = i } }) })
@@ -2466,7 +2473,7 @@ final class MainView: NSView, PHPickerViewControllerDelegate {
         }
         down = h; downAt = p; rightButton = right; axis = 0; kept = false; knob = nil
         if let h, h.Click != nil, h.R.width < S(320), h.R.height < S(120) { Pulse(h.R) }
-        scroll0 = h?.Key == "lut" ? lutScroll : h?.Key == "strip" || h?.Key == "hstrip" ? stripTarget : h?.Key == "lib" ? libTarget : panelTarget
+        scroll0 = h?.Key == "lut" || h?.Key == "hlut" ? lutScroll : h?.Key == "strip" || h?.Key == "hstrip" ? stripTarget : h?.Key == "lib" ? libTarget : panelTarget
         guard let h, !right else { return }
         switch h.Kind {
         case .Slider, .Knob: v0 = recipe[h.P!.Key]; fineAcc = 0; fineLast = 0; fineNow = 1
@@ -2558,6 +2565,7 @@ final class MainView: NSView, PHPickerViewControllerDelegate {
             switch down.Key ?? "" {
             case "lut": lutScroll = min(max(scroll0 - dy, 0), lutMax); Dirty(.Panel)
             case "strip": stripTarget = scroll0 - dy; stripScroll = stripTarget; Dirty(.Strip)
+            case "hlut": lutScroll = min(max(scroll0 - (abs(dx) >= abs(dy) ? dx : dy), 0), lutMax); Dirty(.Strip)
             case "hstrip": stripTarget = scroll0 - (abs(dx) >= abs(dy) ? dx : dy); stripScroll = stripTarget; Dirty(.Strip)
             case "lib": libTarget = scroll0 - dy; libScroll = libTarget; Dirty(.Screen)
             default: panelTarget = scroll0 - dy; panelScroll = panelTarget; Dirty(.Panel)
@@ -2724,6 +2732,7 @@ final class MainView: NSView, PHPickerViewControllerDelegate {
         }
         if h?.Key == "lut" { lutScroll = min(max(lutScroll - dy, 0), lutMax); Dirty(.Panel); return }
         if h?.Kind == .Knob, let pr = h?.P { KnobWheel(pr, abs(dx) > abs(dy) ? -dx : dy, e.hasPreciseScrollingDeltas); return }
+        if h?.Key == "hlut" { lutScroll = min(max(lutScroll - (abs(dx) > abs(dy) ? dx : dy), 0), lutMax); Dirty(.Strip); return }
         if oscillo && h?.Key == "hstrip" { stripTarget -= abs(dx) > abs(dy) ? dx : dy; if e.hasPreciseScrollingDeltas { stripScroll = stripTarget }; Dirty(.Strip); return }
         if !oscillo && (h?.Key == "strip" || stripRect.contains(p)) { stripTarget -= dy; if e.hasPreciseScrollingDeltas { stripScroll = stripTarget }; Dirty(.Strip); return }
         if !e.hasPreciseScrollingDeltas, h?.Kind == .Slider, let pr = h?.P, pb == nil || CGFloat(pb!.Y) * Q <= panelRect.height - CGFloat(HeadRows) * Q {
