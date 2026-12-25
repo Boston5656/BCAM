@@ -177,6 +177,7 @@ final class MainView: NSView, PHPickerViewControllerDelegate {
     // MARK: animations (as Tick)
 
     func Tick() {
+        if window?.isVisible != true { return }
         if showIP && Date().timeIntervalSince(ipAt) >= 120 { showIP = false; Invalidate() }
         if qrShow && Date().timeIntervalSince(qrAt) >= 120 { qrShow = false; Invalidate() }
         if pairAnswer != nil && Date().timeIntervalSince(pairAt) > 90 { Answer(false) }
