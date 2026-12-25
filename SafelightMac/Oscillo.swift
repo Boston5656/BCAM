@@ -93,7 +93,7 @@ extension MainView {
         for j in 0..<Int(n) { for i in 0..<Int(n) {
             path.addEllipse(in: CGRect((CGFloat(i) + 0.5) * pitch - d / 2, (CGFloat(j) + 0.5) * pitch - d / 2, d, d))
         } }
-        g.fillPath(GColor(a: 26, 255, 255, 255), path)
+        g.fillPath(GColor(a: 15, 255, 255, 255), path)
         bm.touched(); oscGrid = bm.image; oscGridKey = k
         return oscGrid
     }
@@ -116,15 +116,17 @@ extension MainView {
         g.fillPath(GColor(5, 5, 5), RoundPath(r, rad))
     }
 
-    /// Dot-matrix text at any pitch (Dots draws whole points; this scales it, snapped to the screen's pixels so the dots stay sharp).
+    /// Dot-matrix text at any pitch: every dot a round LED with a gap around it, as on the phone's screens
+    /// (the dots snap to the screen's pixels so they stay sharp).
     func DotsAt(_ g: Graphics, _ t: String, _ r: CGRect, _ k0: CGFloat, _ c: GColor) {
-        let k = max(0.5, (k0 * px).rounded() / px)
-        let w = Dots.width(t, 1) * k, h = Dots.height(1) * k
-        g.save()
-        g.translate(((r.minX + (r.width - w) / 2) * px).rounded() / px, ((r.minY + (r.height - h) / 2) * px).rounded() / px)
-        g.scale(k, k)
-        Dots.draw(g, t, 0, 0, 1, c)
-        g.restore()
+        let k = max(0.75, (k0 * px).rounded() / px)
+        let (pts, w0) = Dots.points(t)
+        let w = CGFloat(max(0, w0 - 1)) * k, h = 7 * k
+        let x0 = ((r.minX + (r.width - w) / 2) * px).rounded() / px, y0 = ((r.minY + (r.height - h) / 2) * px).rounded() / px
+        let dd = max(1 / px, k * 0.8), off = (k - dd) / 2
+        let path = CGMutablePath()
+        for (x, y) in pts { path.addEllipse(in: CGRect(x0 + CGFloat(x) * k + off, y0 + CGFloat(y) * k + off, dd, dd)) }
+        g.fillPath(c, path)
     }
 
     /// The biggest pitch that fits the box: no wider than it, and about `tall` of its height.
@@ -133,95 +135,100 @@ extension MainView {
         return max(0.75, min(most, byH, byW))
     }
 
+    /// The pitch a key's words get (one row of keys shares the smallest, so they read as one set).
+    func KeyPitch(_ t: String, _ sz: CGSize) -> CGFloat {
+        let box = CGRect(0, 0, sz.width - 2 * min(S(12), sz.height * 0.35), sz.height)
+        return FitPitch(t, box, tall: 0.42)
+    }
+
     /// A dot-matrix glass key. Pills unless `rad` says otherwise. Lit: filled with its colour, dark letters.
     @discardableResult
     func OscKey(_ g: Graphics, _ r: CGRect, _ t: String, on: Bool = false, fill: GColor? = nil, ink: GColor? = nil, rad: CGFloat? = nil,
-                dim: Bool = false, _ a: (() -> Void)?, right: (() -> Void)? = nil) -> CGRect {
+                dim: Bool = false, pitch: CGFloat? = nil, _ a: (() -> Void)?, right: (() -> Void)? = nil) -> CGRect {
         let rr = rad ?? r.height / 2, path = RoundPath(r, rr)
         Bezel(g, r, rr)
         if on { g.fillPath(fill ?? GColor(242, 242, 242), path) } else { Glass(g, path) }
         Shine(g, r, path, on ? 70 : 46)
         let c = on ? GColor(10, 10, 10) : dim ? GColor(70, 70, 70) : (ink ?? GColor(232, 232, 232))
         let box = r.insetBy(dx: min(S(12), r.height * 0.35), dy: 0)
-        DotsAt(g, t, box, FitPitch(t, box), c)
+        DotsAt(g, t, box, pitch ?? FitPitch(t, box), c)
         hits.append(Hit(r, click: dim ? nil : a, right: dim ? nil : right))
         return r
     }
 
-    /// A knob as on a bench instrument: a printed scale with ticks and 0–10 around it (the number under the pointer lit),
-    /// a soft shadow on the body, a knurled skirt lit from above, a bevelled metal cap with a glowing notch,
+    /// A knob as on a bench instrument, kept to dots: an LED ring of 31 dots around it (lit from the knob's zero to its value),
+    /// 0 · 5 · 10 printed in dots, a hard knurled skirt lit from above, a dark cap with a bevel, a pointer of three LED dots,
     /// and a round dot-matrix screen set into the cap with the name and the value.
-    func DrawKnob(_ g: Graphics, _ c: CGPoint, _ d: CGFloat, _ label: String, _ val: String, _ frac: CGFloat, _ moved: Bool, _ acc: GColor) {
-        let R = d / 2, kr = R * 0.78, f = min(max(frac, 0), 1), ctx = g.ctx
-        let ink = PrintInk, lit = Int((f * 10).rounded())
+    func DrawKnob(_ g: Graphics, _ c: CGPoint, _ d: CGFloat, _ label: String, _ val: String, _ frac: CGFloat, _ moved: Bool, _ acc: GColor, zero: CGFloat = 0) {
+        let R = d / 2, kr = R * 0.7, f = min(max(frac, 0), 1), z = min(max(zero, 0), 1)
         func At(_ deg: CGFloat, _ r: CGFloat) -> CGPoint { let a = deg * .pi / 180; return CGPoint(c.x + sin(a) * r, c.y - cos(a) * r) }
-        // the printed scale
-        let ticks = CGMutablePath()
-        for i in 0...20 {
-            let deg = -135 + 13.5 * CGFloat(i)
-            ticks.move(to: At(deg, R * 0.83)); ticks.addLine(to: At(deg, i % 2 == 0 ? R * 0.89 : R * 0.86))
+        // the LED ring
+        let n = 31, lo = min(f, z), hi = max(f, z)
+        let off = CGMutablePath(), on = CGMutablePath(), glow = CGMutablePath()
+        for i in 0..<n {
+            let t = CGFloat(i) / CGFloat(n - 1), p = At(-135 + 270 * t, R * 0.84)
+            if moved && t >= lo - 0.001 && t <= hi + 0.001 {
+                glow.addEllipse(in: CGRect(p.x - R * 0.05, p.y - R * 0.05, R * 0.1, R * 0.1))
+                on.addEllipse(in: CGRect(p.x - R * 0.028, p.y - R * 0.028, R * 0.056, R * 0.056))
+            } else { off.addEllipse(in: CGRect(p.x - R * 0.026, p.y - R * 0.026, R * 0.052, R * 0.052)) }
         }
-        g.drawPath(GColor(a: 170, ink), max(0.6, S(0.7)), ticks)
-        if d >= S(64) {
-            let k = min(1.2, max(0.75, d / S(110)))
-            for i in 0...10 {
-                let pt = At(-135 + 27 * CGFloat(i), R * 0.965)
-                DotsAt(g, "\(i)", CGRect(pt.x - S(10), pt.y - S(6), S(20), S(12)), k, i == lit ? acc : ink)
+        g.fillPath(GColor(a: 70, PrintInk), off)
+        g.fillPath(GColor(a: 80, acc), glow); g.fillPath(acc, on)
+        if d >= S(60) {
+            let k = max(0.75, R * 0.035)
+            for (i, t) in [(0, "0"), (5, "5"), (10, "10")] {
+                let p = At(-135 + 27 * CGFloat(i), R * 1.02)
+                DotsAt(g, t, CGRect(p.x - S(12), p.y - S(6) + R * 0.05, S(24), S(12)), k, PrintInk)
             }
         }
-        // shadow + skirt
-        let skirt = CGRect(c.x - kr, c.y - kr, kr * 2, kr * 2), skp = CGPath(ellipseIn: skirt, transform: nil)
-        ctx.saveGState()
-        ctx.setShadow(offset: CGSize(width: 0, height: -S(4) * px), blur: S(9) * px, color: GColor(a: 190, 0, 0, 0).cg)
-        g.fillEllipse(GColor(16, 16, 16), skirt)
-        ctx.restoreGState()
-        let kn = CGMutablePath(), teeth = 72
+        // a hard shadow under the body
+        g.fillEllipse(GColor(a: 110, 0, 0, 0), CGRect(c.x - kr * 1.03, c.y - kr * 1.03 + R * 0.07, kr * 2.06, kr * 2.06))
+        g.fillEllipse(GColor(a: 200, 0, 0, 0), CGRect(c.x - kr, c.y - kr + R * 0.03, kr * 2, kr * 2))
+        // the knurled skirt: teeth that catch the light at the top
+        let skirt = CGRect(c.x - kr, c.y - kr, kr * 2, kr * 2)
+        g.fillEllipse(GColor(14, 14, 14), skirt)
+        let teeth = 90
         for i in stride(from: 0, to: teeth, by: 2) {
             let a0 = CGFloat(i) / CGFloat(teeth) * 2 * .pi, a1 = CGFloat(i + 1) / CGFloat(teeth) * 2 * .pi
-            kn.move(to: CGPoint(c.x + cos(a0) * kr * 0.8, c.y + sin(a0) * kr * 0.8))
-            kn.addLine(to: CGPoint(c.x + cos(a0) * kr, c.y + sin(a0) * kr))
-            kn.addLine(to: CGPoint(c.x + cos(a1) * kr, c.y + sin(a1) * kr))
-            kn.addLine(to: CGPoint(c.x + cos(a1) * kr * 0.8, c.y + sin(a1) * kr * 0.8))
-            kn.closeSubpath()
+            let light = 0.5 - 0.5 * sin(a0), v = Int(30 + 52 * light)
+            let tp = CGMutablePath()
+            tp.move(to: CGPoint(c.x + cos(a0) * kr * 0.82, c.y + sin(a0) * kr * 0.82))
+            tp.addLine(to: CGPoint(c.x + cos(a0) * kr, c.y + sin(a0) * kr))
+            tp.addLine(to: CGPoint(c.x + cos(a1) * kr, c.y + sin(a1) * kr))
+            tp.addLine(to: CGPoint(c.x + cos(a1) * kr * 0.82, c.y + sin(a1) * kr * 0.82))
+            tp.closeSubpath()
+            g.fillPath(GColor(v, v, v), tp)
         }
-        g.save(); g.clip(skp); g.fillPath(GColor(44, 44, 44), kn); g.restore()
-        g.gradient(skirt, CGPoint(c.x, skirt.minY), CGPoint(c.x, skirt.maxY),
-                   [GColor(a: 95, 255, 255, 255), GColor(a: 10, 255, 255, 255), GColor(a: 150, 0, 0, 0)], [0, 0.42, 1], clip: skp)
-        g.drawEllipse(GColor(a: 60, 255, 255, 255), max(0.6, S(0.6)), skirt.insetBy(dx: S(0.3), dy: S(0.3)))
-        // the cap: a bevel ring, then the face (lit from the top left)
-        let cr = kr * 0.8, cap = CGRect(c.x - cr, c.y - cr, cr * 2, cr * 2), cp = CGPath(ellipseIn: cap, transform: nil)
-        g.gradient(cap, CGPoint(c.x, cap.minY), CGPoint(c.x, cap.maxY), [GColor(120, 120, 120), GColor(40, 40, 40), GColor(8, 8, 8)], [0, 0.5, 1], clip: cp)
-        let fr = cr * 0.92, face = CGRect(c.x - fr, c.y - fr, fr * 2, fr * 2), fp = CGPath(ellipseIn: face, transform: nil)
-        ctx.saveGState(); ctx.addPath(fp); ctx.clip()
-        if let rg = CGGradient(colorsSpace: CGColorSpace(name: CGColorSpace.sRGB), colors: [GColor(62, 62, 62).cg, GColor(26, 26, 26).cg, GColor(12, 12, 12).cg] as CFArray, locations: [0, 0.55, 1]) {
-            ctx.drawRadialGradient(rg, startCenter: CGPoint(c.x - fr * 0.35, c.y - fr * 0.45), startRadius: 0, endCenter: c, endRadius: fr * 1.05, options: [.drawsAfterEndLocation])
+        let rim = CGMutablePath()
+        rim.addArc(center: c, radius: kr - S(0.5), startAngle: .pi * 1.11, endAngle: .pi * 1.89, clockwise: false)
+        g.drawPath(GColor(a: 150, 255, 255, 255), max(1 / px, S(0.9)), rim)
+        // the cap: bevel ring, then the dark face
+        let cr = kr * 0.8
+        g.fillEllipse(GColor(72, 72, 72), CGRect(c.x - cr, c.y - cr, cr * 2, cr * 2))
+        g.fillEllipse(GColor(9, 9, 9), CGRect(c.x - cr * 0.95, c.y - cr * 0.95 + cr * 0.03, cr * 1.9, cr * 1.9))
+        g.fillEllipse(GColor(21, 21, 21), CGRect(c.x - cr * 0.93, c.y - cr * 0.93, cr * 1.86, cr * 1.86))
+        // the pointer: three LED dots
+        let deg = -135 + 270 * f
+        for k in [0.74, 0.82, 0.9] as [CGFloat] {
+            let p = At(deg, cr * k)
+            g.fillEllipse(GColor(a: 80, acc), CGRect(p.x - cr * 0.075, p.y - cr * 0.075, cr * 0.15, cr * 0.15))
+            g.fillEllipse(moved ? acc : GColor(240, 240, 240), CGRect(p.x - cr * 0.045, p.y - cr * 0.045, cr * 0.09, cr * 0.09))
         }
-        let brushed = CGMutablePath()
-        var rr = fr * 0.66
-        while rr < fr { brushed.addEllipse(in: CGRect(c.x - rr, c.y - rr, rr * 2, rr * 2)); rr += max(1, S(1.4)) }
-        g.drawPath(GColor(a: 14, 255, 255, 255), max(0.5, S(0.5)), brushed)
-        ctx.restoreGState()
-        // the notch: a short glowing line from the screen's edge to the cap's edge
-        let deg = -135 + 270 * f, n0 = At(deg, fr * 0.7), n1 = At(deg, fr * 0.95)
-        ctx.saveGState()
-        ctx.setShadow(offset: .zero, blur: S(6) * px, color: acc.cg)
-        g.drawLine(moved ? acc : GColor(240, 240, 240), max(1.5, S(2.6)), n0.x, n0.y, n1.x, n1.y)
-        ctx.restoreGState()
-        // the round screen, set into the cap
-        let lr = fr * 0.64, lcd = CGRect(c.x - lr, c.y - lr, lr * 2, lr * 2), lp = CGPath(ellipseIn: lcd, transform: nil)
-        g.gradient(lcd.insetBy(dx: -S(1.6), dy: -S(1.6)), CGPoint(c.x, lcd.minY), CGPoint(c.x, lcd.maxY),
-                   [GColor(0, 0, 0), GColor(150, 150, 150)], clip: CGPath(ellipseIn: lcd.insetBy(dx: -S(1.6), dy: -S(1.6)), transform: nil))
-        g.fillEllipse(GColor(2, 2, 2), lcd)
+        // the round screen
+        let lr = cr * 0.62, lcd = CGRect(c.x - lr, c.y - lr, lr * 2, lr * 2), lp = CGPath(ellipseIn: lcd, transform: nil)
+        g.fillEllipse(GColor(a: 200, 210, 210, 210), lcd.insetBy(dx: -S(1.4), dy: -S(1.4)).offsetBy(dx: 0, dy: S(0.8)))
+        g.fillEllipse(GColor(0, 0, 0), lcd.insetBy(dx: -S(1), dy: -S(1)))
+        g.fillEllipse(GColor(3, 3, 3), lcd)
         Glass(g, lp)
-        let box = lcd.insetBy(dx: lr * 0.18, dy: 0)
-        if lr > S(16) {
-            let half = lcd.height * 0.22
-            DotsAt(g, label, CGRect(box.minX, c.y - half - S(1), box.width, half), FitPitch(label, CGRect(0, 0, box.width, half), tall: 1, most: 1.2), GColor(165, 165, 165))
-            DotsAt(g, val, CGRect(box.minX, c.y + S(1.5), box.width, half * 1.2), FitPitch(val, CGRect(0, 0, box.width, half * 1.2), tall: 1, most: 1.8), moved ? acc : GColor(230, 230, 230))
+        let w = lr * 1.6
+        if lr > S(15) {
+            DotsAt(g, label, CGRect(c.x - w / 2, c.y - lr * 0.48, w, lr * 0.36), min(lr * 0.09, w / max(1, Dots.width(label, 1))), GColor(150, 150, 150))
+            DotsAt(g, val, CGRect(c.x - w / 2, c.y + lr * 0.02, w, lr * 0.5), min(lr * 0.14, w / max(1, Dots.width(val, 1))), moved ? acc : GColor(235, 235, 235))
         } else {
-            DotsAt(g, val, box, FitPitch(val, box, tall: 0.4, most: 1.5), moved ? acc : GColor(230, 230, 230))
+            DotsAt(g, val, lcd, min(lr * 0.14, w / max(1, Dots.width(val, 1))), moved ? acc : GColor(235, 235, 235))
         }
-        Shine(g, lcd, lp, 70)
+        // the glass catches the light at the top
+        g.fillPath(GColor(a: 22, 255, 255, 255), CGPath(ellipseIn: CGRect(c.x - lr * 0.8, c.y - lr * 0.95, lr * 1.6, lr * 0.9), transform: nil))
     }
 
     func NamePill(_ g: Graphics, _ cx: CGFloat, _ y: CGFloat, _ t: String, _ c: GColor, _ maxW: CGFloat) {
@@ -250,15 +257,18 @@ extension MainView {
             ("SAVE", page == "save", Green, Green, { if self.source == nil { return }; self.page = self.page == "save" ? "tools" : "save"; self.Glitch("ask"); self.Invalidate() }),
             ("CLEAR", false, nil, Red, { if self.source == nil { return }; self.Step("bin") { self.recipe = Recipe() } })]
         let rw = (lay.run.width - gap * 3) / 4
+        let rp = runs.map { KeyPitch($0.0, CGSize(width: rw, height: lay.run.height)) }.min() ?? 1
         for (i, k) in runs.enumerated() {
-            OscKey(g, CGRect(lay.run.minX + CGFloat(i) * (rw + gap), lay.run.minY, rw, lay.run.height), k.0, on: k.1, fill: k.2, ink: k.3, k.4)
+            OscKey(g, CGRect(lay.run.minX + CGFloat(i) * (rw + gap), lay.run.minY, rw, lay.run.height), k.0, on: k.1, fill: k.2, ink: k.3, pitch: rp, k.4)
         }
         // menu keys: 3 rows of 4
         let all = Engine.Groups, cols = 4, mw = (lay.menu.width - gap * CGFloat(cols - 1)) / CGFloat(cols), mh = (lay.menu.height - S(14)) / 3
+        let names = all.map { $0 == "WATERMARK" ? "MARK" : $0 }
+        let mp = names.map { KeyPitch($0, CGSize(width: mw, height: mh)) }.min() ?? 1
         for (i, gName) in all.enumerated() {
             let kr = CGRect(lay.menu.minX + CGFloat(i % cols) * (mw + gap), lay.menu.minY + CGFloat(i / cols) * (mh + S(7)), mw, mh)
             let on = screen == "edit" && page == "tools" && gName == group
-            OscKey(g, kr, gName == "WATERMARK" ? "MARK" : gName, on: on, { self.OpenGroup(gName) })
+            OscKey(g, kr, names[i], on: on, pitch: mp, { self.OpenGroup(gName) })
             if !on && Touched(gName) { g.fillEllipse(Lit, CGRect(kr.maxX - S(12), kr.midY - S(2.5), S(5), S(5))) }
         }
         // the module screen
@@ -275,10 +285,11 @@ extension MainView {
         DrawKnobs(g, lay.knobs)
         // undo, redo, reset, screen size
         let bw = (lay.bottom.width - gap * 3) / 4, b = lay.bottom
-        OscKey(g, CGRect(b.minX, b.minY, bw, b.height), "UNDO", dim: undo.isEmpty, Undo)
-        OscKey(g, CGRect(b.minX + bw + gap, b.minY, bw, b.height), "REDO", dim: redo.isEmpty, Redo)
-        OscKey(g, CGRect(b.minX + (bw + gap) * 2, b.minY, bw, b.height), "RESET", ResetGroup)
-        OscKey(g, CGRect(b.minX + (bw + gap) * 3, b.minY, bw, b.height), "SCREEN \(screenPct)%", ink: Lit, NextScreenSize)
+        let bp = ["UNDO", "REDO", "RESET", "SCREEN \(screenPct)%"].map { KeyPitch($0, CGSize(width: bw, height: b.height)) }.min() ?? 1
+        OscKey(g, CGRect(b.minX, b.minY, bw, b.height), "UNDO", dim: undo.isEmpty, pitch: bp, Undo)
+        OscKey(g, CGRect(b.minX + bw + gap, b.minY, bw, b.height), "REDO", dim: redo.isEmpty, pitch: bp, Redo)
+        OscKey(g, CGRect(b.minX + (bw + gap) * 2, b.minY, bw, b.height), "RESET", pitch: bp, ResetGroup)
+        OscKey(g, CGRect(b.minX + (bw + gap) * 3, b.minY, bw, b.height), "SCREEN \(screenPct)%", ink: Lit, pitch: bp, NextScreenSize)
     }
 
     func DrawKnobs(_ g: Graphics, _ area: CGRect) {
@@ -292,14 +303,15 @@ extension MainView {
         let cols = n <= 3 ? n : n <= 6 ? 3 : n <= 8 ? 4 : n <= 12 ? 4 : 5
         let rows = (n + cols - 1) / cols
         let cw = area.width / CGFloat(cols), ch = area.height / CGFloat(rows), labH = S(19)
-        let d = max(S(44), min(cw * 0.98, ch - labH - S(2), S(130)))
+        let d = max(S(44), min(cw * 0.84, ch - labH - S(6), S(132)))
         for (i, (p, def)) in ks.enumerated() {
             let cell = CGRect(area.minX + CGFloat(i % cols) * cw, area.minY + CGFloat(i / cols) * ch, cw, ch)
-            let top = cell.minY + (ch - d - labH) / 2 + S(2)
+            let top = cell.minY + (ch - d - labH) / 2 + S(4)
             let c = CGPoint(cell.midX, top + d / 2)
             let v = recipe[p.Key]
             let acc = p.Hue >= 0 ? MainView.Chips[p.Hue] : Lit
-            DrawKnob(g, c, d, p.Name, MainView.ValueText(p, v), CGFloat(v - p.Lo) / CGFloat(max(1, p.Hi - p.Lo)), v != def, acc)
+            let span = CGFloat(max(1, p.Hi - p.Lo))
+            DrawKnob(g, c, d, p.Name, MainView.ValueText(p, v), CGFloat(v - p.Lo) / span, v != def, acc, zero: CGFloat(def - p.Lo) / span)
             NamePill(g, c.x, top + d + S(2), p.Name, v != def ? acc : GColor(200, 200, 200), cw - S(4))
             let h = Hit(CGRect(c.x - d / 2, c.y - d / 2, d, d), key: p.Key, kind: .Knob)
             h.P = p; h.Zone = def; h.Len = S(220)
@@ -329,7 +341,7 @@ extension MainView {
 
         // the four LOOK knobs
         let cw = S(90), la = CGRect(r.maxX - cw * 4, r.minY, cw * 4, r.height)
-        let d = min(S(84), r.height - S(18))
+        let d = min(S(80), r.height - S(16))
         let film = recipe.Look, nl = looks.count
         typealias LookKnob = (String, String, Int, Int, GColor, (Int) -> Void)
         let ks: [LookKnob] = [

@@ -1378,7 +1378,7 @@ final class MainView: NSView, PHPickerViewControllerDelegate {
         }
     }
 
-    func Histogram(_ b: PanelBuild) { b.Head.Text(page == "save" ? "SAVE" : group, 0, 5, EPix.On) }
+    func Histogram(_ b: PanelBuild) { if oscillo && page == "tools" { return }; b.Head.Text(page == "save" ? "SAVE" : group, 0, 5, EPix.On) }
 
     /// Red, green and blue, full panel width; where they overlap the dots go white.
     func RgbGraph(_ b: PanelBuild) {
