@@ -3,3 +3,4 @@
 #import "EditCore.h"
 #import "MaskCore.h"
 #import "CoatCore.h"
+#import "PourCore.h"

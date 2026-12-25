@@ -31,6 +31,9 @@ final class MainView: NSView, PHPickerViewControllerDelegate {
     var bodyTile: CGImage?
     // TOY SKIN · OSCILLO (Oscillo.swift)
     var oscillo = false, screenPct = 66, knobPs: [(Param, Int)] = [], knobWheel: CGFloat = 0
+    // the DYNAMIC intro (Intro.swift)
+    var introAt: Date? = Date(), introBm: GBitmap?
+    let introLayer = CALayer(), introPour = PourFrame()
     var oscBody: CGImage?, oscBodyKey = "", oscBodyBusy = "", knobBodies: [Int: CGImage] = [:], oscKnobFor = "", oscKnobN = 6
 
     let store = Store.Load()
@@ -185,6 +188,7 @@ final class MainView: NSView, PHPickerViewControllerDelegate {
 
     func Tick() {
         if window?.isVisible != true { return }
+        if introAt != nil { IntroTick(); return }
         if showIP && Date().timeIntervalSince(ipAt) >= 120 { showIP = false; Invalidate() }
         if qrShow && Date().timeIntervalSince(qrAt) >= 120 { qrShow = false; Invalidate() }
         if pairAnswer != nil && Date().timeIntervalSince(pairAt) > 90 { Answer(false) }
@@ -678,6 +682,9 @@ final class MainView: NSView, PHPickerViewControllerDelegate {
         for k: L in [.Photo, .Panel] { let c = CALayer(); caLayers[k] = c; clipLayer.addSublayer(c) }
         root.addSublayer(menuLayer)
         root.addSublayer(popLayer)
+        root.addSublayer(introLayer)
+        introLayer.anchorPoint = .zero; introLayer.backgroundColor = NSColor.black.cgColor; introLayer.contentsGravity = .resize
+        introLayer.actions = ["contents": NSNull(), "position": NSNull(), "bounds": NSNull(), "hidden": NSNull()]
         for c in caLayers.values + [menuLayer, popLayer] { c.contentsGravity = .topLeft; c.anchorPoint = .zero; c.actions = ["contents": NSNull(), "position": NSNull(), "bounds": NSNull(), "hidden": NSNull()] }
         for c in [bodyLayer, coatLayer, clipLayer] { c.anchorPoint = .zero; c.actions = ["position": NSNull(), "bounds": NSNull(), "hidden": NSNull(), "backgroundColor": NSNull(), "cornerRadius": NSNull()] }
     }
@@ -696,6 +703,7 @@ final class MainView: NSView, PHPickerViewControllerDelegate {
     func Compose() {
         CATransaction.begin(); CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
+        if introAt != nil { introLayer.frame = bounds }
         let W = bounds.width, H = bounds.height
         Arrange(W, H)
         // the body: its surface tile (as a pattern, drawn by the system), then (CARBON) the clear coat's reflection
@@ -2458,6 +2466,7 @@ final class MainView: NSView, PHPickerViewControllerDelegate {
 
     func Down(_ e: NSEvent, _ right: Bool) {
         window?.makeFirstResponder(self)
+        if introAt != nil { EndIntro(); return }
         let p = loc(e)
         let h = At(p)
         if Popping { if let c = h?.Click { c() }; return }
@@ -2759,6 +2768,7 @@ final class MainView: NSView, PHPickerViewControllerDelegate {
     }
 
     override func keyDown(with e: NSEvent) {
+        if introAt != nil { EndIntro(); return }
         let cmd = e.modifierFlags.contains(.command), shift = e.modifierFlags.contains(.shift)
         let ch = e.charactersIgnoringModifiers?.lowercased() ?? ""
         switch e.keyCode {

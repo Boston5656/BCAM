@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 /// DYNAMIC intro: sheets of poured paint slide past each other in dot matrix (upper sheet hides the lower, throws a shadow,
 /// catches light on its top-left rim, patches swell and shrink), then the paint runs out along its flow until the screen
@@ -7,6 +8,7 @@ struct LiquidIntro: View {
     let line: [Character]
     var onDone: () -> Void
     @State private var start = Date()
+    @State private var frame = IntroFrame()
     static let length = 3.3
     private let still = UIAccessibility.isReduceMotionEnabled
 
@@ -14,7 +16,9 @@ struct LiquidIntro: View {
         TimelineView(.animation(minimumInterval: 1.0 / 60)) { tl in
             Canvas { ctx, size in
                 let e = still ? 2.6 : tl.date.timeIntervalSince(start)
-                Pour.drawIntro(ctx, size, e)
+                if let img = frame.image(size, e) {                                        // the paint, worked in C (PourCore.c)
+                    ctx.draw(Image(decorative: img, scale: frame.scale), in: CGRect(origin: .zero, size: size))
+                }
                 if e > 1.95 { OSMKLine.draw(ctx, size, e - 1.95, line, still: still) }
             }
         }
@@ -110,5 +114,28 @@ enum Pour {
             paths[min(4, Int(k * 5))].addEllipse(in: CGRect(x: x - r, y: y - r, width: r * 2, height: r * 2))
         } }
         for (b, p) in paths.enumerated() { ctx.fill(p, with: .color(color.opacity(0.3 + 0.7 * pow(Double(b + 1) / 5, 2)))) }
+    }
+}
+
+/// One picture of the paint per frame, kept in one bitmap (the C writes straight into it).
+final class IntroFrame {
+    let scale: CGFloat = 2
+    private let pour = PourFrame()
+    private var ctx: CGContext?, key = ""
+
+    func image(_ size: CGSize, _ e: Double) -> CGImage? {
+        guard PourFrame.phase(e) != nil else { return nil }
+        let w = max(1, Int(size.width * scale)), h = max(1, Int(size.height * scale))
+        if key != "\(w)x\(h)" || ctx == nil {
+            ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+            key = "\(w)x\(h)"
+        }
+        guard let ctx, let data = ctx.data else { return nil }
+        var r: CGFloat = 1, g: CGFloat = 1, b: CGFloat = 1, a: CGFloat = 1
+        UIColor(Theme.lit).getRed(&r, green: &g, blue: &b, alpha: &a)
+        pour.render(data.assumingMemoryBound(to: UInt8.self), stride: ctx.bytesPerRow, w: w, h: h, pitch: 7 * scale, e: e,
+                    rgb: (UInt8(r * 255), UInt8(g * 255), UInt8(b * 255)))
+        return ctx.makeImage()
     }
 }

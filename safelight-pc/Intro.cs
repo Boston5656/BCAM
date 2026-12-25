@@ -1,6 +1,8 @@
 using System;
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
+using System.Threading.Tasks;
 
 namespace Safelight;
 
@@ -29,35 +31,45 @@ static class LiquidIntro
     }
     static double Sm(double x, double y) => N2(x, y) * 0.72 + N2(x * 2.03 + 5.3, y * 2.03 + 1.7) * 0.28;
 
-    static float[] Field(int cols, int rows, double t, double drain)
+    // Flat arrays reused frame to frame; the four sheets and the drawing run on every core (as PourCore.c on the Mac / iPhone).
+    static byte[] sheets = Array.Empty<byte>();
+    static float[] field = Array.Empty<float>();
+    static Bitmap frame;
+    static int[] pixels = Array.Empty<int>();
+
+    static void Sheet(int k, int cols, int rows, double t, double drain)
+    {
+        const double ca = 0.82, sa = 0.57; const int pad = 4;
+        int W = cols + pad * 2, H = rows + pad * 2, off = k * W * H;
+        double span = cols * ca + rows * sa, sp = 0.05 + k * 0.035, o = k * 17.3, lifeY = Math.Sin(t * 0.25 + k * 1.9) * 0.8 + t * 0.06;
+        Array.Clear(sheets, off, W * H);
+        for (int y = 0; y < H; y++)
+            for (int x = 0; x < W; x++)
+            {
+                double X = x - pad, Y = y - pad, A = (X * ca + Y * sa) * 0.012 - t * sp + o, B = (-X * sa + Y * ca) * 0.05 + o * 0.3;
+                double f = Sm(A + Sm(A * 0.7 + o, B * 0.4 + t * 0.01) * 2, B * 0.6 + Sm(A * 0.5 - o, B * 0.3) * 2.6);
+                double band = Math.Abs((f * 2.4) % 1 - 0.5);
+                double th = (0.19 - k * 0.012) * Math.Clamp((N2(A * 0.9 + k * 3.7, B * 0.25 + lifeY) - 0.25) * 2.6, 0, 1);
+                if (drain >= 0)
+                {
+                    double pos = (X * ca + Y * sa) / span + (N2(X * 0.08, Y * 0.08 + k) - 0.5) * 0.25;
+                    th *= Math.Clamp((pos - drain) * 5, 0, 1);
+                }
+                if (band < th) sheets[off + y * W + x] = (byte)Math.Min(255, (th - band) * 4000);
+            }
+    }
+
+    static void Field(int cols, int rows, double t, double drain)
     {
         const double ca = 0.82, sa = 0.57; const int n = 4, pad = 4;
         int W = cols + pad * 2, H = rows + pad * 2;
-        var sheets = new byte[n][];
+        if (sheets.Length != n * W * H) sheets = new byte[n * W * H];
+        if (field.Length != cols * rows) field = new float[cols * rows];
+        Parallel.For(0, n, k => Sheet(k, cols, rows, t, drain));
         double span = cols * ca + rows * sa;
-        for (int k = 0; k < n; k++)
-        {
-            var m = sheets[k] = new byte[W * H];
-            double sp = 0.05 + k * 0.035, o = k * 17.3;
-            for (int y = 0; y < H; y++)
-                for (int x = 0; x < W; x++)
-                {
-                    double X = x - pad, Y = y - pad, A = (X * ca + Y * sa) * 0.012 - t * sp + o, B = (-X * sa + Y * ca) * 0.05 + o * 0.3;
-                    double f = Sm(A + Sm(A * 0.7 + o, B * 0.4 + t * 0.01) * 2, B * 0.6 + Sm(A * 0.5 - o, B * 0.3) * 2.6);
-                    double band = Math.Abs((f * 2.4) % 1 - 0.5);
-                    double life = N2(A * 0.9 + k * 3.7, B * 0.25 + Math.Sin(t * 0.25 + k * 1.9) * 0.8 + t * 0.06);
-                    double th = (0.19 - k * 0.012) * Math.Clamp((life - 0.25) * 2.6, 0, 1);
-                    if (drain >= 0)
-                    {
-                        double pos = (X * ca + Y * sa) / span + (N2(X * 0.08, Y * 0.08 + k) - 0.5) * 0.25;
-                        th *= Math.Clamp((pos - drain) * 5, 0, 1);
-                    }
-                    if (band < th) m[y * W + x] = (byte)Math.Min(255, (th - band) * 4000);
-                }
-        }
-        byte At(int k, int x, int y) => sheets[k][(y + pad) * W + x + pad];
-        var outp = new float[cols * rows];
         double[] bas = { 0.32, 0.48, 0.64, 0.82 };
+        var sh = sheets;
+        byte At(int k, int x, int y) => sh[k * W * H + (y + pad) * W + x + pad];
         for (int j = 0; j < rows; j++)
             for (int i = 0; i < cols; i++)
             {
@@ -73,9 +85,47 @@ static class LiquidIntro
                 }
                 else if (At(top, i - 1, j - 1) == 0 || At(top, i - 1, j) == 0 || At(top, i, j - 1) == 0) v = 1;
                 else v = Math.Max(0.18, bas[top] * (0.6 + 0.4 * Math.Min(1, At(top, i, j) / 255.0 * 3.5)) * (1 - shadow * 0.55));
-                outp[j * cols + i] = (float)v;
+                field[j * cols + i] = (float)v;
             }
-        return outp;
+    }
+
+    /// The dots, drawn straight into pixels in bands on every core (no GraphicsPath: thousands of ellipses were the stutter).
+    static void Raster(int w, int h, int cols, int rows, float pitch, float grow, Color dot)
+    {
+        if (pixels.Length != w * h) pixels = new int[w * h];
+        var px = pixels; var f = field; float R = pitch * 0.5f;
+        int bands = Math.Max(1, Environment.ProcessorCount * 2);
+        Parallel.For(0, bands, bi =>
+        {
+            int y0 = h * bi / bands, y1 = h * (bi + 1) / bands;
+            for (int y = y0; y < y1; y++)
+            {
+                int rowOff = y * w;
+                Array.Clear(px, rowOff, w);
+                int j = (int)(y / pitch); if (j >= rows) continue;
+                float cy = j * pitch + pitch * 0.5f, dy = y + 0.5f - cy;
+                for (int i = 0; i < cols; i++)
+                {
+                    float k = f[j * cols + i] * grow;
+                    if (k < 0.06f) continue;
+                    float rr = R * Math.Min(1f, k);
+                    if (Math.Abs(dy) > rr + 1) continue;
+                    int bucket = Math.Min(4, (int)(k * 5));
+                    float q = (bucket + 1) / 5f, op = 0.3f + 0.7f * q * q;
+                    float cx = i * pitch + pitch * 0.5f;
+                    int xa = Math.Max(0, (int)(cx - rr - 1)), xb = Math.Min(w - 1, (int)(cx + rr + 1));
+                    for (int x = xa; x <= xb; x++)
+                    {
+                        float dx = x + 0.5f - cx, cov = rr - MathF.Sqrt(dx * dx + dy * dy) + 0.5f;
+                        if (cov <= 0) continue;
+                        float a = Math.Min(1f, cov) * op;
+                        int A = (int)(a * 255 + 0.5f);
+                        if (A > (int)((uint)px[rowOff + x] >> 24))
+                            px[rowOff + x] = (A << 24) | ((int)(dot.R * a + 0.5f) << 16) | ((int)(dot.G * a + 0.5f) << 8) | (int)(dot.B * a + 0.5f);
+                    }
+                }
+            }
+        });
     }
 
     /// One frame at `e` seconds. `pitch` = dot spacing in pixels.
@@ -86,26 +136,22 @@ static class LiquidIntro
         double u = Math.Clamp((e - 0.8) / 1.2, 0, 1);
         if (u < 1)
         {
-            int cols = (int)(w / pitch) + 1, rows = (int)(h / pitch) + 1;
+            int W = Math.Max(1, (int)w), H = Math.Max(1, (int)h);
+            int cols = (int)(W / pitch) + 1, rows = (int)(H / pitch) + 1;
             double grow = Math.Min(1, e / 0.5), gr = grow * grow * (3 - 2 * grow);
-            var f = Field(cols, rows, e * 4.8 + u * u * 3, u > 0 ? u * u * 1.4 - 0.2 : -1);
-            var paths = new GraphicsPath[5];
-            for (int b = 0; b < 5; b++) paths[b] = new GraphicsPath();
-            float R = pitch * 0.5f;
-            for (int j = 0; j < rows; j++)
-                for (int i = 0; i < cols; i++)
-                {
-                    double k = f[j * cols + i] * gr;
-                    if (k < 0.06) continue;
-                    float r = R * (float)Math.Min(1, k), x = i * pitch + pitch / 2, y = j * pitch + pitch / 2;
-                    paths[Math.Min(4, (int)(k * 5))].AddEllipse(x - r, y - r, r * 2, r * 2);
-                }
-            for (int b = 0; b < 5; b++)
+            Field(cols, rows, e * 4.8 + u * u * 3, u > 0 ? u * u * 1.4 - 0.2 : -1);
+            Raster(W, H, cols, rows, pitch, (float)gr, dot);
+            if (frame == null || frame.Width != W || frame.Height != H) { frame?.Dispose(); frame = new Bitmap(W, H, PixelFormat.Format32bppPArgb); }
+            var bd = frame.LockBits(new Rectangle(0, 0, W, H), ImageLockMode.WriteOnly, PixelFormat.Format32bppPArgb);
+            try
             {
-                int a = (int)(255 * (0.3 + 0.7 * Math.Pow((b + 1) / 5.0, 2)));
-                using var br = new SolidBrush(Color.FromArgb(a, dot));
-                g.FillPath(br, paths[b]); paths[b].Dispose();
+                if (bd.Stride == W * 4) System.Runtime.InteropServices.Marshal.Copy(pixels, 0, bd.Scan0, W * H);
+                else for (int y = 0; y < H; y++) System.Runtime.InteropServices.Marshal.Copy(pixels, y * W, bd.Scan0 + y * bd.Stride, W);
             }
+            finally { frame.UnlockBits(bd); }
+            g.CompositingMode = CompositingMode.SourceCopy;
+            g.DrawImageUnscaled(frame, 0, 0);
+            g.CompositingMode = CompositingMode.SourceOver;
         }
         // the small line, letters locking left to right
         double te = e - 1.95;

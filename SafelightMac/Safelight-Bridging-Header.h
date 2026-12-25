@@ -2,3 +2,4 @@
 #import "../BCAM/Edit/EditCore.h"
 #import "../BCAM/Edit/MaskCore.h"
 #import "../BCAM/Shared/CoatCore.h"
+#import "../BCAM/Shared/PourCore.h"

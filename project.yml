@@ -167,6 +167,10 @@ targets:
       - path: BCAM/Shared/CoatCore.c
       - path: BCAM/Shared/CoatCore.h
         buildPhase: none
+      - path: BCAM/Shared/PourCore.c
+      - path: BCAM/Shared/PourCore.h
+        buildPhase: none
+      - path: BCAM/Shared/PourFrame.swift
       - path: BCAM/LUTs
         type: folder
         buildPhase: resources
