@@ -50,7 +50,9 @@ void pour_sheet(uint8_t *m, int cols, int rows, double t, double drain, int k) {
     }
 }
 
-void pour_combine(const uint8_t *sheets, float *out, int cols, int rows, double drain) {
+void pour_combine(const uint8_t *sheets, float *out, int cols, int rows, double drain) { pour_combine_bg(sheets, out, cols, rows, drain, -1); }
+
+void pour_combine_bg(const uint8_t *sheets, float *out, int cols, int rows, double drain, double bg) {
     const double ca = 0.82, sa = 0.57, base[4] = {0.32, 0.48, 0.64, 0.82};
     int W = cols + PAD * 2, H = rows + PAD * 2, n = 4;
     double span = cols * ca + rows * sa;
@@ -62,7 +64,7 @@ void pour_combine(const uint8_t *sheets, float *out, int cols, int rows, double 
         for (int k = top + 1; k < n; k++) { if (AT(k, i - 1, j - 1) > 0) { shadow = 1; break; } if (AT(k, i - 2, j - 2) > 0) { shadow = 0.6; break; } }
         double v;
         if (top < 0) {
-            v = fmax(0.18, 0.26 - shadow * 0.1);
+            v = bg >= 0 ? bg : fmax(0.18, 0.26 - shadow * 0.1);
             if (drain >= 0 && (i * ca + j * sa) / span < drain + 0.1) v = 0;
         } else if (AT(top, i - 1, j - 1) == 0 || AT(top, i - 1, j) == 0 || AT(top, i, j - 1) == 0) v = 1;
         else {
@@ -100,6 +102,31 @@ void pour_raster(uint8_t *px, int stride, int w, int h, int y0, int y1, const fl
                 uint8_t *p = row + x * 4;
                 int A = (int)(a * 255 + 0.5f);
                 if (A > p[3]) { p[0] = (uint8_t)(r * a + 0.5f); p[1] = (uint8_t)(g * a + 0.5f); p[2] = (uint8_t)(b * a + 0.5f); p[3] = (uint8_t)A; }
+            }
+        }
+    }
+}
+
+void pour_dots(uint8_t *px, int stride, int w, int h, int y0, int y1, const uint8_t *a, const uint8_t *b, const uint8_t *pick,
+               int cols, int rows, float pitch, float rad) {
+    if (y1 > h) y1 = h;
+    for (int y = y0; y < y1; y++) {
+        uint8_t *row = px + (size_t)y * stride;
+        memset(row, 0, (size_t)w * 4);
+        int j = (int)(y / pitch); if (j >= rows) continue;
+        float cy = j * pitch + pitch * 0.5f, dy = y + 0.5f - cy;
+        if (fabsf(dy) > rad + 1) continue;
+        for (int i = 0; i < cols; i++) {
+            const uint8_t *c = ((b && pick && pick[j * cols + i]) ? b : a) + ((size_t)j * cols + i) * 4;
+            float cx = i * pitch + pitch * 0.5f;
+            int xa = (int)(cx - rad - 1), xb = (int)(cx + rad + 1); if (xa < 0) xa = 0; if (xb >= w) xb = w - 1;
+            for (int x = xa; x <= xb; x++) {
+                float dx = x + 0.5f - cx, d = sqrtf(dx * dx + dy * dy), cov = rad - d + 0.5f;
+                if (cov <= 0) continue;
+                if (cov > 1) cov = 1;
+                uint8_t *p = row + x * 4;
+                int A = (int)(cov * 255 + 0.5f);
+                if (A > p[3]) { p[0] = (uint8_t)(c[0] * cov + 0.5f); p[1] = (uint8_t)(c[1] * cov + 0.5f); p[2] = (uint8_t)(c[2] * cov + 0.5f); p[3] = (uint8_t)A; }
             }
         }
     }

@@ -1,4 +1,5 @@
 import AppKit
+import QuartzCore
 
 /// TOY SKIN · OSCILLO ("BEWARE SAFELIGHT"): the same editor dressed as a bench instrument.
 /// The photo screen on the left (62–78 % of the width), under it the GALLERY key, the photo picker and four LOOK knobs;
@@ -585,11 +586,11 @@ extension MainView {
         g.save(); g.clip(RoundPath(list.inflated(S(3), S(3)), S(8)))
         if !files.isEmpty {
             let first = max(0, Int(stripScroll / (tw + tgap)) - 1), last = min(files.count - 1, Int((stripScroll + list.width) / (tw + tgap)) + 1)
+            if sel >= 0 { Halo(g, "hstrip", sel, CGRect((list.minX + CGFloat(sel) * (tw + tgap) - stripScroll).rounded(), list.minY, tw, th), S(10), .Strip) }
             if first <= last {
                 for i in first...last {
                     let cr = CGRect((list.minX + CGFloat(i) * (tw + tgap) - stripScroll).rounded(), list.minY, tw, th)
-                    if i == sel { DotFrame(g, cr.inflated(S(2.2), S(2.2)), S(12), Lit, pitch: S(3), dot: S(1.6)) }
-                    else { g.fillPath(GColor(30, 30, 30), RoundPath(cr.inflated(S(0.8), S(0.8)), S(10))) }
+                    if i != sel { g.fillPath(GColor(30, 30, 30), RoundPath(cr.inflated(S(0.8), S(0.8)), S(10))) }
                     if !Cell(g, files[i], cr) { g.fillPath(GColor(12, 12, 12), RoundPath(cr, S(10))) }
                     if saved[files[i]] != nil { g.fillEllipse(Led, cr.maxX - S(11), cr.minY + S(5), S(6), S(6)) }
                     let k2 = i
@@ -613,11 +614,11 @@ extension MainView {
         hits.append(Hit(list, key: "hlut"))
         g.save(); g.clip(RoundPath(list.inflated(S(3), S(3)), S(8)))
         let first = max(0, Int(lutScroll / (tw + gap)) - 1), last = min(n - 1, Int((lutScroll + list.width) / (tw + gap)) + 1)
+        Halo(g, "hlut", cur, CGRect((list.minX + CGFloat(cur + 1) * (tw + gap) - lutScroll).rounded(), list.minY, tw, th), S(8), .Strip)
         if first <= last {
             for k in first...last {
                 let i = k - 1, on = cur == i
                 let cr = CGRect((list.minX + CGFloat(k) * (tw + gap) - lutScroll).rounded(), list.minY, tw, th), path = RoundPath(cr, S(8))
-                if on { DotFrame(g, cr.inflated(S(2.2), S(2.2)), S(10), Lit, pitch: S(3), dot: S(1.6)) }
                 if let t = lutThumbs[i] {
                     g.save(); g.clip(path)
                     let kk = max(cr.width / CGFloat(t.width), cr.height / CGFloat(t.height))
@@ -816,11 +817,11 @@ extension MainView {
         let bw: CGFloat = min(S(130), avail * 0.22), cw: CGFloat = (avail - bw) / 3
         let top: CGFloat = pin.minY + S(22), hgt: CGFloat = pin.maxY - S(6) - top
         let k: CGFloat = min(S(1.5), hgt / 30), lk: CGFloat = max(0.75, k * 0.72)
+        Halo(g, "gvals", GradeZone, CGRect(x0 + cw * CGFloat(GradeZone), top, cw - S(8), hgt), S(8), .Strip)
         for z in 0..<3 {
             let cx: CGFloat = x0 + cw * CGFloat(z), on = z == GradeZone
             let hv = recipe["\(z)GH"], sv = recipe["\(z)GS"], lv = recipe["\(z)GL"]
             let box = CGRect(cx, top, cw - S(8), hgt)
-            if on { DotFrame(g, box, S(8), Lit) }
             let tx: CGFloat = cx + S(6), rowH: CGFloat = (hgt - k * 9) / 3
             DotsL(g, MainView.GradeZones[z], tx, top + S(2) + k * 3.5, k, on ? Lit : GColor(230, 230, 230))
             let rows: [(String, String)] = [("HUE", "\(hv)°"), ("SAT", "\(sv)"), ("LUM", (lv > 0 ? "+" : "") + "\(lv)")]
@@ -988,10 +989,10 @@ extension MainView {
             let q = recipe.FreePoints(md), n = q.count
             let cw: CGFloat = avail / CGFloat(max(5, min(n, 8)))
             let first = max(0, min(freeSel - 3, n - 8))
+            if freeSel >= first && freeSel < first + min(n, 8) { Halo(g, "cvals", 100 + freeSel, CGRect(x0 + cw * CGFloat(freeSel - first), top, cw - S(8), hgt), S(8), .Strip) }
             for j in 0..<min(n, 8) {
                 let i = first + j, on = i == freeSel, cx: CGFloat = x0 + cw * CGFloat(j)
                 let box = CGRect(cx, top, cw - S(8), hgt)
-                if on { DotFrame(g, box, S(8), Lit) }
                 CurveCell(g, box, "POINT \(i + 1)", Int((q[i].x * 255).rounded()), Int((q[i].y * 255).rounded()), on, k, lk)
                 let ii = i
                 hits.append(Hit(box, click: { self.freeSel = ii; Sound.Play("point\(ii % 5)"); self.Dirty(.Panel) }))
@@ -999,10 +1000,10 @@ extension MainView {
             return
         }
         let cw: CGFloat = avail / 5
+        Halo(g, "cvals", min(max(point, 0), 4), CGRect(x0 + cw * CGFloat(min(max(point, 0), 4)), top, cw - S(8), hgt), S(8), .Strip)
         for i in 0..<5 {
             let on = i == point, cx: CGFloat = x0 + cw * CGFloat(i)
             let box = CGRect(cx, top, cw - S(8), hgt)
-            if on { DotFrame(g, box, S(8), Lit) }
             CurveCell(g, box, Engine.Points[i], CurveIn(i), CurveOut(md, i), on, k, lk)
             let ii = i
             hits.append(Hit(box, click: { self.point = ii; Sound.Play("point\(ii)"); self.Dirty(.Panel) }))
@@ -1184,5 +1185,97 @@ extension MainView {
             }
         }
         g.fillPath(c, path)
+    }
+}
+
+// MARK: - HALO: what is picked sits in a glow of fine LEDs; a new pick buds off the old one like liquid glass
+// (a soft neck between the two, the old end shrinking and drawn in), about a third of a second.
+// Drawn before the items themselves, so the photos and films paint over its inside and stay clear.
+final class HaloAnim { var id = Int.min; var to = CGRect.zero; var from = CGRect.zero; var t0: Double = 0; var dur: Double = 0.3; var seen: Double = 0 }
+
+extension MainView {
+    /// Draws the halo of `key` round `r` (the item `id`); a new `id` moves it there. `layer` is drawn again while it moves.
+    func Halo(_ g: Graphics, _ key: String, _ id: Int, _ r: CGRect, _ rad: CGFloat, _ layer: L) {
+        let h: HaloAnim
+        if let o = halos[key] { h = o } else { h = HaloAnim(); halos[key] = h }
+        let now = CACurrentMediaTime()
+        if h.id == Int.min || now - h.seen > 0.4 {
+            // first time, or not shown for a while: no journey, it is simply there
+            h.id = id; h.to = r; h.from = r; h.t0 = now - 10
+        } else if id != h.id {
+            let cur = HaloHead(h, now)
+            h.from = cur; h.to = r; h.id = id; h.t0 = now
+            let dist = Double(hypot(r.midX - cur.midX, r.midY - cur.midY) / max(U, 0.5))
+            h.dur = min(0.45, 0.28 + dist / 2000)
+        } else if r != h.to {
+            // the same pick, scrolled: everything moves with it
+            let dx = r.minX - h.to.minX, dy = r.minY - h.to.minY
+            h.from = h.from.offsetBy(dx: dx, dy: dy); h.to = r
+        }
+        h.seen = now
+        let u = min(1, (now - h.t0) / h.dur)
+        if u < 1 { haloLive.insert(layer) }
+        DrawHalo(g, h, CGFloat(u), rad)
+    }
+
+    private func HaloEase(_ u: CGFloat) -> CGFloat { u <= 0 ? 0 : u >= 1 ? 1 : (u < 0.5 ? 4 * u * u * u : 1 - pow(-2 * u + 2, 3) / 2) }
+    private func Lerp(_ a: CGRect, _ b: CGRect, _ p: CGFloat) -> CGRect {
+        CGRect(a.minX + (b.minX - a.minX) * p, a.minY + (b.minY - a.minY) * p, a.width + (b.width - a.width) * p, a.height + (b.height - a.height) * p)
+    }
+    private func HaloHead(_ h: HaloAnim, _ now: Double) -> CGRect {
+        let u = CGFloat(min(1, (now - h.t0) / h.dur))
+        return Lerp(h.from, h.to, HaloEase(u))
+    }
+    private func RSdf(_ x: CGFloat, _ y: CGFloat, _ r: CGRect, _ rad0: CGFloat) -> CGFloat {
+        let rad = min(rad0, r.width / 2, r.height / 2)
+        let qx: CGFloat = abs(x - r.midX) - (r.width / 2 - rad), qy: CGFloat = abs(y - r.midY) - (r.height / 2 - rad)
+        let outside: CGFloat = (max(qx, 0) * max(qx, 0) + max(qy, 0) * max(qy, 0)).squareRoot()
+        return outside + min(max(qx, qy), 0) - rad
+    }
+    private func SMin(_ a: CGFloat, _ b: CGFloat, _ k: CGFloat) -> CGFloat {
+        let hh = max(k - abs(a - b), 0) / k
+        return min(a, b) - hh * hh * k * 0.25
+    }
+
+    func DrawHalo(_ g: Graphics, _ h: HaloAnim, _ u: CGFloat, _ rad: CGFloat) {
+        let e = HaloEase(u), head = Lerp(h.from, h.to, e)
+        let k: CGFloat = 1 - HaloEase(min(1, u / 0.9))
+        var tail = head
+        if k > 0.02 {
+            let t0 = Lerp(h.from, head, e * 0.55), s: CGFloat = 0.35 + 0.65 * k
+            tail = CGRect(t0.midX - t0.width * s / 2, t0.midY - t0.height * s / 2, t0.width * s, t0.height * s)
+        }
+        let p: CGFloat = S(2.6), B: CGFloat = S(14), edge: CGFloat = S(1.8), neckK: CGFloat = S(34)
+        let box = head.union(tail).insetBy(dx: -(B + p), dy: -(B + p))
+        let i0 = Int(floor(box.minX / p)), i1 = Int(ceil(box.maxX / p)), j0 = Int(floor(box.minY / p)), j1 = Int(ceil(box.maxY / p))
+        let radT: CGFloat = rad * max(0.6, k)
+        let paths = (0..<12).map { _ in CGMutablePath() }
+        let glows = (0..<12).map { _ in CGMutablePath() }
+        let unit: CGFloat = S(0.95)
+        for j in j0...j1 {
+            let y = CGFloat(j) * p
+            for i in i0...i1 {
+                let x = CGFloat(i) * p
+                let ds = RSdf(x, y, head, rad), dt = RSdf(x, y, tail, radT)
+                let dd = SMin(ds, dt, neckK)
+                var v: CGFloat = 0
+                if dd < -S(0.6) {
+                    // inside: over either end (the photos) nothing; between them, the neck: a soft body of light
+                    if ds < -S(2) || dt < -S(2) || RSdf(x, y, h.to, rad) < -S(2) || RSdf(x, y, h.from, rad) < -S(2) { continue }
+                    v = 0.28 + 0.22 * min(1, -dd / S(8))
+                } else if dd < edge { v = 1 }
+                else if dd < B { v = pow(1 - (dd - edge) / (B - edge), 1.6) }
+                if v < 0.03 { continue }
+                let b = min(11, Int(v * 12)), r0: CGFloat = (0.22 + 0.62 * v) * unit
+                paths[b].addEllipse(in: CGRect(x - r0, y - r0, r0 * 2, r0 * 2))
+                let r1 = r0 * 1.9
+                glows[b].addEllipse(in: CGRect(x - r1, y - r1, r1 * 2, r1 * 2))
+            }
+        }
+        for b in 0..<12 {
+            let al: CGFloat = 0.2 + 0.8 * (CGFloat(b) + 0.5) / 12
+            g.fillPath(GColor(a: Int(255 * al * 0.22), Lit), glows[b])
+            g.fillPath(GColor(a: Int(255 * al), Lit), paths[b])
+        }
     }
 }

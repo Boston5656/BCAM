@@ -97,6 +97,9 @@ final class MainView: NSView, PHPickerViewControllerDelegate {
     var note = "", noteAt = Date.distantPast
     var renderTicket = 0
     var lutThumbs: [Int: CGImage] = [:]
+    var pour: PourState?, pourAt: Double?
+    let pourLayer = CALayer()                                          // POUR: the change of photo (Intro.swift)
+    var halos: [String: HaloAnim] = [:], haloLive = Set<L>()       // HALO (Oscillo.swift): the glow round what is picked
     var lutFor = ""
     var lutScroll: CGFloat = 0, lutMax: CGFloat = 0
 
@@ -219,6 +222,9 @@ final class MainView: NSView, PHPickerViewControllerDelegate {
             if left != glitch { glitch = max(0, left); Dirty(.Panel, .Bar) }
         }
         if !note.isEmpty && Date().timeIntervalSince(noteAt) > 3 { note = ""; Dirty(.Photo) }
+        // a halo on its way: the parts it is drawn in, again
+        if !haloLive.isEmpty { let ls = haloLive; haloLive.removeAll(); for l in ls { Dirty(l) } }
+        if pourAt != nil { PourTick() }
     }
 
     // MARK: photos
@@ -226,7 +232,10 @@ final class MainView: NSView, PHPickerViewControllerDelegate {
     func Open(_ i: Int) {
         if i < 0 || i >= files.count { return }
         if i != sel { Sound.Play("page") }
+        // POUR: the change starts from the photo on the screen now
+        let wasShown: CGImage? = i != sel && sel >= 0 ? (shown ?? original ?? pour?.new ?? pour?.old) : nil
         sel = i
+        if wasShown != nil { StartPour(from: wasShown) }
         OscShowSel()
         let p = files[i]
         recipe = saved[p]?.Copy() ?? Recipe()
@@ -680,6 +689,9 @@ final class MainView: NSView, PHPickerViewControllerDelegate {
             for l in [b, i] { l.actions = ["contents": NSNull(), "position": NSNull(), "bounds": NSNull(), "hidden": NSNull()] }
         }
         for k: L in [.Photo, .Panel] { let c = CALayer(); caLayers[k] = c; clipLayer.addSublayer(c) }
+        if let pan = caLayers[.Panel] { clipLayer.insertSublayer(pourLayer, below: pan) }
+        pourLayer.anchorPoint = .zero; pourLayer.contentsGravity = .resize; pourLayer.isHidden = true; pourLayer.masksToBounds = true; pourLayer.cornerRadius = 0
+        pourLayer.actions = ["contents": NSNull(), "position": NSNull(), "bounds": NSNull(), "hidden": NSNull()]
         root.addSublayer(menuLayer)
         root.addSublayer(popLayer)
         root.addSublayer(introLayer)
@@ -748,6 +760,7 @@ final class MainView: NSView, PHPickerViewControllerDelegate {
             } else { imgBoxes[k].isHidden = true }
         }
         Put(.Photo, lp, o); Put(.Panel, lpa, o)
+        if pourAt != nil { pourLayer.frame = photoRect.offsetBy(dx: o.x, dy: o.y) } else { pourLayer.isHidden = true }
         if folderMenu {
             let ma = MenuAnchor, mr = CGRect(ma.minX - S(6), ma.minY, S(318), ma.height)
             Layered(menuL, mr) { self.DrawMenu($0) }
@@ -2262,6 +2275,8 @@ final class MainView: NSView, PHPickerViewControllerDelegate {
         lutScroll = min(max(lutScroll, 0), lutMax)
         let clip = CGRect(r.minX - S(4), r.minY - S(4), r.width + S(8), r.height + S(4)).intersection(clip0)
         g.save(); g.clip(clip)
+        let pk = recipe.Look + 1
+        Halo(g, "lut", recipe.Look, CGRect(r.minX + CGFloat(pk % cols) * (w + gap), r.minY + CGFloat(pk / cols) * (h + lab + gap) - lutScroll, w, h), S(6), .Panel)
         for i in -1..<looks.count {
             let k = i + 1
             let cr = CGRect(r.minX + CGFloat(k % cols) * (w + gap), r.minY + CGFloat(k / cols) * (h + lab + gap) - lutScroll, w, h)
@@ -2274,7 +2289,6 @@ final class MainView: NSView, PHPickerViewControllerDelegate {
                 g.drawImage(t, CGRect(cr.minX + (cr.width - CGFloat(t.width) * kk) / 2, cr.minY + (cr.height - CGFloat(t.height) * kk) / 2, CGFloat(t.width) * kk, CGFloat(t.height) * kk))
                 g.restore()
             } else { g.fillPath(GColor(38, 38, 38), path) }
-            if on { g.drawPath(Sk.On, S(2), RoundPath(cr.inflated(S(3), S(3)), S(8))) }
             var name = i < 0 ? "NONE" : looks[i].Name
             let q = Q, fit = max(1, Int(w / (6 * q)))
             if name.count > fit { name = String(name.prefix(fit)) }
@@ -2370,41 +2384,53 @@ final class MainView: NSView, PHPickerViewControllerDelegate {
 
     func DrawStrip(_ g: Graphics, _ r: CGRect) {
         let p = P(1.5), ih = S(38)
-        let head = CGRect(r.minX, r.minY, r.width, S(32))
         let imp = CGRect(r.minX, r.maxY - ih, r.width, ih)
-        ScreenBox(g, head, head.height / 2, GColor(10, 10, 10))
+        // one long screen: the name and the count at its top, the photos under them
+        let scr = CGRect(r.minX, r.minY, r.width, imp.minY - S(12) - r.minY)
+        ScreenBox(g, scr, S(20), .black)
+        let head = CGRect(scr.minX, scr.minY, scr.width, S(34))
         let name = view == nil ? "ALL PHOTOS" : (view! as NSString).lastPathComponent.uppercased()
         let cnt = "\(files.count)", cw = Dots.width(cnt, p)
-        Dots.draw(g, (folderMenu ? "▴ " : "▾ ") + Dots.fit(name, head.width - S(40) - cw, p), head.minX + S(12), head.minY + (head.height - Dots.height(p)) / 2, p, folderMenu ? Red : Lit)
-        Dots.draw(g, cnt, head.maxX - S(12) - cw, head.minY + (head.height - Dots.height(p)) / 2, p, Dim)
+        Dots.draw(g, (folderMenu ? "▴ " : "▾ ") + Dots.fit(name, head.width - S(44) - cw, p), head.minX + S(14), head.minY + (head.height - Dots.height(p)) / 2, p, folderMenu ? Red : Lit)
+        Dots.draw(g, cnt, head.maxX - S(14) - cw, head.minY + (head.height - Dots.height(p)) / 2, p, Dim)
         hits.append(Hit(head, key: "head", click: { self.folderMenu = !self.folderMenu; self.menuScroll = 0; Sound.Play(self.folderMenu ? "unfold" : "fold"); self.Invalidate() }))
+        // a row of dots under the name
+        let rule = CGMutablePath()
+        var rx = head.minX + S(14)
+        while rx < head.maxX - S(14) { rule.addEllipse(in: CGRect(rx - S(0.8), head.maxY - S(0.8), S(1.6), S(1.6))); rx += S(5) }
+        g.fillPath(GColor(a: 110, Lit), rule)
 
         ScreenBox(g, imp, imp.height / 2, GColor(10, 10, 10))
         Dots.center(g, "+ IMPORT", imp, p, GColor(205, 205, 205))
         hits.append(Hit(imp, click: PickFiles))
 
-        let list = CGRect(r.minX, head.maxY + S(12), r.width, imp.minY - S(12) - head.maxY - S(12))
-        let cols = stripCols, gap = S(10), colW = (r.width - gap * CGFloat(cols - 1)) / CGFloat(cols)
-        let th = (cols == 2 ? colW * 0.8 : r.width * 0.68).rounded(), rows = (files.count + cols - 1) / cols
+        let pad = S(12)
+        let list = CGRect(scr.minX + pad, head.maxY + S(10), scr.width - pad * 2, scr.maxY - S(10) - head.maxY - S(10))
+        let cols = stripCols, gap = S(10), colW = (list.width - gap * CGFloat(cols - 1)) / CGFloat(cols)
+        let th = (cols == 2 ? colW * 0.8 : list.width * 0.68).rounded(), rows = (files.count + cols - 1) / cols
         let mx = max(0, CGFloat(rows) * (th + gap) - gap - list.height)
         stripTarget = min(max(stripTarget, 0), mx); stripScroll = min(max(stripScroll, 0), mx)
-        g.save(); g.clip(list.inflated(S(4), S(3)))
+        // the photos slide under the screen's edge: clip to its inside
+        g.save(); g.clip(RoundPath(CGRect(scr.minX + S(3), head.maxY + S(3), scr.width - S(6), scr.maxY - head.maxY - S(6)), S(16)))
         if files.isEmpty {
             let lines = ["NO PHOTOS", "DROP THEM ON", "THE WINDOW", "OR + IMPORT"]
             for (i, l) in lines.enumerated() { Dots.draw(g, l, list.minX + S(4), list.minY + CGFloat(i) * S(16), P(1.25), GColor(225, 225, 225)) }
         }
+        func cell(_ i: Int) -> CGRect { CGRect((list.minX + CGFloat(i % cols) * (colW + gap)).rounded(), (list.minY + CGFloat(i / cols) * (th + gap) - stripScroll).rounded(), colW.rounded(), th) }
+        // the halo first: the photos paint over its inside
+        if sel >= 0 && sel < files.count { Halo(g, "strip", sel, cell(sel), S(10), .Strip) }
         let first = max(0, (Int(stripScroll / (th + gap)) - 1) * cols), last = min(files.count - 1, (Int((stripScroll + list.height) / (th + gap)) + 2) * cols - 1)
         if first <= last {
             for i in first...last {
-                let cr = CGRect((list.minX + CGFloat(i % cols) * (colW + gap)).rounded(), (list.minY + CGFloat(i / cols) * (th + gap) - stripScroll).rounded(), colW.rounded(), th)
-                g.fillPath(i == sel ? Red : Rim, RoundPath(cr.inflated(i == sel ? S(2.5) : S(1), i == sel ? S(2.5) : S(1)), S(12)))
+                let cr = cell(i)
+                if i != sel { g.fillPath(Rim, RoundPath(cr.inflated(S(1), S(1)), S(11))) }
                 if !Cell(g, files[i], cr) {
-                    g.fillPath(GColor(10, 10, 10), RoundPath(cr, S(10)))
+                    g.fillPath(GColor(14, 14, 14), RoundPath(cr, S(10)))
                     if Store.IsVideo(files[i]) { Dots.center(g, "VIDEO", cr, P(1.25), Dim) }
                 }
                 if saved[files[i]] != nil { g.fillEllipse(Led, cr.maxX - S(13), cr.minY + S(6), S(7), S(7)) }
                 let k2 = i
-                hits.append(Hit(cr.intersection(list), key: "strip", click: { self.Open(k2) }))
+                hits.append(Hit(cr.intersection(list.inflated(0, S(8))), key: "strip", click: { self.Open(k2) }))
             }
         }
         g.restore()
