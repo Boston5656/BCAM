@@ -263,12 +263,12 @@ extension MainView {
     @discardableResult
     func OscKey(_ g: Graphics, _ r: CGRect, _ t: String, on: Bool = false, fill: GColor? = nil, ink: GColor? = nil, rad: CGFloat? = nil,
                 dim: Bool = false, pitch: CGFloat? = nil, _ a: (() -> Void)?, right: (() -> Void)? = nil) -> CGRect {
-        let rr = rad ?? r.height / 2, path = RoundPath(r, rr)
+        let rr = rad ?? r.height / 2
         Bezel(g, r, rr)
-        if on { g.fillPath(fill ?? GColor(242, 242, 242), path) }
-        let c = on ? GColor(10, 10, 10) : dim ? GColor(70, 70, 70) : (ink ?? GColor(232, 232, 232))
-        let box = r.insetBy(dx: min(S(12), r.height * 0.35), dy: 0)
-        DotsAt(g, t, box, pitch ?? FitPitch(t, box), c)
+        let c = dim ? GColor(70, 70, 70) : (ink ?? GColor(232, 232, 232))
+        let box = r.insetBy(dx: min(S(12), r.height * 0.35), dy: 0), k = pitch ?? FitPitch(t, box)
+        // lit: the whole key a field of lit dots, the letters left dark (a negative of the dot text)
+        if on { LitFace(g, r, rr, t, box, k, fill ?? GColor(242, 242, 242)) } else { DotsAt(g, t, box, k, c) }
         hits.append(Hit(r, click: dim ? nil : a, right: dim ? nil : right))
         return r
     }
@@ -588,7 +588,8 @@ extension MainView {
             if first <= last {
                 for i in first...last {
                     let cr = CGRect((list.minX + CGFloat(i) * (tw + tgap) - stripScroll).rounded(), list.minY, tw, th)
-                    g.fillPath(i == sel ? Lit : GColor(30, 30, 30), RoundPath(cr.inflated(i == sel ? S(2) : S(0.8), i == sel ? S(2) : S(0.8)), S(10)))
+                    if i == sel { DotFrame(g, cr.inflated(S(2.2), S(2.2)), S(12), Lit, pitch: S(3), dot: S(1.6)) }
+                    else { g.fillPath(GColor(30, 30, 30), RoundPath(cr.inflated(S(0.8), S(0.8)), S(10))) }
                     if !Cell(g, files[i], cr) { g.fillPath(GColor(12, 12, 12), RoundPath(cr, S(10))) }
                     if saved[files[i]] != nil { g.fillEllipse(Led, cr.maxX - S(11), cr.minY + S(5), S(6), S(6)) }
                     let k2 = i
@@ -616,7 +617,7 @@ extension MainView {
             for k in first...last {
                 let i = k - 1, on = cur == i
                 let cr = CGRect((list.minX + CGFloat(k) * (tw + gap) - lutScroll).rounded(), list.minY, tw, th), path = RoundPath(cr, S(8))
-                if on { g.fillPath(Lit, RoundPath(cr.inflated(S(2), S(2)), S(10))) }
+                if on { DotFrame(g, cr.inflated(S(2.2), S(2.2)), S(10), Lit, pitch: S(3), dot: S(1.6)) }
                 if let t = lutThumbs[i] {
                     g.save(); g.clip(path)
                     let kk = max(cr.width / CGFloat(t.width), cr.height / CGFloat(t.height))
@@ -776,7 +777,7 @@ extension MainView {
             g.fillEllipse(GColor(0, 0, 0), CGRect(mx - S(9), my - S(9), S(18), S(18)))
             g.fillEllipse(GColor(245, 245, 245), CGRect(mx - S(7), my - S(7), S(14), S(14)))
             g.fillEllipse(sat > 0 ? tone : GColor(40, 40, 40), CGRect(mx - S(4.5), my - S(4.5), S(9), S(9)))
-            if on { g.drawEllipse(Lit, S(1.6), box.insetBy(dx: -S(4), dy: -S(4))) }
+            if on { DotRing(g, c, R + S(4), Lit, pitch: S(4), dot: S(2.2)) }
             // the name beside the ring, level with its middle: left of the right-hand wheels, right of the middle one
             let nm = MainView.GradeZones[z], k: CGFloat = S(1.5), nw: CGFloat = DotsW(nm, k)
             let nx: CGFloat = z == 1 ? box.maxX + S(14) : box.minX - S(14) - nw
@@ -819,7 +820,7 @@ extension MainView {
             let cx: CGFloat = x0 + cw * CGFloat(z), on = z == GradeZone
             let hv = recipe["\(z)GH"], sv = recipe["\(z)GS"], lv = recipe["\(z)GL"]
             let box = CGRect(cx, top, cw - S(8), hgt)
-            if on { g.drawPath(Lit, S(1.2), RoundPath(box, S(8))) }
+            if on { DotFrame(g, box, S(8), Lit) }
             let tx: CGFloat = cx + S(6), rowH: CGFloat = (hgt - k * 9) / 3
             DotsL(g, MainView.GradeZones[z], tx, top + S(2) + k * 3.5, k, on ? Lit : GColor(230, 230, 230))
             let rows: [(String, String)] = [("HUE", "\(hv)°"), ("SAT", "\(sv)"), ("LUM", (lv > 0 ? "+" : "") + "\(lv)")]
@@ -930,7 +931,7 @@ extension MainView {
         for (c, on) in spots {
             if on {
                 g.fillEllipse(GColor(0, 0, 0), CGRect(c.x - S(8), c.y - S(8), S(16), S(16)))
-                g.drawEllipse(GColor(245, 245, 245), S(1.6), CGRect(c.x - S(7), c.y - S(7), S(14), S(14)))
+                DotRing(g, c, S(7), GColor(245, 245, 245), pitch: S(2.6), dot: S(1.7))
                 g.fillEllipse(GColor(245, 245, 245), CGRect(c.x - S(2.4), c.y - S(2.4), S(4.8), S(4.8)))
             } else {
                 g.fillEllipse(GColor(0, 0, 0), CGRect(c.x - S(5), c.y - S(5), S(10), S(10)))
@@ -950,8 +951,8 @@ extension MainView {
             ("FREE", free, { self.ToggleFree() })]
         for (t, lit, a) in pills {
             let w: CGFloat = DotsW(t, pk) + S(18), pr = CGRect(xr - w, hy - S(9), w, S(18))
-            if lit { g.fillPath(Lit, RoundPath(pr, S(9))) } else { g.drawPath(GColor(120, 120, 120), S(1), RoundPath(pr, S(9))) }
-            DotsAt(g, t, pr, pk, lit ? GColor(10, 10, 10) : GColor(220, 220, 220))
+            if lit { LitFace(g, pr, S(9), t, pr, pk, Lit) }
+            else { DotFrame(g, pr, S(9), GColor(120, 120, 120), pitch: S(2.6), dot: S(1.3)); DotsAt(g, t, pr, pk, GColor(220, 220, 220)) }
             hits.append(Hit(pr.insetBy(dx: -S(3), dy: -S(4)), click: a))
             xr = pr.minX - S(8)
         }
@@ -990,7 +991,7 @@ extension MainView {
             for j in 0..<min(n, 8) {
                 let i = first + j, on = i == freeSel, cx: CGFloat = x0 + cw * CGFloat(j)
                 let box = CGRect(cx, top, cw - S(8), hgt)
-                if on { g.drawPath(Lit, S(1.2), RoundPath(box, S(8))) }
+                if on { DotFrame(g, box, S(8), Lit) }
                 CurveCell(g, box, "POINT \(i + 1)", Int((q[i].x * 255).rounded()), Int((q[i].y * 255).rounded()), on, k, lk)
                 let ii = i
                 hits.append(Hit(box, click: { self.freeSel = ii; Sound.Play("point\(ii % 5)"); self.Dirty(.Panel) }))
@@ -1001,7 +1002,7 @@ extension MainView {
         for i in 0..<5 {
             let on = i == point, cx: CGFloat = x0 + cw * CGFloat(i)
             let box = CGRect(cx, top, cw - S(8), hgt)
-            if on { g.drawPath(Lit, S(1.2), RoundPath(box, S(8))) }
+            if on { DotFrame(g, box, S(8), Lit) }
             CurveCell(g, box, Engine.Points[i], CurveIn(i), CurveOut(md, i), on, k, lk)
             let ii = i
             hits.append(Hit(box, click: { self.point = ii; Sound.Play("point\(ii)"); self.Dirty(.Panel) }))
@@ -1097,5 +1098,91 @@ extension MainView {
         if p.Key == "~FREEOUT" { return }
         let cur = OscGet(p.Key)
         OscSet(p.Key, cur <= p.Lo ? p.Hi : cur - 1)
+    }
+}
+
+// MARK: - frames in dots: every lit frame, ring and key face of OSCILLO is made of LEDs, as its text is
+extension MainView {
+    /// Points evenly round a rounded rectangle, about `pitch` apart.
+    func FramePoints(_ r: CGRect, _ rad0: CGFloat, _ pitch: CGFloat) -> [CGPoint] {
+        let rad: CGFloat = max(0, min(rad0, r.width / 2, r.height / 2))
+        let a: CGFloat = max(0, r.width - 2 * rad), b: CGFloat = max(0, r.height - 2 * rad), q: CGFloat = .pi * rad / 2
+        let lens: [CGFloat] = [a, q, b, q, a, q, b, q]
+        let total: CGFloat = lens.reduce(0, +)
+        let n = max(4, Int((total / max(0.5, pitch)).rounded())), step: CGFloat = total / CGFloat(n)
+        var o: [CGPoint] = []
+        for i in 0..<n {
+            var s: CGFloat = CGFloat(i) * step, seg = 0
+            while seg < 7 && s > lens[seg] { s -= lens[seg]; seg += 1 }
+            let t: CGFloat = lens[seg] > 0 ? min(1, s / lens[seg]) : 0
+            var p = CGPoint.zero
+            switch seg {
+            case 0: p = CGPoint(r.minX + rad + a * t, r.minY)
+            case 2: p = CGPoint(r.maxX, r.minY + rad + b * t)
+            case 4: p = CGPoint(r.maxX - rad - a * t, r.maxY)
+            case 6: p = CGPoint(r.minX, r.maxY - rad - b * t)
+            default:
+                let cx: CGFloat = seg == 1 || seg == 3 ? r.maxX - rad : r.minX + rad
+                let cy: CGFloat = seg == 1 || seg == 7 ? r.minY + rad : r.maxY - rad
+                let start: CGFloat = [CGFloat.pi * -0.5, 0, CGFloat.pi * 0.5, CGFloat.pi][(seg - 1) / 2]
+                let th: CGFloat = start + t * .pi / 2
+                p = CGPoint(cx + cos(th) * rad, cy + sin(th) * rad)
+            }
+            o.append(p)
+        }
+        return o
+    }
+
+    /// A frame of LEDs round a rounded rectangle.
+    func DotFrame(_ g: Graphics, _ r: CGRect, _ rad: CGFloat, _ c: GColor, pitch: CGFloat? = nil, dot: CGFloat? = nil) {
+        let pp: CGFloat = pitch ?? S(3.4), dd: CGFloat = dot ?? S(1.9)
+        let path = CGMutablePath()
+        for p in FramePoints(r, rad, pp) { path.addEllipse(in: CGRect(p.x - dd / 2, p.y - dd / 2, dd, dd)) }
+        g.fillPath(GColor(a: 70, c), DotGlow(path, dd))
+        g.fillPath(c, path)
+    }
+
+    /// A ring of LEDs round a centre.
+    func DotRing(_ g: Graphics, _ c0: CGPoint, _ rad: CGFloat, _ c: GColor, pitch: CGFloat, dot: CGFloat) {
+        let n = max(8, Int((2 * .pi * rad / max(0.5, pitch)).rounded()))
+        let path = CGMutablePath()
+        for i in 0..<n {
+            let th: CGFloat = CGFloat(i) / CGFloat(n) * 2 * .pi
+            let x: CGFloat = c0.x + cos(th) * rad, y: CGFloat = c0.y + sin(th) * rad
+            path.addEllipse(in: CGRect(x - dot / 2, y - dot / 2, dot, dot))
+        }
+        g.fillPath(GColor(a: 70, c), DotGlow(path, dot))
+        g.fillPath(c, path)
+    }
+
+    /// The same dots a little bigger: their soft glow.
+    func DotGlow(_ p: CGPath, _ dd: CGFloat) -> CGPath {
+        p.copy(strokingWithWidth: dd * 0.9, lineCap: .round, lineJoin: .round, miterLimit: 1)
+    }
+
+    /// A lit key: lit dots on the text's own grid fill the key, the letters stay dark.
+    func LitFace(_ g: Graphics, _ r: CGRect, _ rad: CGFloat, _ t: String, _ box: CGRect, _ k0: CGFloat, _ c: GColor) {
+        let k: CGFloat = max(0.75, (k0 * px).rounded() / px)
+        let (pts, w0) = Dots.points(t)
+        let w: CGFloat = CGFloat(max(0, w0 - 1)) * k, h: CGFloat = 7 * k
+        let x0: CGFloat = ((box.minX + (box.width - w) / 2) * px).rounded() / px
+        let y0: CGFloat = ((box.minY + (box.height - h) / 2) * px).rounded() / px
+        var letter = Set<Int>()
+        for (x, y) in pts { letter.insert(x * 8 + y) }
+        let edge: CGFloat = k * 0.9
+        let shape = RoundPath(r.insetBy(dx: edge, dy: edge), max(0, rad - edge))
+        let dd: CGFloat = max(1 / px, k * 0.8)
+        let i0 = Int(floor((r.minX - x0) / k)) - 1, i1 = Int(ceil((r.maxX - x0) / k)) + 1
+        let j0 = Int(floor((r.minY - y0) / k)) - 1, j1 = Int(ceil((r.maxY - y0) / k)) + 1
+        let path = CGMutablePath()
+        for j in j0...j1 {
+            for i in i0...i1 {
+                if i >= 0 && j >= 0 && j < 7 && letter.contains(i * 8 + j) { continue }
+                let cx: CGFloat = x0 + (CGFloat(i) + 0.5) * k, cy: CGFloat = y0 + (CGFloat(j) + 0.5) * k
+                if !shape.contains(CGPoint(cx, cy)) { continue }
+                path.addEllipse(in: CGRect(cx - dd / 2, cy - dd / 2, dd, dd))
+            }
+        }
+        g.fillPath(c, path)
     }
 }
