@@ -1,7 +1,7 @@
 name: Safelight for Windows
 on:
   push:
-    branches: [main]
+    branches: [main, safelight-mac]
     paths: ['safelight-pc/**', 'BCAM/Edit/EditCore.*', 'BCAM/Edit/MaskCore.*', 'BCAM/Shared/CoatCore.*', 'BCAM/LUTs/**', 'BCAM/Sounds/**', 'BCAM/Skins/**', '.github/workflows/safelight.yml']
   workflow_dispatch:
 permissions:
