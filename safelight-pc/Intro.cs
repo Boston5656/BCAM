@@ -59,7 +59,8 @@ static class LiquidIntro
             }
     }
 
-    static void Field(int cols, int rows, double t, double drain)
+    /// The paint's dot sizes for the grid (0…1). `bg` ≥ 0: the size where there is no paint (the photo change: 0).
+    public static float[] Field(int cols, int rows, double t, double drain, double bg = -1)
     {
         const double ca = 0.82, sa = 0.57; const int n = 4, pad = 4;
         int W = cols + pad * 2, H = rows + pad * 2;
@@ -80,20 +81,27 @@ static class LiquidIntro
                 double v;
                 if (top < 0)
                 {
-                    v = Math.Max(0.18, 0.26 - shadow * 0.1);
+                    v = bg >= 0 ? bg : Math.Max(0.18, 0.26 - shadow * 0.1);
                     if (drain >= 0 && (i * ca + j * sa) / span < drain + 0.1) v = 0;
                 }
                 else if (At(top, i - 1, j - 1) == 0 || At(top, i - 1, j) == 0 || At(top, i, j - 1) == 0) v = 1;
                 else v = Math.Max(0.18, bas[top] * (0.6 + 0.4 * Math.Min(1, At(top, i, j) / 255.0 * 3.5)) * (1 - shadow * 0.55));
                 field[j * cols + i] = (float)v;
             }
+        return field;
     }
 
     /// The dots, drawn straight into pixels in bands on every core (no GraphicsPath: thousands of ellipses were the stutter).
     static void Raster(int w, int h, int cols, int rows, float pitch, float grow, Color dot)
     {
         if (pixels.Length != w * h) pixels = new int[w * h];
-        var px = pixels; var f = field; float R = pitch * 0.5f;
+        Raster(pixels, w, h, cols, rows, pitch, grow, dot);
+    }
+
+    /// The paint's dots into `px` (premultiplied ARGB, w × h, transparent where there is none), on every core.
+    public static void Raster(int[] px, int w, int h, int cols, int rows, float pitch, float grow, Color dot)
+    {
+        var f = field; float R = pitch * 0.5f;
         int bands = Math.Max(1, Environment.ProcessorCount * 2);
         Parallel.For(0, bands, bi =>
         {

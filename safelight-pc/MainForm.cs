@@ -16,7 +16,7 @@ namespace Safelight;
 /// OSMK • SAFELIGHT for Windows: the iPhone's SAFELIGHT page on a PC. A grey body with one big black screen (the photo, as large as it goes;
 /// the dot panel slides in when a tool is chosen), the LED strip below as the menu, the photos on the left, our own title bar.
 /// Every part is drawn once into its own picture and only drawn again when it changes, so scrolling and dragging stay smooth.
-sealed class MainForm : Form
+sealed partial class MainForm : Form
 {
     static Color BodyC = Color.FromArgb(94, 94, 94), Lip = Color.FromArgb(150, 150, 150);
     static readonly Color Rim = Color.FromArgb(26, 26, 26);
@@ -338,6 +338,9 @@ sealed class MainForm : Form
             if (left != glitch) { glitch = Math.Max(0, left); Dirty(L.Panel, L.Bar); }
         }
         if (note.Length > 0 && (DateTime.Now - noteAt).TotalSeconds > 3) { note = ""; Dirty(L.Photo); }
+        // a halo on its way: the parts it is drawn in, again; the photo change
+        if (haloLive.Count > 0) { var ls = new List<L>(haloLive); haloLive.Clear(); foreach (var l in ls) Dirty(l); }
+        if (pour != null) { PourTick(); base.Invalidate(); }
     }
 
     // MARK: our own title bar (like LINE): still moves, snaps and resizes
@@ -486,6 +489,8 @@ sealed class MainForm : Form
     {
         if (i < 0 || i >= files.Count) return;
         if (i != sel) Sound.Play("page");
+        // POUR: the change starts from the photo on the screen now (before it is let go below)
+        if (i != sel && sel >= 0) StartPour(shown ?? original);
         sel = i;
         var p = files[i];
         recipe = saved.TryGetValue(p, out var v) ? v.Copy() : new Recipe();
@@ -953,6 +958,7 @@ sealed class MainForm : Form
         var st = g.Save();
         using (var clip = Round(screenRect, S(24f))) g.SetClip(clip);
         if (lp?.Bmp != null) g.DrawImageUnscaled(lp.Bmp, lp.R.X, lp.R.Y);
+        if (editing && pour?.Frame != null) g.DrawImageUnscaled(pour.Frame, (int)photoRect.X, (int)photoRect.Y);
         if (lpa?.Bmp != null) g.DrawImageUnscaled(lpa.Bmp, lpa.R.X, lpa.R.Y);
         g.Restore(st);
         overlay.Clear(); hits = overlay;
@@ -2570,6 +2576,8 @@ sealed class MainForm : Form
         // the grid scrolls only inside its own box: nothing slides up over the FILTER keys and sliders above it
         clip = RectangleF.Intersect(new RectangleF(r.X - S(4f), r.Y - S(4f), r.Width + S(8f), r.Height + S(4f)), clip);
         var keep = g.Save(); g.SetClip(clip, CombineMode.Intersect);
+        int pk = recipe.Look + 1;
+        Halo(g, "lut", recipe.Look, new RectangleF(r.X + (pk % cols) * (w + gap), r.Y + (pk / cols) * (h + lab + gap) - lutScroll, w, h), S(6f), L.Panel);
         for (int i = -1; i < looks.Count; i++)
         {
             int k = i + 1;
@@ -2587,7 +2595,6 @@ sealed class MainForm : Form
                 }
                 else using (var b = new SolidBrush(Color.FromArgb(38, 38, 38))) g.FillPath(b, path);
             }
-            if (on) using (var pen = new Pen(Sk.On, S(2f))) using (var path = Round(RectangleF.Inflate(cr, S(3f), S(3f)), S(8f))) g.DrawPath(pen, path);
             var name = i < 0 ? "NONE" : looks[i].Name;
             float q = Q; int fit = Math.Max(1, (int)(w / (6 * q)));
             if (name.Length > fit) name = name[..fit];
@@ -2698,40 +2705,50 @@ sealed class MainForm : Form
     void DrawStrip(Graphics g, RectangleF r)
     {
         float p = P(1.5f), ih = S(38f);
-        var head = new RectangleF(r.X, r.Y, r.Width, S(32f));
         var imp = new RectangleF(r.X, r.Bottom - ih, r.Width, ih);
-        ScreenBox(g, head, head.Height / 2, Color.FromArgb(10, 10, 10));
+        // one long screen: the name and the count at its top, the photos under them
+        var scr = new RectangleF(r.X, r.Y, r.Width, imp.Y - S(12f) - r.Y);
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        ScreenBox(g, scr, S(20f), Color.Black);
+        var head = new RectangleF(scr.X, scr.Y, scr.Width, S(34f));
         var name = view == null ? "ALL PHOTOS" : Path.GetFileName(view.TrimEnd(Path.DirectorySeparatorChar)).ToUpperInvariant();
         var cnt = files.Count.ToString();
         float cw = Dots.Width(cnt, p);
-        Dots.Draw(g, (folderMenu ? "▴ " : "▾ ") + Dots.Fit(name, head.Width - S(40f) - cw, p), head.X + S(12f), head.Y + (head.Height - Dots.Height(p)) / 2, p, folderMenu ? Red : Lit);
-        Dots.Draw(g, cnt, head.Right - S(12f) - cw, head.Y + (head.Height - Dots.Height(p)) / 2, p, Dim);
+        Dots.Draw(g, (folderMenu ? "▴ " : "▾ ") + Dots.Fit(name, head.Width - S(44f) - cw, p), head.X + S(14f), head.Y + (head.Height - Dots.Height(p)) / 2, p, folderMenu ? Red : Lit);
+        Dots.Draw(g, cnt, head.Right - S(14f) - cw, head.Y + (head.Height - Dots.Height(p)) / 2, p, Dim);
         hits.Add(new Hit { R = head, Key = "head", Click = () => { folderMenu = !folderMenu; menuScroll = 0; Sound.Play(folderMenu ? "unfold" : "fold"); Dirty(L.Strip); } });
+        // a row of dots under the name
+        using (var rb = new SolidBrush(Color.FromArgb(110, Lit)))
+            for (float rx = head.X + S(14f); rx < head.Right - S(14f); rx += S(5f)) g.FillEllipse(rb, rx - S(0.8f), head.Bottom - S(0.8f), S(1.6f), S(1.6f));
 
         ScreenBox(g, imp, imp.Height / 2, Color.FromArgb(10, 10, 10));
         Dots.Center(g, "+ IMPORT", imp, p, Color.FromArgb(205, 205, 205));
         hits.Add(new Hit { R = imp, Click = PickFiles });
 
-        var list = new RectangleF(r.X, head.Bottom + S(12f), r.Width, imp.Y - S(12f) - head.Bottom - S(12f));
+        float pad = S(12f);
+        var list = new RectangleF(scr.X + pad, head.Bottom + S(10f), scr.Width - pad * 2, scr.Bottom - S(10f) - head.Bottom - S(10f));
         int cols = stripCols;
-        float gap = S(10f), colW = (r.Width - gap * (cols - 1)) / cols, th = MathF.Round(cols == 2 ? colW * 0.8f : r.Width * 0.68f);
+        float gap = S(10f), colW = (list.Width - gap * (cols - 1)) / cols, th = MathF.Round(cols == 2 ? colW * 0.8f : list.Width * 0.68f);
         int rows = (files.Count + cols - 1) / cols;
         float max = Math.Max(0, rows * (th + gap) - gap - list.Height);
         stripTarget = Math.Clamp(stripTarget, 0, max); stripScroll = Math.Clamp(stripScroll, 0, max);
         var st = g.Save();
-        g.SetClip(RectangleF.Inflate(list, S(4f), S(3f)));
+        // the photos slide under the screen's edge: clip to its inside
+        using (var inside = Round(new RectangleF(scr.X + S(3f), head.Bottom + S(3f), scr.Width - S(6f), scr.Bottom - head.Bottom - S(6f)), S(16f))) g.SetClip(inside, CombineMode.Intersect);
         if (files.Count == 0)
         {
             var lines = store.Root.Length == 0 ? new[] { "PICK THE", "BACKUP FOLDER", "(TOP RIGHT)" } : new[] { "NO PHOTOS", "BACK UP FROM", "THE IPHONE", "OR DROP HERE" };
             for (int i = 0; i < lines.Length; i++) Dots.Draw(g, lines[i], list.X + S(4f), list.Y + i * S(16f), P(1.25f), Color.FromArgb(225, 225, 225));
         }
+        RectangleF Cell0(int i) => new(MathF.Round(list.X + (i % cols) * (colW + gap)), MathF.Round(list.Y + (i / cols) * (th + gap) - stripScroll), MathF.Round(colW), th);
+        // the halo first: the photos paint over its inside
+        if (sel >= 0 && sel < files.Count) Halo(g, "strip", sel, Cell0(sel), S(10f), L.Strip);
         int first = Math.Max(0, ((int)(stripScroll / (th + gap)) - 1) * cols), last = Math.Min(files.Count - 1, ((int)((stripScroll + list.Height) / (th + gap)) + 2) * cols - 1);
-        using var rim = new SolidBrush(Rim); using var red = new SolidBrush(Red); using var led = new SolidBrush(Led); using var dark = new SolidBrush(Color.FromArgb(10, 10, 10));
-        g.SmoothingMode = SmoothingMode.AntiAlias;
+        using var rim = new SolidBrush(Rim); using var led = new SolidBrush(Led); using var dark = new SolidBrush(Color.FromArgb(14, 14, 14));
         for (int i = first; i <= last; i++)
         {
-            var cr = new RectangleF(MathF.Round(list.X + (i % cols) * (colW + gap)), MathF.Round(list.Y + (i / cols) * (th + gap) - stripScroll), MathF.Round(colW), th);
-            using (var path = Round(RectangleF.Inflate(cr, i == sel ? S(2.5f) : S(1f), i == sel ? S(2.5f) : S(1f)), S(12f))) g.FillPath(i == sel ? red : rim, path);
+            var cr = Cell0(i);
+            if (i != sel) using (var path = Round(RectangleF.Inflate(cr, S(1f), S(1f)), S(11f))) g.FillPath(rim, path);
             var c = Cell(files[i], (int)cr.Width, (int)cr.Height);
             if (c != null) g.DrawImageUnscaled(c, (int)cr.X, (int)cr.Y);
             else
@@ -2741,7 +2758,7 @@ sealed class MainForm : Form
             }
             if (saved.ContainsKey(files[i])) g.FillEllipse(led, cr.Right - S(13f), cr.Y + S(6f), S(7f), S(7f));
             int k2 = i;
-            hits.Add(new Hit { R = RectangleF.Intersect(cr, list), Click = () => Open(k2), Key = "strip" });
+            hits.Add(new Hit { R = RectangleF.Intersect(cr, RectangleF.Inflate(list, 0, S(8f))), Click = () => Open(k2), Key = "strip" });
         }
         g.Restore(st);
         hits.Insert(0, new Hit { R = list, Key = "strip" });
