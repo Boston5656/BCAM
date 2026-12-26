@@ -20,8 +20,26 @@ final class LinkServer: NSObject, NetServiceDelegate {
     var FileSize: Int64 = 0, FileGot: Int64 = 0
     var State = ""                               // how the last backup ended: done / paused / stopped / lost
     // LANES: one backup may come over several lines at once; they share one "job" and are counted as one backup
+    // The numbers above are read by the screen on the main thread, so they are only ever changed there (Show);
+    // the lines keep their own copy here, under a lock (several lines at once wrote one String and crashed the app).
     private let jobLock = NSLock()
     private var job = "", endState = "", lanes = 0
+    private var jTotal = 0, jIndex = 0, jNew = 0, jBytes: Int64 = 0, jPhone = ""
+
+    /// Hands the lines' numbers to the screen (on the main thread).
+    private func Show(now: String? = nil, size: Int64? = nil, got: Int64? = nil, busy: Bool? = nil, state: String? = nil, fresh: Bool = false) {
+        jobLock.lock(); let t = jTotal, i = jIndex, n = jNew, b = jBytes, ph = jPhone; jobLock.unlock()
+        Ui {
+            if fresh { self.Started = Date(); self.Now = ""; self.FileSize = 0; self.FileGot = 0 }
+            self.Total = t; self.Index = i; self.NewFiles = n; self.Bytes = b; self.Phone = ph
+            if let now { self.Now = now }
+            if let size { self.FileSize = size }
+            if let got { self.FileGot = got }
+            if let busy { self.Busy = busy }
+            if let state { self.State = state }
+            self.Progress?()
+        }
+    }
     var Speed: Double { Busy && Bytes > 0 ? Double(Bytes) / 1048576 / max(1, Date().timeIntervalSince(Started)) : 0 }
 
     var Link: Session?                           // the iPhone linked right now
@@ -82,9 +100,19 @@ final class LinkServer: NSObject, NetServiceDelegate {
     private func Accept() {
         while true {
             let c = accept(listenFd, nil, nil)
-            if c < 0 { if errno == EINTR { continue }; return }
+            if c < 0 {
+                // a phone that went away while it was knocking (ECONNABORTED) must not stop the door for the next one
+                if errno == EBADF || errno == EINVAL { return }
+                usleep(50_000); continue
+            }
             var one: Int32 = 1
             setsockopt(c, IPPROTO_TCP, TCP_NODELAY, &one, socklen_t(MemoryLayout<Int32>.size))
+            // a phone that vanished (killed, out of Wi-Fi) is noticed in about 40 s instead of never
+            setsockopt(c, SOL_SOCKET, SO_KEEPALIVE, &one, socklen_t(MemoryLayout<Int32>.size))
+            var idle: Int32 = 20, intvl: Int32 = 5, cnt: Int32 = 4
+            setsockopt(c, IPPROTO_TCP, TCP_KEEPALIVE, &idle, socklen_t(MemoryLayout<Int32>.size))
+            setsockopt(c, IPPROTO_TCP, TCP_KEEPINTVL, &intvl, socklen_t(MemoryLayout<Int32>.size))
+            setsockopt(c, IPPROTO_TCP, TCP_KEEPCNT, &cnt, socklen_t(MemoryLayout<Int32>.size))
             setsockopt(c, SOL_SOCKET, SO_NOSIGPIPE, &one, socklen_t(MemoryLayout<Int32>.size))
             Thread.detachNewThread { [weak self] in self?.Serve(Conn(c)) }
         }
@@ -110,8 +138,10 @@ final class LinkServer: NSObject, NetServiceDelegate {
             SavePaired()
         }
         let ses = Session(c, dev, id)
-        let old = Link; Link = ses; old?.Close()
-        Phone = dev; LostPhone = ""
+        // Link and the names are read by the screen: swap them on the main thread
+        var old: Session?
+        DispatchQueue.main.sync { old = self.Link; self.Link = ses; self.Phone = dev; self.LostPhone = "" }
+        old?.Close()
         ses.Send(["t": "ok", "name": LinkServer.MachineName, "dest": store.Root, "free": Free()])
         Ui { self.LinkChanged?() }
         c.Timeout(15)                                  // the phone says "ping" every few seconds
@@ -121,7 +151,7 @@ final class LinkServer: NSObject, NetServiceDelegate {
             if t == "bye" { break }
             Ui { self.Remote?(m) }
         }
-        if Link === ses { Link = nil; LostPhone = dev; LostAt = Date(); Ui { self.LinkChanged?() } }
+        Ui { if self.Link === ses { self.Link = nil; self.LostPhone = dev; self.LostAt = Date(); self.LinkChanged?() } }
         c.Close()
     }
 
@@ -137,7 +167,7 @@ final class LinkServer: NSObject, NetServiceDelegate {
             if inJob && !ended {
                 // this line dropped: the backup is lost only when it was the last line still open
                 jobLock.lock(); lanes -= 1; let lastLine = lanes <= 0; jobLock.unlock()
-                if lastLine && Busy { Lost(); Busy = false; Moved() }
+                if lastLine { Lost() }
             }
         }
         while let m = c.ReadLine() {
@@ -145,27 +175,29 @@ final class LinkServer: NSObject, NetServiceDelegate {
             switch t {
             case "hello":
                 if m["mode"] as? String == "link" { linkMode = true; ServeLink(c, m); return }
-                Phone = m["device"] as? String ?? "IPHONE"
-                Report("● LINK " + Phone.uppercased())
+                let dev = m["device"] as? String ?? "IPHONE"
+                Report("● LINK " + dev.uppercased())
                 v2 = (m["v"] as? Int ?? 0) >= 2
                 var jb = m["job"] as? String ?? ""
                 if jb.isEmpty { jb = UUID().uuidString }          // an older iPhone: every line its own backup
                 jobLock.lock()
-                if jb != job { job = jb; endState = ""; lanes = 0; Total = 0; Index = 0; NewFiles = 0; Bytes = 0; Now = ""; FileSize = 0; FileGot = 0; Started = Date() }
-                lanes += 1; inJob = true; Busy = true; State = ""
+                let fresh = jb != job
+                if fresh { job = jb; endState = ""; lanes = 0; jTotal = 0; jIndex = 0; jNew = 0; jBytes = 0 }
+                jPhone = dev; lanes += 1; inJob = true
                 jobLock.unlock()
-                Moved()
+                Show(busy: true, state: "", fresh: fresh)
                 c.Say(["t": "ok", "name": LinkServer.MachineName, "dest": store.Root, "v": 3])
             case "plan":
-                Total = m["total"] as? Int ?? 0; Moved()
+                jobLock.lock(); jTotal = m["total"] as? Int ?? 0; jobLock.unlock()
+                Show()
             case "known":
                 // a whole batch at once: which of these the folder already has
                 let ids = (m["ids"] as? [String] ?? []).filter { store.Has($0) }
                 c.Say(["t": "known", "ids": ids])
             case "have":
                 guard let id = m["id"] as? String, let name = m["name"] as? String else { c.Say(["t": "skip"]); continue }
-                if let n = m["n"] as? Int { Index = max(Index, n) }
-                Now = name; Moved()
+                if let n = m["n"] as? Int { jobLock.lock(); jIndex = max(jIndex, n); jobLock.unlock() }
+                Show(now: name)
                 let when = Date(timeIntervalSince1970: m["date"] as? Double ?? Date().timeIntervalSince1970)
                 let album = m["album"] as? String
                 if store.Root.isEmpty { c.Say(["t": "skip"]); continue }
@@ -191,16 +223,16 @@ final class LinkServer: NSObject, NetServiceDelegate {
                 var fromAt = v2 ? ((d["from"] as? NSNumber)?.int64Value ?? 0) : 0
                 if size > 0 {
                     if fromAt <= 0 || fromAt != partHave { fromAt = 0 }
-                    Now = name; FileSize = size; FileGot = fromAt; Moved()
+                    Show(now: name, size: size, got: fromAt)
                     if fromAt == 0 { FileManager.default.createFile(atPath: part, contents: nil) }
                     guard let f = FileHandle(forWritingAtPath: part) else { return }
                     if fromAt > 0 { f.seekToEndOfFile() } else { f.truncateFile(atOffset: 0) }
-                    var lastTell = Date()
+                    var lastTell = Date(), fileGot = fromAt
                     let ok = c.Copy(size - fromAt) { chunk in
                         f.write(chunk)
-                        self.FileGot += Int64(chunk.count)
-                        self.jobLock.lock(); self.Bytes += Int64(chunk.count); self.jobLock.unlock()
-                        if Date().timeIntervalSince(lastTell) > 0.1 { lastTell = Date(); self.Moved() }
+                        fileGot += Int64(chunk.count)
+                        self.jobLock.lock(); self.jBytes += Int64(chunk.count); self.jobLock.unlock()
+                        if Date().timeIntervalSince(lastTell) > 0.1 { lastTell = Date(); self.Show(now: name, size: size, got: fileGot) }
                     }
                     try? f.close()
                     if !ok { return }
@@ -209,8 +241,8 @@ final class LinkServer: NSObject, NetServiceDelegate {
                     try? FileManager.default.setAttributes([.creationDate: when, .modificationDate: when], ofItemAtPath: path)
                     store.Remember(id, path)
                     if let al = album, !al.trimmingCharacters(in: .whitespaces).isEmpty { store.Remember(id + "@" + al, path) }
-                    jobLock.lock(); NewFiles += 1; let nf = NewFiles, mb = Bytes / 1048576; jobLock.unlock()
-                    FileGot = FileSize; Moved()
+                    jobLock.lock(); jNew += 1; let nf = jNew, mb = jBytes / 1048576; jobLock.unlock()
+                    Show(got: size)
                     Report("↓ BACKUP \(nf) • \(mb) MB • \(name)")
                     let arrived = path
                     Ui { self.Arrived?(arrived) }
@@ -237,10 +269,14 @@ final class LinkServer: NSObject, NetServiceDelegate {
                 jobLock.lock(); if st != "done" { endState = st }; lanes -= 1; let lastLine = lanes <= 0; jobLock.unlock()
                 ended = true
                 if !lastLine { c.Close(); return }              // the other lines of this backup are still going
-                State = endState.isEmpty ? "done" : endState
-                store.Log(State.uppercased() + " · \(NewFiles) NEW" + (Total > 0 ? " · \(Index) / \(Total)" : "") + " · " + Phone.uppercased())
-                Busy = false; Now = ""; if Total > 0 && State == "done" { Index = Total }; Moved()
-                Report(NewFiles > 0 ? "BACKUP DONE • \(NewFiles) NEW" : "UP TO DATE")
+                jobLock.lock()
+                let fin = endState.isEmpty ? "done" : endState
+                if jTotal > 0 && fin == "done" { jIndex = jTotal }
+                let nf = jNew, line = fin.uppercased() + " · \(jNew) NEW" + (jTotal > 0 ? " · \(jIndex) / \(jTotal)" : "") + " · " + jPhone.uppercased()
+                jobLock.unlock()
+                store.Log(line)
+                Show(now: "", busy: false, state: fin)
+                Report(nf > 0 ? "BACKUP DONE • \(nf) NEW" : "UP TO DATE")
                 c.Close(); return
             default: break
             }
@@ -249,7 +285,9 @@ final class LinkServer: NSObject, NetServiceDelegate {
 
     private func Lost() {
         Report("LINK LOST")
-        if Busy { State = "lost"; store.Log("LINK LOST AT \(Index) / \(Total) · \(NewFiles) NEW · WAITING TO GO ON") }
+        jobLock.lock(); let line = "LINK LOST AT \(jIndex) / \(jTotal) · \(jNew) NEW · WAITING TO GO ON"; jobLock.unlock()
+        store.Log(line)
+        Show(busy: false, state: "lost")
     }
 
     private func Report(_ s: String) { Ui { self.Status?(s) } }

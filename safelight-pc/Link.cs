@@ -282,7 +282,19 @@ sealed class LinkServer
         while (true)
         {
             TcpClient c;
-            try { c = await listener.AcceptTcpClientAsync(); } catch { return; }
+            try { c = await listener.AcceptTcpClientAsync(); }
+            catch (ObjectDisposedException) { return; }
+            catch (InvalidOperationException) { return; }
+            catch { await Task.Delay(50); continue; }        // a phone that went away while knocking must not shut the door
+            try
+            {
+                // a phone that vanished (killed, out of Wi-Fi) is noticed in about 40 s instead of never
+                c.Client.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.KeepAlive, true);
+                c.Client.SetSocketOption(SocketOptionLevel.Tcp, SocketOptionName.TcpKeepAliveTime, 20);
+                c.Client.SetSocketOption(SocketOptionLevel.Tcp, SocketOptionName.TcpKeepAliveInterval, 5);
+                c.Client.SetSocketOption(SocketOptionLevel.Tcp, SocketOptionName.TcpKeepAliveRetryCount, 4);
+            }
+            catch { }
             _ = Task.Run(() => Serve(c));
         }
     }
