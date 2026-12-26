@@ -34,6 +34,7 @@ final class Store {
     // MARK: the ledger of what the iPhone already sent (ROOT/.osmk/index.txt), the same file as on the PC
 
     private var have: [String: String] = [:]        // id → path (relative to ROOT)
+    private var taken = Set<String>()                // names a line is writing right now (LANES)
     private let gate = NSLock()
     private var IndexFile: String { (Root as NSString).appendingPathComponent(".osmk/index.txt") }
     private var HistoryFile: String { (Root as NSString).appendingPathComponent(".osmk/history.txt") }
@@ -95,9 +96,13 @@ final class Store {
         let name = String(name0.map { "/:\\".contains($0) ? "_" : $0 })
         var path = (dir as NSString).appendingPathComponent(name), i = 1
         let stem = (name as NSString).deletingPathExtension, ext = (name as NSString).pathExtension
-        while FileManager.default.fileExists(atPath: path) { path = (dir as NSString).appendingPathComponent("\(stem)_\(i)" + (ext.isEmpty ? "" : "." + ext)); i += 1 }
+        // the name is held until Release: two lines (LANES) bringing two files of one name never write into one
+        gate.lock(); defer { gate.unlock() }
+        while FileManager.default.fileExists(atPath: path) || taken.contains(path) { path = (dir as NSString).appendingPathComponent("\(stem)_\(i)" + (ext.isEmpty ? "" : "." + ext)); i += 1 }
+        taken.insert(path)
         return path
     }
+    func Release(_ path: String?) { guard let path else { return }; gate.lock(); taken.remove(path); gate.unlock() }
 
     /// An album's name as a folder name (Thai and other letters kept).
     static func Clean(_ s: String) -> String {

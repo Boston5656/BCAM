@@ -19,6 +19,9 @@ final class LinkServer: NSObject, NetServiceDelegate {
     var Total = 0, Index = 0, NewFiles = 0, Bytes: Int64 = 0, Now = "", Started = Date()
     var FileSize: Int64 = 0, FileGot: Int64 = 0
     var State = ""                               // how the last backup ended: done / paused / stopped / lost
+    // LANES: one backup may come over several lines at once; they share one "job" and are counted as one backup
+    private let jobLock = NSLock()
+    private var job = "", endState = "", lanes = 0
     var Speed: Double { Busy && Bytes > 0 ? Double(Bytes) / 1048576 / max(1, Date().timeIntervalSince(Started)) : 0 }
 
     var Link: Session?                           // the iPhone linked right now
@@ -125,9 +128,18 @@ final class LinkServer: NSObject, NetServiceDelegate {
     // MARK: a backup
 
     private func Serve(_ c: Conn) {
-        var got: Int64 = 0, files = 0, v2 = false
+        var v2 = false, inJob = false, ended = false
         var linkMode = false
-        defer { if !linkMode { c.Close() }; if Busy { Busy = false; Moved() } }
+        var held: String?                                  // the name this line is writing (given back however it ends)
+        defer {
+            if !linkMode { c.Close() }
+            store.Release(held)
+            if inJob && !ended {
+                // this line dropped: the backup is lost only when it was the last line still open
+                jobLock.lock(); lanes -= 1; let lastLine = lanes <= 0; jobLock.unlock()
+                if lastLine && Busy { Lost(); Busy = false; Moved() }
+            }
+        }
         while let m = c.ReadLine() {
             guard let t = m["t"] as? String else { continue }
             switch t {
@@ -136,8 +148,14 @@ final class LinkServer: NSObject, NetServiceDelegate {
                 Phone = m["device"] as? String ?? "IPHONE"
                 Report("● LINK " + Phone.uppercased())
                 v2 = (m["v"] as? Int ?? 0) >= 2
-                Busy = true; Total = 0; Index = 0; NewFiles = 0; Bytes = 0; Now = ""; FileSize = 0; FileGot = 0; State = ""; Started = Date(); Moved()
-                c.Say(["t": "ok", "name": LinkServer.MachineName, "dest": store.Root, "v": 2])
+                var jb = m["job"] as? String ?? ""
+                if jb.isEmpty { jb = UUID().uuidString }          // an older iPhone: every line its own backup
+                jobLock.lock()
+                if jb != job { job = jb; endState = ""; lanes = 0; Total = 0; Index = 0; NewFiles = 0; Bytes = 0; Now = ""; FileSize = 0; FileGot = 0; Started = Date() }
+                lanes += 1; inJob = true; Busy = true; State = ""
+                jobLock.unlock()
+                Moved()
+                c.Say(["t": "ok", "name": LinkServer.MachineName, "dest": store.Root, "v": 3])
             case "plan":
                 Total = m["total"] as? Int ?? 0; Moved()
             case "known":
@@ -146,7 +164,7 @@ final class LinkServer: NSObject, NetServiceDelegate {
                 c.Say(["t": "known", "ids": ids])
             case "have":
                 guard let id = m["id"] as? String, let name = m["name"] as? String else { c.Say(["t": "skip"]); continue }
-                if let n = m["n"] as? Int { Index = n }
+                if let n = m["n"] as? Int { Index = max(Index, n) }
                 Now = name; Moved()
                 let when = Date(timeIntervalSince1970: m["date"] as? Double ?? Date().timeIntervalSince1970)
                 let album = m["album"] as? String
@@ -158,41 +176,46 @@ final class LinkServer: NSObject, NetServiceDelegate {
                     if let had = store.PathOf(id), FileManager.default.fileExists(atPath: had) {
                         let dest = store.PlaceFor(name, when, al)
                         if (try? FileManager.default.copyItem(atPath: had, toPath: dest)) != nil { store.Remember(key, dest); Ui { self.Arrived?(dest) } }
+                        store.Release(dest)
                         c.Say(["t": "skip"]); continue
                     }
                 } else if store.Has(id) { c.Say(["t": "skip"]); continue }
                 // a file cut off last time waits as .part: a new iPhone sends only the rest
                 var path = store.PlaceFor(name, when, album)
+                held = path
                 let part = path + ".part"
                 let partHave: Int64 = v2 ? ((try? FileManager.default.attributesOfItem(atPath: part))?[.size] as? Int64 ?? 0) : 0
                 c.Say(["t": "send", "from": partHave])
-                guard let d = c.ReadLine() else { return Lost(files) }
+                guard let d = c.ReadLine() else { return }
                 let size = (d["size"] as? NSNumber)?.int64Value ?? 0
                 var fromAt = v2 ? ((d["from"] as? NSNumber)?.int64Value ?? 0) : 0
                 if size > 0 {
                     if fromAt <= 0 || fromAt != partHave { fromAt = 0 }
                     Now = name; FileSize = size; FileGot = fromAt; Moved()
                     if fromAt == 0 { FileManager.default.createFile(atPath: part, contents: nil) }
-                    guard let f = FileHandle(forWritingAtPath: part) else { return Lost(files) }
+                    guard let f = FileHandle(forWritingAtPath: part) else { return }
                     if fromAt > 0 { f.seekToEndOfFile() } else { f.truncateFile(atOffset: 0) }
                     var lastTell = Date()
                     let ok = c.Copy(size - fromAt) { chunk in
                         f.write(chunk)
-                        self.FileGot += Int64(chunk.count); self.Bytes = got + self.FileGot - fromAt
+                        self.FileGot += Int64(chunk.count)
+                        self.jobLock.lock(); self.Bytes += Int64(chunk.count); self.jobLock.unlock()
                         if Date().timeIntervalSince(lastTell) > 0.1 { lastTell = Date(); self.Moved() }
                     }
                     try? f.close()
-                    if !ok { return Lost(files) }
-                    if FileManager.default.fileExists(atPath: path) { path = store.PlaceFor(name, when, album) }
+                    if !ok { return }
+                    if FileManager.default.fileExists(atPath: path) { let again = store.PlaceFor(name, when, album); store.Release(path); path = again; held = again }
                     try? FileManager.default.moveItem(atPath: part, toPath: path)
                     try? FileManager.default.setAttributes([.creationDate: when, .modificationDate: when], ofItemAtPath: path)
                     store.Remember(id, path)
                     if let al = album, !al.trimmingCharacters(in: .whitespaces).isEmpty { store.Remember(id + "@" + al, path) }
-                    got += size - fromAt; files += 1; NewFiles = files; Bytes = got; FileGot = FileSize; Moved()
-                    Report("↓ BACKUP \(files) • \(got / 1048576) MB • \(name)")
+                    jobLock.lock(); NewFiles += 1; let nf = NewFiles, mb = Bytes / 1048576; jobLock.unlock()
+                    FileGot = FileSize; Moved()
+                    Report("↓ BACKUP \(nf) • \(mb) MB • \(name)")
                     let arrived = path
                     Ui { self.Arrived?(arrived) }
                 }
+                store.Release(held); held = nil
                 c.Say(["t": "done"])
             case "inbox":
                 c.Say(["t": "list", "files": store.OutboxFiles()])
@@ -210,21 +233,23 @@ final class LinkServer: NSObject, NetServiceDelegate {
                 let q = (sent as NSString).appendingPathComponent(n)
                 if FileManager.default.fileExists(atPath: p) { try? FileManager.default.removeItem(atPath: q); try? FileManager.default.moveItem(atPath: p, toPath: q) }
             case "end":
-                State = m["state"] as? String ?? "done"
-                store.Log(State.uppercased() + " · \(files) NEW" + (Total > 0 ? " · \(Index) / \(Total)" : "") + " · " + Phone.uppercased())
+                let st = m["state"] as? String ?? "done"
+                jobLock.lock(); if st != "done" { endState = st }; lanes -= 1; let lastLine = lanes <= 0; jobLock.unlock()
+                ended = true
+                if !lastLine { c.Close(); return }              // the other lines of this backup are still going
+                State = endState.isEmpty ? "done" : endState
+                store.Log(State.uppercased() + " · \(NewFiles) NEW" + (Total > 0 ? " · \(Index) / \(Total)" : "") + " · " + Phone.uppercased())
                 Busy = false; Now = ""; if Total > 0 && State == "done" { Index = Total }; Moved()
-                Report(files > 0 ? "BACKUP DONE • \(files) NEW" : "UP TO DATE")
+                Report(NewFiles > 0 ? "BACKUP DONE • \(NewFiles) NEW" : "UP TO DATE")
                 c.Close(); return
             default: break
             }
         }
-        if Busy { Lost(files) }
-        c.Close()
     }
 
-    private func Lost(_ files: Int) {
+    private func Lost() {
         Report("LINK LOST")
-        if Busy { State = "lost"; store.Log("LINK LOST AT \(Index) / \(Total) · \(files) NEW · WAITING TO GO ON") }
+        if Busy { State = "lost"; store.Log("LINK LOST AT \(Index) / \(Total) · \(NewFiles) NEW · WAITING TO GO ON") }
     }
 
     private func Report(_ s: String) { Ui { self.Status?(s) } }

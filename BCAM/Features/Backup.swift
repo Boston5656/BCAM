@@ -12,6 +12,8 @@ import SwiftUI
 //   phone → PC  {"t":"have","id":"…","name":"…","date":…}      PC → phone {"t":"skip"} | {"t":"send"}
 //   phone → PC  {"t":"data","size":N}  + N bytes                PC → phone {"t":"done"}
 //   phone → PC  {"t":"end"}
+// v3: a backup may open several lines at once (LANES); each says the same "job" in its hello and the PC
+// counts them as one backup. Each line takes its own photos, so no two lines send the same file.
 
 /// Keeps a backup going after you leave OSUMIKA. iOS 26+: a continued background task, so iOS shows its progress
 /// (on the Lock Screen and in the Dynamic Island) and lets it run to the end, unless the system needs the power.
@@ -282,6 +284,22 @@ final class BackupJob: ObservableObject {
         return Double(total - index) * per / speed
     }
 
+    // MARK: lanes: several files go over at once, each on its own line to the PC
+
+    /// LANES: 0 = AUTO (starts with 2, adds one while the speed still climbs, up to 6; gives one back when a line drops).
+    static let LaneChoices = [0, 1, 2, 4, 6]
+    @Published var lanesPick: Int = UserDefaults.standard.object(forKey: "osmk.backup.lanes") as? Int ?? 0 {
+        didSet { UserDefaults.standard.set(lanesPick, forKey: "osmk.backup.lanes") }
+    }
+    @Published private(set) var lanesNow = 0               // lines open right now
+    private var items: [(PHAsset, String?)] = []            // what to send, oldest first
+    private var nextAt = 0                                   // the next chunk starts here
+    private var requeued: [Range<Int>] = []                  // chunks a dropped line did not finish
+    private var finished = Set<Int>()                        // the photos (by place in the list) that are over or skipped
+    private var lanesAlive = 0, lanesStarted = 0, lanesLost = 0, laneCap = 6, showLane = -1
+    private var fatal = ""                                   // why the whole backup cannot go on (no folder on the PC)
+    private static let chunkSize = 40
+
     func run(to pc: LinkPC, scope: Scope) {
         guard !running else { return }
         running = true; paused = false; stopAsked = false; pauseAsked = false
@@ -293,113 +311,182 @@ final class BackupJob: ObservableObject {
         UIApplication.shared.isIdleTimerDisabled = true           // while open, the screen stays on
         // leaving the app: iOS 26 keeps the backup going (its progress shows outside the app); before that, it pauses
         KeepGoing.shared.begin("OSMK BACKUP", "TO " + pc.name.uppercased()) { [weak self] in self?.pause() }
+        items = Self.fetch(scope)                                  // (photo, the album folder it goes in on the PC)
+        total = items.count
+        nextAt = 0; requeued = []; finished = []
+        lanesAlive = 0; lanesStarted = 0; lanesLost = 0; lanesNow = 0; showLane = -1; fatal = ""
+        let pick = lanesPick
+        laneCap = pick == 0 ? 6 : pick
+        let job = UUID().uuidString
         Task {
-            defer { UIApplication.shared.isIdleTimerDisabled = false; running = false; KeepGoing.shared.end(!self.stopAsked || self.pauseAsked) }
-            var tries = 0
-            while true {
-                let wire = LinkWire(pc.endpoint)
-                do {
-                    try await wire.open()
-                    via = wire.via
-                    try await go(wire, pc, scope)
-                    wire.close()
-                    break
-                } catch {
-                    wire.close()
-                    // the Wi-Fi dropped: try again on its own, going on from the same photo
-                    tries += 1
-                    if stopAsked || tries > 30 { line = "LINK LOST"; Sounds.shared.safe("no"); return }
-                    line = "LINK LOST • TRYING AGAIN"
-                    try? await Task.sleep(nanoseconds: 4_000_000_000)
-                    if stopAsked { line = pauseAsked ? "PAUSED" : "STOPPED"; paused = pauseAsked; return }
+            defer { UIApplication.shared.isIdleTimerDisabled = false; running = false; lanesNow = 0; KeepGoing.shared.end(!self.stopAsked || self.pauseAsked) }
+            let first = pick == 0 ? 2 : pick
+            for _ in 0..<first { startLane(pc, job) }
+            if pick == 0 { Task { await self.autoLanes(pc, job) } }
+            while lanesAlive > 0 { try? await Task.sleep(nanoseconds: 300_000_000) }
+            finish()
+        }
+    }
+
+    private func startLane(_ pc: LinkPC, _ job: String) {
+        let id = lanesStarted
+        lanesStarted += 1; lanesAlive += 1; lanesNow = lanesAlive
+        Task {
+            await lane(id, pc, job)
+            lanesAlive -= 1; lanesNow = lanesAlive
+        }
+    }
+
+    /// AUTO: every few seconds, one more line while that still makes it faster (and there is work left for it).
+    private func autoLanes(_ pc: LinkPC, _ job: String) async {
+        var best = 0.0
+        try? await Task.sleep(nanoseconds: 6_000_000_000)
+        while running && !stopAsked {
+            let s = speed
+            let left = nextAt < items.count || !requeued.isEmpty
+            if !left || lanesAlive == 0 { return }
+            if lanesAlive >= laneCap { best = max(best, s); try? await Task.sleep(nanoseconds: 6_000_000_000); continue }
+            if best == 0 || s > best * 1.1 {
+                best = max(best, s)
+                startLane(pc, job)
+            } else {
+                laneCap = lanesAlive                                  // one more did not help: stay at this many
+            }
+            try? await Task.sleep(nanoseconds: 6_000_000_000)
+        }
+    }
+
+    /// The next chunk of photos for a line (a dropped line's chunk first).
+    private func takeChunk() -> Range<Int>? {
+        if let r = requeued.popLast() { return r }
+        guard nextAt < items.count else { return nil }
+        let r = nextAt..<min(items.count, nextAt + Self.chunkSize)
+        nextAt = r.upperBound
+        return r
+    }
+
+    /// One line to the PC: takes chunks until there are none, tries again on its own when the Wi-Fi drops.
+    private func lane(_ id: Int, _ pc: LinkPC, _ job: String) async {
+        var tries = 0
+        while !stopAsked {
+            let wire = LinkWire(pc.endpoint)
+            var held: Range<Int>?
+            do {
+                try await wire.open()
+                if via.isEmpty { via = wire.via }
+                try await wire.say(["t": "hello", "device": UIDevice.current.name, "app": "OSMK", "v": 3, "job": job, "lane": id])
+                let hi = try await wire.hear()
+                pcName = (hi["name"] as? String ?? pc.name).uppercased()
+                dest = hi["dest"] as? String ?? ""
+                let v2 = (hi["v"] as? Int ?? 1) >= 2                       // the PC answers in batches and keeps half-sent files
+                if dest.isEmpty { fatal = "PICK A FOLDER ON THE PC FIRST"; stopAsked = true; wire.close(); return }
+                // an older Safelight takes one line only: the others step back
+                if (hi["v"] as? Int ?? 1) < 3 && id > 0 { laneCap = 1; wire.close(); return }
+                if line == "CONNECTING" || line.hasPrefix("LINK LOST") { line = "BACKUP → " + pcName }
+                tries = 0
+                try await wire.say(["t": "plan", "total": total])
+                while !stopAsked, let r = takeChunk() {
+                    held = r
+                    try await chunk(r, wire, v2, id)
+                    held = nil
                 }
+                if let r = held { requeued.append(r) }
+                try? await wire.say(["t": "end", "state": stopAsked ? (pauseAsked ? "paused" : "stopped") : "done"])
+                wire.close()
+                return
+            } catch {
+                wire.close()
+                if let r = held { requeued.append(r) }
+                tries += 1
+                // AUTO: while other lines still run, a dropped one is given back (fewer lines on a weak Wi-Fi)
+                if lanesPick == 0 && lanesAlive > 1 { laneCap = max(1, lanesAlive - 1); return }
+                if stopAsked || tries > 30 { lanesLost += 1; return }
+                line = "LINK LOST • TRYING AGAIN"
+                try? await Task.sleep(nanoseconds: 4_000_000_000)
             }
         }
     }
 
-    private func go(_ wire: LinkWire, _ pc: LinkPC, _ scope: Scope) async throws {
-        try await wire.say(["t": "hello", "device": UIDevice.current.name, "app": "OSMK", "v": 2])
-        let hi = try await wire.hear()
-        pcName = (hi["name"] as? String ?? pc.name).uppercased()
-        dest = hi["dest"] as? String ?? ""
-        let v2 = (hi["v"] as? Int ?? 1) >= 2                          // the PC answers in batches and keeps half-sent files
-        if dest.isEmpty { line = "PICK A FOLDER ON THE PC FIRST"; Sounds.shared.safe("no"); return }
-        let assets = Self.fetch(scope)                                 // (photo, the album folder it goes in on the PC)
-        total = assets.count
-        line = "BACKUP → " + pcName
-        try await wire.say(["t": "plan", "total": total])
-        var n = 0
-        var start = 0
-        while start < assets.count {
-            if stopAsked { break }
-            let chunk = assets[start..<min(assets.count, start + 300)]
-            start += chunk.count
-            // ask once for the whole chunk what the PC already has (no wait per photo)
-            var have = Set<String>()
-            let lists = chunk.map { Self.resources($0.0) }
-            if v2 {
-                var ids: [String] = []
-                for ((a, folder), list) in zip(chunk, lists) where folder == nil { for r in list { ids.append(a.localIdentifier + "|" + String(r.type.rawValue)) } }
-                if !ids.isEmpty {
-                    try await wire.say(["t": "known", "ids": ids])
-                    let k = try await wire.hear()
-                    have = Set(k["ids"] as? [String] ?? [])
-                }
-            }
-            for ((a, folder), list) in zip(chunk, lists) {
-                n += 1
-                if stopAsked { break }
-                var sent = false
-                let base = ((list.first { $0.type == .photo || $0.type == .video }?.originalFilename ?? "IMG") as NSString).deletingPathExtension
-                for r in list {
-                    if stopAsked { break }
-                    let id = a.localIdentifier + "|" + String(r.type.rawValue)
-                    if have.contains(id) { continue }
-                    let ext = (r.originalFilename as NSString).pathExtension
-                    let name = [PHAssetResourceType.fullSizePhoto, .fullSizeVideo, .fullSizePairedVideo].contains(r.type) ? base + "_EDIT." + ext
-                             : (r.type == .pairedVideo ? base + "_LIVE." + ext : r.originalFilename)
-                    current = name; currentID = a.localIdentifier; fileFrac = 0
-                    var ask: [String: Any] = ["t": "have", "id": id, "name": name, "n": n,
-                                              "date": (a.creationDate ?? Date()).timeIntervalSince1970,
-                                              "kind": a.mediaType == .video ? "video" : "photo"]
-                    if let folder { ask["album"] = folder }
-                    try await wire.say(ask)
-                    let answer = try await wire.hear()
-                    if (answer["t"] as? String) == "skip" { continue }
-                    let shown = name
-                    guard let file = await Self.write(r, cloud: { p in Task { @MainActor in self.current = "☁ ICLOUD \(Int(p * 100))% • " + shown } }) else {
-                        failed += 1
-                        try await wire.say(["t": "data", "size": 0]); _ = try await wire.hear()
-                        continue
-                    }
-                    defer { try? FileManager.default.removeItem(at: file) }
-                    let size = (try? FileManager.default.attributesOfItem(atPath: file.path)[.size] as? NSNumber)?.int64Value ?? 0
-                    // a file cut off last time: the PC kept what came, so only the rest goes over
-                    let have0 = (answer["from"] as? NSNumber)?.int64Value ?? 0
-                    let from = v2 && have0 > 0 && have0 < size ? have0 : 0
-                    fileSize = size; current = name
-                    try await wire.say(["t": "data", "size": size, "from": from])
-                    var got = from
-                    try await Self.stream(file, wire, from: from) { k in self.count(Int64(k)); got += Int64(k); self.fileFrac = size > 0 ? Double(got) / Double(size) : 1 }
-                    _ = try await wire.hear()
-                    sent = true
-                }
-                index = n
-                KeepGoing.shared.update(n, total, "\(n) / \(total) • \(done + (sent ? 1 : 0)) NEW → " + pcName)
-                if sent { done += 1; recent.append(a.localIdentifier); if recent.count > 12 { recent.removeFirst() } } else { skipped += 1 }
+    /// One chunk of photos on one line: ask once what the PC has, then send the rest file by file.
+    private func chunk(_ r: Range<Int>, _ wire: LinkWire, _ v2: Bool, _ laneID: Int) async throws {
+        let part = Array(items[r])
+        let lists = part.map { Self.resources($0.0) }
+        var have = Set<String>()
+        if v2 {
+            var ids: [String] = []
+            for ((a, folder), list) in zip(part, lists) where folder == nil { for res in list { ids.append(a.localIdentifier + "|" + String(res.type.rawValue)) } }
+            if !ids.isEmpty {
+                try await wire.say(["t": "known", "ids": ids])
+                let k = try await wire.hear()
+                have = Set(k["ids"] as? [String] ?? [])
             }
         }
-        index = n
-        try? await wire.say(["t": "end", "state": stopAsked ? (pauseAsked ? "paused" : "stopped") : "done"])
+        for (j, ((a, folder), list)) in zip(part, lists).enumerated() {
+            let pos = r.lowerBound + j, n = pos + 1
+            if finished.contains(pos) { continue }
+            if stopAsked { return }
+            var sent = false
+            let base = ((list.first { $0.type == .photo || $0.type == .video }?.originalFilename ?? "IMG") as NSString).deletingPathExtension
+            for res in list {
+                if stopAsked { return }
+                let id = a.localIdentifier + "|" + String(res.type.rawValue)
+                if have.contains(id) { continue }
+                let ext = (res.originalFilename as NSString).pathExtension
+                let name = [PHAssetResourceType.fullSizePhoto, .fullSizeVideo, .fullSizePairedVideo].contains(res.type) ? base + "_EDIT." + ext
+                         : (res.type == .pairedVideo ? base + "_LIVE." + ext : res.originalFilename)
+                var ask: [String: Any] = ["t": "have", "id": id, "name": name, "n": n,
+                                          "date": (a.creationDate ?? Date()).timeIntervalSince1970,
+                                          "kind": a.mediaType == .video ? "video" : "photo"]
+                if let folder { ask["album"] = folder }
+                try await wire.say(ask)
+                let answer = try await wire.hear()
+                if (answer["t"] as? String) == "skip" { continue }
+                // the big picture follows the line that started a file last
+                showLane = laneID; current = name; currentID = a.localIdentifier; fileFrac = 0
+                let shown = name
+                guard let file = await Self.write(res, cloud: { p in Task { @MainActor in if self.showLane == laneID { self.current = "☁ ICLOUD \(Int(p * 100))% • " + shown } } }) else {
+                    failed += 1
+                    try await wire.say(["t": "data", "size": 0]); _ = try await wire.hear()
+                    continue
+                }
+                defer { try? FileManager.default.removeItem(at: file) }
+                let size = (try? FileManager.default.attributesOfItem(atPath: file.path)[.size] as? NSNumber)?.int64Value ?? 0
+                // a file cut off last time: the PC kept what came, so only the rest goes over
+                let have0 = (answer["from"] as? NSNumber)?.int64Value ?? 0
+                let from = v2 && have0 > 0 && have0 < size ? have0 : 0
+                if showLane == laneID { fileSize = size; current = name }
+                try await wire.say(["t": "data", "size": size, "from": from])
+                var got = from
+                try await Self.stream(file, wire, from: from) { k in
+                    self.count(Int64(k)); got += Int64(k)
+                    if self.showLane == laneID { self.fileFrac = size > 0 ? Double(got) / Double(size) : 1 }
+                }
+                _ = try await wire.hear()
+                sent = true
+            }
+            finished.insert(pos)
+            index = finished.count
+            KeepGoing.shared.update(index, total, "\(index) / \(total) • \(done + (sent ? 1 : 0)) NEW → " + pcName)
+            if sent { done += 1; recent.append(a.localIdentifier); if recent.count > 12 { recent.removeFirst() } } else { skipped += 1 }
+        }
+    }
+
+    /// Every line has ended: say how it went.
+    private func finish() {
+        currentID = nil
+        if !fatal.isEmpty { line = fatal; Sounds.shared.safe("no"); return }
+        if !stopAsked && lanesLost > 0 && (nextAt < items.count || !requeued.isEmpty || finished.count < items.count) {
+            line = "LINK LOST"; Sounds.shared.safe("no"); return
+        }
         if stopAsked {
             line = pauseAsked ? "PAUSED" : "STOPPED"; paused = pauseAsked
             if !pauseAsked { UserDefaults.standard.set(false, forKey: "osmk.backup.unfinished") }
         } else {
+            index = total
             line = "DONE"; UserDefaults.standard.set(false, forKey: "osmk.backup.unfinished")
             let df = DateFormatter(); df.locale = Locale(identifier: "en_US_POSIX"); df.dateFormat = "dd MMM HH:mm"
             UserDefaults.standard.set(df.string(from: Date()).uppercased() + " · \(done) NEW", forKey: "osmk.backup.last")
         }
-        currentID = nil
         Sounds.shared.safe("save"); Feel.shared.latch()
     }
 
@@ -733,7 +820,7 @@ struct BackupPage: View {
             }
             DotsBar(frac: frac, tint: job.line == "DONE" ? Color.green : Theme.accent).frame(height: 8)
             HStack {
-                Text(job.speed > 0 ? String(format: "%.1f MB/S", job.speed / 1_048_576) : "\(job.done.formatted()) NEW").font(Theme.dot(11)).foregroundStyle(Theme.lit)
+                Text(job.speed > 0 ? String(format: "%.1f MB/S", job.speed / 1_048_576) + (job.lanesNow > 1 ? " · \(job.lanesNow) LANES" : "") : "\(job.done.formatted()) NEW").font(Theme.dot(11)).foregroundStyle(Theme.lit)
                 Spacer()
                 Text(leftText()).font(Theme.dot(11)).foregroundStyle(Theme.lit)
             }
@@ -753,8 +840,29 @@ struct BackupPage: View {
                 BigKey(text: "SEND TO PC", small: true) { if pc != nil { picking = true } }
                 BigKey(text: "GET FROM PC", small: true) { if let p = pc { job.receive(from: p) } }
             }
+            lanesRow
         }
         .padding(16).frame(maxHeight: .infinity).glassCard(18)
+    }
+
+    /// LANES: how many files go over at once. AUTO finds the most this Wi-Fi takes; the choice is kept for next time.
+    private var lanesRow: some View {
+        HStack(spacing: 6) {
+            Text("LANES").font(Theme.dot(10)).foregroundStyle(Color(white: 0.55))
+            ForEach(BackupJob.LaneChoices, id: \.self) { v in
+                let on = job.lanesPick == v
+                Text(v == 0 ? "AUTO" : "\(v)").font(Theme.dot(10)).lineLimit(1).fixedSize()
+                    .foregroundStyle(on ? Color.black : Theme.lit)
+                    .padding(.horizontal, 9).frame(height: 24)
+                    .background(Capsule().fill(on ? Theme.accent : Color.clear))
+                    .overlay(Capsule().strokeBorder(on ? Color.clear : Theme.lit.opacity(0.4), lineWidth: 1))
+                    .contentShape(Rectangle())
+                    .onTapGesture { Haptics.tick(); Sounds.shared.safe("tap"); job.lanesPick = v }
+                    .accessibilityAddTraits(.isButton)
+            }
+            Spacer(minLength: 0)
+            if job.running && job.lanesNow > 0 { Text("\(job.lanesNow) OPEN").font(Theme.dot(9)).foregroundStyle(Theme.accent).lineLimit(1) }
+        }
     }
 
     private func leftText() -> String {
